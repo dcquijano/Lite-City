@@ -49,6 +49,7 @@ class BlobShadows {
   }
   dispose() {
     this.mesh.removeFromParent();
+    this.mesh.dispose();
     this.tex.dispose();
     this.mat.dispose();
   }
@@ -102,7 +103,9 @@ export class ShadowRig {
       sun.castShadow = true;
       if (sun.shadow.mapSize.x !== 1024) {
         sun.shadow.mapSize.set(1024, 1024);
-        if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+        sun.shadow.dispose();
+        sun.shadow.map = null;
+        sun.shadow.mapPass = null;
       }
       const sc = sun.shadow.camera;
       const ext = 55;
@@ -139,9 +142,16 @@ export class ShadowRig {
   }
 
   _teardown() {
+    if (this.mode === 'single') {
+      const shadow = this.game.env.sun.shadow;
+      shadow.dispose();
+      shadow.map = null;
+      shadow.mapPass = null;
+    }
     if (!this.csm) return;
     this.csm.remove();
     this.csm.dispose();
+    for (const light of this.csm.lights) light.dispose();
     this.csm = null;
     for (const m of this.materials) { installPatches(m); m.needsUpdate = true; }
     this.game.env.sun.visible = true;

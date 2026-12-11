@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
-import { Input } from './Input.js';
+import { Input, bindingLabel } from './Input.js';
 import { settings } from './Settings.js';
 import { Assets } from './Assets.js';
 import { Particles } from './Particles.js';
@@ -20,6 +20,7 @@ import { VehicleManager } from '../vehicles/VehicleManager.js';
 import { PedestrianManager } from '../ai/PedestrianManager.js';
 import { TrafficManager } from '../ai/TrafficManager.js';
 import { CombatSystem } from '../combat/CombatSystem.js';
+import { WEAPON_ORDER } from '../combat/Weapons.js';
 import { PoliceManager } from '../police/PoliceManager.js';
 import { MissionSystem } from '../missions/MissionSystem.js';
 import { Economy } from '../economy/Economy.js';
@@ -32,6 +33,7 @@ import { clamp, dist2, rand } from '../utils/math.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const SHOP_KEYS = ['garage', 'hospital', 'gas', 'clothes', 'ammo'];
+const TIER_FRAME_MS = { low: 33.3, medium: 22.2, high: 17.2, custom: 22.2 };
 
 /** Central orchestrator: owns the renderer, all systems and the game loop. */
 export class Game {
@@ -54,11 +56,21 @@ export class Game {
     this._fpsFrames = 0;
     this._autosaveT = 0;
     this._targets = [];
+    this._policeBlips = [];
+    this._nextRender = 0;
+    this._menuFocus = { x: 0, z: 20 };
+    this._listenerForward = new THREE.Vector3();
+    this._ambience = {};
+    this._playerControls = {};
+    this._frameCallback = (now) => this.frame(now);
+    this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); };
+    this._fixedPost = (dt) => this.vehicles.fixedPost(dt);
     this._targetsFrame = -1;
     this.frameNo = 0;
     this.suppressPause = false;
     this.deadT = 0;
     this.deathKind = null;
+    this.failedMission = null;
     this.shopMarkers = [];
   }
 
@@ -87,6 +99,7 @@ export class Game {
     // UI shell first so we can show loading progress
     this.economy = new Economy();
     this.ui = new UI(this);
+    this.input.gameplayContext = () => this.canControl && this.player?.alive;
     this.ui.showLoading(true);
     this.ui.setLoading(0.02, 'Starting physics engine…');
     await tick();
@@ -144,14 +157,23 @@ export class Game {
     this.player.model.setOutfit(this.economy.outfit);
 
     // events & settings
-    settings.on('change', () => this.applyGraphics());
-    window.addEventListener('resize', () => this.applyGraphics());
+    settings.on('change', (key) => {
+      if (key === 'fpsLimit') this._nextRender = 0;
+      if (key === 'resScale') this.applyResolution();
+      if (['quality', 'drawDistance', 'shadows', 'postfx', 'ibl'].includes(key)) this.applyGraphics();
+      if (key === 'fov' && this.state === 'paused') this.cam.update(0, 'follow');
+    });
+    window.addEventListener('resize', () => this.applyResolution());
     window.addEventListener('beforeunload', () => { if (this.state === 'playing' || this.state === 'paused') this.saveGame(true); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing') this.pause(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.canControl) this.pause();
+      this.last = performance.now();
+      this._nextRender = this._fpsAcc = this._fpsFrames = 0;
+    });
     this.input.on('unlock', () => {
       if (this.state === 'playing' && !this.suppressPause && !this.ui.modalOpen) this.pause();
     });
-    this.input.on('keydown', (code) => this.onKey(code));
+    this.input.on('keydown', (code, event) => this.onKey(code, event));
     this.canvas.addEventListener('mousedown', () => {
       if (this.state === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback) this.input.requestLock();
     });
@@ -159,6 +181,7 @@ export class Game {
 
     // put the player in a neutral menu position
     this.player.teleport(0, 20, 0);
+    this.env.setTime(18.4, true);
     tickP(1, 'Ready');
     await tick();
     this.state = 'menu';
@@ -168,7 +191,7 @@ export class Game {
     this.last = performance.now();
     this.warmup();
     if (settings.fresh) this.runAutoBenchmark();
-    requestAnimationFrame((t) => this.frame(t));
+    this._requestId = requestAnimationFrame(this._frameCallback);
   }
 
   /** Pre-populate traffic/peds so the menu backdrop is alive. */
@@ -198,10 +221,15 @@ export class Game {
     const r = this.renderer;
     const w = window.innerWidth, h = window.innerHeight;
     const scale = clamp(settings.get('resScale') * this.dynRes, 0.4, 1);
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * scale);
-    r.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    const ratio = Math.min(window.devicePixelRatio || 1, 2) * scale;
+    if (r.getPixelRatio() !== ratio) r.setPixelRatio(ratio);
+    if (w !== this._canvasWidth || h !== this._canvasHeight) {
+      this._canvasWidth = w;
+      this._canvasHeight = h;
+      r.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    }
     this.pipeline?.resize();
   }
 
@@ -216,6 +244,8 @@ export class Game {
     this.drawDistanceSq = settings.get('drawDistance') ** 2;
     this.city.applyQuality();
     this.env.applyQuality();
+    this.vehicles.applyQuality();
+    this.effects.applyQuality();
     this.pipeline?.apply();
   }
 
@@ -279,6 +309,7 @@ export class Game {
     this.combat.refreshWeaponState();
     this.waypoint = null;
     this.deadT = 0;
+    this.failedMission = null;
     this.state = 'playing';
     this.input.enabled = true;
     this.hud.show();
@@ -298,7 +329,7 @@ export class Game {
     this._autosaveT = 0;
     this.input.requestLock();
     if (!save) {
-      this.hud.banner('WELCOME TO LITE CITY', 'Walk to the yellow markers to start missions · Press F to drive', 'info', 4500);
+      this.hud.banner('WELCOME TO LITE CITY', `Walk to the yellow markers to start missions · ${bindingLabel('vehicle')} to drive`, 'info', 4500);
     } else this.hud.toast('Game loaded', 'good', 1800);
     this.events.emit('sessionStart');
   }
@@ -347,6 +378,7 @@ export class Game {
     this.input.exitLock();
     this.player.teleport(0, 20, 0);
     this.player.setVisible(false);
+    this.env.setTime(18.4, true);
     this.audio.resume();
     this.ui.showMain();
   }
@@ -398,7 +430,7 @@ export class Game {
   }
   closeMap() {
     this.ui.hide('map');
-    this.input.requestLock();
+    if (this.state === 'playing') this.input.requestLock();
   }
   openWeapons() {
     this.suppressUnlock();
@@ -413,49 +445,56 @@ export class Game {
   // ======================================================================================================
   // keys
   // ======================================================================================================
-  onKey(code) {
+  onKey(code, event) {
     if (this.state === 'loading' || this.state === 'menu') {
       if (code === 'Escape' && this.ui.modalOpen) this.ui.back();
       return;
     }
     const ui = this.ui;
     if (code === 'Escape') {
-      if (ui.stack.includes('confirm')) { ui.hide('confirm'); return; }
+      if (ui.stack.includes('confirm')) { ui.back(); return; }
       if (ui.stack.includes('shop')) return this.closeShop();
       if (ui.stack.includes('map')) return this.closeMap();
       if (ui.stack.includes('weapons')) return this.closeWeapons();
       if (ui.stack.includes('missionfail')) return;
       if (this.state === 'dead') return;
-      if (ui.stack.includes('settings') || ui.stack.includes('controls') || ui.stack.includes('missions')) return ui.back();
       if (this.state === 'playing') return this.pause();
       if (this.state === 'paused') return this.resume();
       return;
     }
+    if (this.state === 'paused' && ui.stack.at(-1) === 'pause' && this.input.matches('map', code)) {
+      if (!event?.target?.matches('input, select, canvas')) ui.selectPause('map');
+      return;
+    }
     if (this.state !== 'playing') return;
-    if (code === 'KeyM') {
+    if (this.input.matches('map', code)) {
+      if (ui.stack.includes('map') || !ui.modalOpen) event?.preventDefault();
       if (ui.stack.includes('map')) this.closeMap();
       else if (!ui.modalOpen) this.openMap();
       return;
     }
-    if (code === 'Tab') {
-      if (ui.stack.includes('weapons')) this.closeWeapons();
-      else if (!ui.modalOpen && !this.player.inVehicle && this.player.alive) this.openWeapons();
+    if (this.input.matches('weaponWheel', code) && !event?.shiftKey) {
+      if (ui.stack.includes('weapons')) { event?.preventDefault(); this.closeWeapons(); }
+      else if (!ui.modalOpen && !this.player.inVehicle && this.player.alive) { event?.preventDefault(); this.openWeapons(); }
       return;
     }
     if (ui.stack.includes('weapons')) {
-      const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(code);
-      if (n >= 0) { const ids = ['fist', 'bat', 'pistol', 'smg', 'shotgun']; if (this.combat.select(ids[n])) this.closeWeapons(); }
+      const n = this.input.weaponSlot(code);
+      if (n >= 0) {
+        event?.preventDefault();
+        if (this.combat.select(WEAPON_ORDER[n])) this.closeWeapons();
+      }
       return;
     }
     if (ui.modalOpen || !this.player.alive) return;
-    if (code === 'KeyF') {
+    if (this.input.matches('vehicle', code)) {
       if (this.player.inVehicle) this.vehicles.exit();
       else {
         const v = this.vehicles.nearestEnterable();
         if (v) this.vehicles.enter(v);
       }
-    } else if (code === 'KeyE') this.interact();
-    else if (code === 'KeyQ' && this.player.inVehicle) this.cycleRadio();
+    } else if (this.input.matches('interact', code)) this.interact();
+    else if (this.input.matches('radio', code) && this.player.inVehicle) this.cycleRadio();
   }
 
   cycleRadio() {
@@ -464,6 +503,7 @@ export class Game {
     else if (a.station === a.stationCount - 1) { a.toggleRadio(); this.radioName = ''; this.hud.toast('Radio off', 'info', 1200); return; }
     else this.radioName = a.nextStation();
     this.hud.toast(`♪ ${this.radioName}`, 'info', 1800);
+    this.hud.subtitle(`Radio · ${this.radioName}`);
   }
 
   nearShop() {
@@ -490,21 +530,24 @@ export class Game {
 
   computePrompt() {
     const p = this.player;
-    if (!this.canControl || !p.alive) return '';
-    const parts = [];
+    if (!this.canControl || !p.alive) { this.hud.setPrompt(''); return; }
     const shop = this.nearShop();
-    if (shop && !p.inVehicle) parts.push(`<kbd>E</kbd>${SHOP_META[shop.key].label}`);
-    if (!this.mission.active) {
-      const m = this.mission.nearbyStart();
-      if (m) parts.push(`<kbd>E</kbd>Start “${m.name}”`);
+    const mission = this.mission.active || (shop && !p.inVehicle) ? null : this.mission.nearbyStart();
+    const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
+    const interact = shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
+    const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
+      ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
+    const target = interact ? (mission?.start ?? shop?.pos) : enter ? vehicle : null;
+    if (!target) { this.hud.setPrompt(''); return; }
+    const bindings = settings.get('bindings');
+    if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
+      this._promptInteract = interact;
+      this._promptEnter = enter;
+      this._promptBindings = bindings;
+      this._promptHtml = (interact ? `<span><kbd>${bindingLabel('interact')}</kbd>${interact}</span>` : '')
+        + (enter ? `<span><kbd>${bindingLabel('vehicle')}</kbd>${enter}</span>` : '');
     }
-    if (p.inVehicle) {
-      if (p.inVehicle.speedKmh < 25) parts.push('<kbd>F</kbd>Exit vehicle');
-    } else {
-      const v = this.vehicles.nearestEnterable();
-      if (v) parts.push(`<kbd>F</kbd>${v.driver ? 'Hijack' : 'Enter'} ${v.type.name}`);
-    }
-    return parts.join('&nbsp;&nbsp;&nbsp;');
+    this.hud.setPrompt(this._promptHtml, target.x, this.layout.groundY(target.x, target.z) + 1.85, target.z);
   }
 
   // ======================================================================================================
@@ -524,7 +567,8 @@ export class Game {
     return this.mission.getBlips();
   }
   getPoliceBlips() {
-    const out = [];
+    const out = this._policeBlips;
+    out.length = 0;
     if (this.police.wanted <= 0) return out;
     for (const v of this.police.cars) if (v.active && !v.wrecked && v.driver === 'cop') out.push(v);
     for (const c of this.police.cops) if (c.active && c.alive) out.push(c);
@@ -551,7 +595,7 @@ export class Game {
       }
     }
     if (ped.role === 'civ') this.peds.notify('attack', ped.x, ped.z, 30, source);
-    this.audio.thud();
+    this.audio.thud(ped.model.group.position);
   }
 
   onExplosion(x, z, radius, damage, vehicle, source) {
@@ -573,7 +617,7 @@ export class Game {
       }
     }
     if (p.alive && !p.inVehicle && dist2(p.x, p.z, x, z) < r2) {
-      p.takeDamage(damage * (1 - Math.sqrt(dist2(p.x, p.z, x, z)) / radius) * 0.9, 'explosion');
+      p.takeDamage(damage * (1 - Math.sqrt(dist2(p.x, p.z, x, z)) / radius) * 0.9, 'explosion', x, z);
     }
     this.peds.notify('explosion', x, z, 70, source);
     this.cam.addShake(clamp(1 - Math.sqrt(dist2(p.x, p.z, x, z)) / 50, 0, 1));
@@ -587,8 +631,7 @@ export class Game {
     this.deathKind = 'wasted';
     this.audio.stopEngine();
     this.audio.hornStop();
-    this.hud.banner('WASTED', '', '', 4000);
-    this.hud.el.banner.className = 'bad';
+    this.hud.banner('EMERGENCY EXTRACTION', '', 'bad', 4000);
     this.failMissionQuietly('You were killed');
     this.events.emit('playerDied', source);
   }
@@ -606,11 +649,12 @@ export class Game {
       v.controls.throttle = 0; v.controls.brake = 1;
       this.player.exitVehicle(v.x, v.z, v.yaw);
     }
-    this.hud.banner('BUSTED', '', '', 4000);
+    this.hud.banner('TAKEN INTO CUSTODY', '', 'warn', 4000);
     this.failMissionQuietly('You were arrested');
   }
 
   failMissionQuietly(reason) {
+    this.failedMission = this.mission.active?.def ?? null;
     if (!this.mission.active) return;
     const def = this.mission.active.def;
     this.mission.abort(true);
@@ -618,11 +662,28 @@ export class Game {
     this.audio.missionFail();
   }
 
+  retryAfterDeath() {
+    const def = this.failedMission;
+    if (!def) return;
+    this.respawn();
+    if (def.needsVehicle) {
+      const { x, z } = def.start;
+      const vehicle = this.vehicles.nearestVehicle(x, z, 28, (v) => !v.driver)
+        ?? this.vehicles.create('sedan', 0x526878, 'parked');
+      vehicle.place(x, z, def.start.yaw ?? 0);
+      this.vehicles.enter(vehicle);
+    } else {
+      this.player.teleport(def.start.x, def.start.z, def.start.yaw ?? 0);
+    }
+    this.mission.start(def.id);
+  }
+
   respawn() {
     const kind = this.deathKind;
     const p = this.player;
     const S = this.layout.specials;
     this.ui.hide('gameover');
+    this.failedMission = null;
     let fee;
     let spot;
     if (kind === 'busted') {
@@ -660,12 +721,17 @@ export class Game {
   // main loop
   // ======================================================================================================
   frame(now) {
-    requestAnimationFrame((t) => this.frame(t));
-    const realMs = now - this.last;
-    let dt = realMs / 1000;
+    this._requestId = requestAnimationFrame(this._frameCallback);
+    const limit = this.bench ? 0 : settings.get('fpsLimit');
+    if (limit > 0) {
+      if (now < this._nextRender - 0.5) return;
+      const period = 1000 / limit;
+      this._nextRender = (this._nextRender > now - period ? this._nextRender : now) + period;
+    }
+    const realMs = Math.max(0, now - this.last);
+    const elapsed = realMs / 1000;
     this.last = now;
-    if (!(dt > 0)) dt = 0.016;
-    dt = Math.min(dt, 0.05);
+    const dt = Math.min(elapsed || 0.016, 0.05);
     this.frameNo++;
 
     if (!document.hidden) {
@@ -673,7 +739,7 @@ export class Game {
         this.frameMsEMA = this.frameMsEMA ? this.frameMsEMA * 0.9 + realMs * 0.1 : realMs;
       } else {
         const b = this.bench;
-        b.t += dt;
+        b.t += elapsed;
         if (b.t >= 0.6) { b.frames++; b.sum += realMs; }
         if (b.t >= 3.0) {
           const avg = b.frames > 0 ? b.sum / b.frames : realMs;
@@ -692,29 +758,33 @@ export class Game {
     }
 
     // fps + dynamic resolution
-    this._fpsAcc += dt; this._fpsFrames++;
-    if (this._fpsAcc >= 1) {
-      this.fps = this._fpsFrames / this._fpsAcc;
-      this._fpsAcc = 0; this._fpsFrames = 0;
-      this._resCooldownT = Math.max(0, this._resCooldownT - 1);
-      this.adaptResolution();
+    if (!document.hidden && realMs > 0) {
+      this._fpsAcc += elapsed;
+      this._fpsFrames++;
+      if (this._fpsAcc >= 1) {
+        this.fps = this._fpsFrames / this._fpsAcc;
+        this._fpsAcc = this._fpsFrames = 0;
+        this._resCooldownT = Math.max(0, this._resCooldownT - 1);
+        this.adaptResolution();
+      }
     }
 
     try {
+      this.ui.update(now);
       this.step(dt);
+      this.pipeline.render(dt);
     } catch (err) {
       this.fatal(err);
       return;
     }
-    this.pipeline.render(dt);
     this.input.endFrame();
   }
 
   adaptResolution() {
     if (this.bench || (this.state !== 'playing' && this.state !== 'menu')) return;
     if (this._resCooldownT > 0) return;
-    const targets = { low: 33.3, medium: 22.2, high: 17.2, custom: 22.2 };
-    const target = targets[settings.get('quality')] || 22.2;
+    const limit = settings.get('fpsLimit');
+    const target = Math.max(TIER_FRAME_MS[settings.get('quality')] || 22.2, limit ? 1000 / limit : 0);
     if (this.frameMsEMA > target * 1.15 && this.dynRes > 0.55) {
       this._highMsCount++;
       this._lowMsCount = 0;
@@ -772,15 +842,21 @@ export class Game {
       let ctl = null;
       if (playing && st === 'playing' && this.canControl && player.alive && !player.inVehicle) {
         const i = this.input;
-        ctl = {
-          fwd: i.isDown('KeyW'), back: i.isDown('KeyS'), left: i.isDown('KeyA'), right: i.isDown('KeyD'),
-          sprint: i.isDown('ShiftLeft') || i.isDown('ShiftRight'), jump: i.wasPressed('Space'), crouchToggle: i.wasPressed('KeyC'),
-          walk: i.isDown('AltLeft') || i.isDown('AltRight'), aim: i.mouseDown[2], fire: i.mouseDown[0],
-        };
+        ctl = this._playerControls;
+        ctl.fwd = i.isActionDown('forward');
+        ctl.back = i.isActionDown('back');
+        ctl.left = i.isActionDown('left');
+        ctl.right = i.isActionDown('right');
+        ctl.sprint = i.isActionDown('sprint');
+        ctl.jump = i.wasActionPressed('jump');
+        ctl.crouchToggle = i.wasActionPressed('crouch');
+        ctl.walk = i.isActionDown('walk');
+        ctl.aim = i.isActionDown('aim');
+        ctl.fire = i.isActionDown('attack');
       }
 
       // --- physics
-      this.physics.update(dt, (h) => { this.vehicles.fixedPre(h); this.traffic.fixedStep(h); }, (h) => this.vehicles.fixedPost(h));
+      this.physics.update(dt, this._fixedPre, this._fixedPost);
 
       // --- player
       if (inGame) {
@@ -823,41 +899,54 @@ export class Game {
 
     // --- camera (always)
     if (st === 'menu') this.cam.update(rawDt, 'menu');
-    else if (dt > 0 || st === 'paused') this.cam.update(Math.min(rawDt, 0.05) * (scale > 0 ? 1 : 0), st === 'dead' ? 'follow' : 'follow');
+    else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0, 'follow');
     this.camera.updateMatrixWorld();
 
     // --- environment & visuals
-    const focus = st === 'menu' ? { x: 0, z: 20 } : player;
+    const focus = st === 'menu' ? this._menuFocus : player;
     this.env.update(dt, this.camera, focus);
     this.city.update(dt, this.camera.position, this.time);
     this.ambient.update(dt, this.camera.position, this.time);
 
-    // --- audio ambience
-    if (st === 'playing' || st === 'menu' || st === 'dead') {
+    // The camera is the spatial listener. Menus and enclosed cabins filter the world bus.
+    if (this.audio.ok) {
+      const vehicle = player.inVehicle;
+      const cameraPosition = this.camera.position;
+      const forward = this.camera.getWorldDirection(this._listenerForward);
+      this.audio.updateListener(cameraPosition, Math.atan2(forward.x, forward.z));
+      this.audio.setWorldMix(!!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen));
+
       let trafficNear = 0;
       for (const v of this.traffic.pool) {
-        if (!v.active || v.kinematic === false) continue;
-        const d = Math.hypot(v.x - this.camera.position.x, v.z - this.camera.position.z);
-        trafficNear = Math.max(trafficNear, clamp(1 - d / 60, 0, 1) * clamp(Math.abs(v.speed) / 10, 0.3, 1));
+        if (!v.active || !v.kinematic) continue;
+        const d2 = dist2(v.x, v.z, cameraPosition.x, cameraPosition.z);
+        if (d2 >= 60 ** 2) continue;
+        trafficNear = Math.max(trafficNear, (1 - Math.sqrt(d2) / 60) * clamp(Math.abs(v.speed) / 10, 0.3, 1));
       }
-      this.audio.updateAmbient(dt, {
-        rain: this.env.rainF, storm: this.env.stormF, night: this.env.nightF,
-        trafficNear, speed: 0, wanted: this.police.wanted,
-      });
-      this.audio.updateSiren(st === 'menu' ? -1 : this.police.sirenDist);
+      const ambience = this._ambience;
+      ambience.rain = this.env.rainF;
+      ambience.storm = this.env.stormF;
+      ambience.night = this.env.nightF;
+      ambience.trafficNear = trafficNear;
+      ambience.speed = vehicle ? Math.abs(vehicle.speed) / vehicle.type.maxSpeed : 0;
+      ambience.wanted = this.police.wanted;
+      ambience.district = this.layout.districtAt(focus.x, focus.z)?.id;
+      this.audio.updateAmbient(dt, ambience);
+      const siren = st === 'menu' ? null : this.police.sirenVehicle;
+      this.audio.updateSiren(siren ? this.police.sirenDist : -1, siren?.group.position, rawDt, siren);
     }
 
     // --- HUD
     if (st !== 'menu' && st !== 'loading') {
-      this.hud.setPrompt(this.computePrompt());
+      this.computePrompt();
       this.hud.update(rawDt, this.fps);
       const lockHint = st === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback;
       this.hud.el.lock.classList.toggle('hidden', !lockHint);
-      if (this.ui.stack.includes('map')) this.ui.drawMap();
     }
   }
 
   fatal(err) {
+    cancelAnimationFrame(this._requestId);
     console.error(err);
     const el = document.getElementById('fatal');
     el.textContent = 'A runtime error occurred:\n\n' + (err && err.stack ? err.stack : String(err)) + '\n\nReload the page to continue.';

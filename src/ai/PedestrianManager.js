@@ -10,6 +10,7 @@ const _tmp = {};
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
 const _sph = new THREE.Sphere();
+const _crossPoint = {};
 
 /** Civilian pedestrians: sidewalk walking, crossing with lights, reactions. */
 export class PedestrianManager {
@@ -50,7 +51,8 @@ export class PedestrianManager {
     const cam = this.game.camera;
     _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
-    _sph.set(new THREE.Vector3(x, 1, z), 2);
+    _sph.center.set(x, 1, z);
+    _sph.radius = 2;
     return _frustum.intersectsSphere(_sph);
   }
 
@@ -190,7 +192,7 @@ export class PedestrianManager {
           p.kx += v.vx * 0.2; p.kz += v.vz * 0.2;
           if (src === 'player') {
             g.police.reportCrime(p.alive ? 'hit_ped' : 'kill_ped', p.x, p.z);
-            g.audio.thud();
+            g.audio.thud(p.model.group.position);
           }
         } else if (d < 7 && (p.state === 'walk' || p.state === 'wait' || p.state === 'idle' || p.state === 'cross')) {
           if (v.driver === 'player' && sp > 6) this.flee(p, v.x, v.z, 4);
@@ -238,9 +240,9 @@ export class PedestrianManager {
 
   _facingPlayer(p, player, pd) {
     // is the ped inside the player's aim cone?
-    const f = { x: Math.sin(g_cam(this).yaw), z: Math.cos(g_cam(this).yaw) };
+    const yaw = this.game.cam.yaw;
     const dx = p.x - player.x, dz = p.z - player.z;
-    return (dx * f.x + dz * f.z) / Math.max(pd, 0.01) > 0.93;
+    return (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / Math.max(pd, 0.01) > 0.93;
   }
 
   // ---- behaviours ------------------------------------------------------------------------------
@@ -298,8 +300,7 @@ export class PedestrianManager {
 
   _crossTarget(p, lay) {
     const t = p.cross;
-    lay.ringPoint(t.target, lay.ringCornerS(t.target, t.corner), _tmp);
-    return { x: _tmp.x, z: _tmp.z };
+    return lay.ringPoint(t.target, lay.ringCornerS(t.target, t.corner), _crossPoint);
   }
 
   _wait(p, dt, lay, time) {
@@ -416,7 +417,7 @@ export class PedestrianManager {
       if (p.attackT <= 0) {
         p.attackT = 1.1;
         p.attackAnim = 0;
-        if (!player.inVehicle) player.takeDamage(7, 'ped');
+        if (!player.inVehicle) player.takeDamage(7, 'ped', p.x, p.z);
         this.game.audio.punch();
       }
     }
@@ -428,9 +429,6 @@ export class PedestrianManager {
   }
 }
 
-function g_cam(mgr) {
-  return mgr.game.cam;
-}
 function dampAngleSimple(a, b, t) {
   let d = (b - a + Math.PI) % (Math.PI * 2);
   if (d < 0) d += Math.PI * 2;

@@ -17,27 +17,35 @@
     <!-- ================= HUD ================= -->
     <div id="hud" class="hidden">
       <div id="hud-damage"></div>
+      <div id="hud-lowhp"></div>
       <div id="hud-vignette"></div>
+      <div id="hud-dir-dmg" aria-hidden="true">
+        <svg viewBox="0 0 176 176"><path d="M57 22 Q88 6 119 22" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>
+      </div>
       <div id="crosshair"><span></span><span></span><span></span><span></span><i id="hitmarker"></i></div>
 
       <div id="hud-topright">
-        <div id="hud-cash"><span class="cur">$</span><span id="cash-val">0</span></div>
-        <div id="hud-stars" aria-label="Wanted level"><b>★</b><b>★</b><b>★</b><b>★</b><b>★</b></div>
-        <div id="hud-clock"><span id="clock-val">09:00</span><span id="weather-val">☀</span></div>
+        <div id="hud-cash-row">
+          <div id="hud-cash"><span class="cur">$</span><span id="cash-val">0</span></div>
+          <span id="hud-cash-delta"></span>
+        </div>
+        <div id="hud-stars" aria-label="Wanted level 0"></div>
+        <div id="hud-clock"><span id="clock-val">09:00</span><span id="weather-val"></span></div>
       </div>
 
       <div id="hud-minimap">
-        <div id="minimap-frame"><canvas id="minimap" width="400" height="400"></canvas><span id="minimap-n">N</span></div>
+        <div id="minimap-frame"><canvas id="minimap" width="400" height="400" aria-label="Minimap"></canvas><span id="minimap-n" aria-hidden="true">N</span></div>
+        <div id="minimap-district"></div>
         <div id="hud-bars">
-          <div class="bar hp"><i id="bar-hp"></i><span id="bar-hp-t">100</span></div>
-          <div class="bar armor"><i id="bar-armor"></i></div>
-          <div class="bar stamina"><i id="bar-stamina"></i></div>
+          <div class="bar-row"><span class="bar-ico hp"></span><div class="bar hp" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100"><div class="ghost"></div><i id="bar-hp"></i><span id="bar-hp-t">100</span></div></div>
+          <div class="bar-row"><span class="bar-ico armor"></span><div class="bar armor" role="meter" aria-label="Armor" aria-valuemin="0" aria-valuemax="100"><i id="bar-armor"></i></div></div>
+          <div class="bar-row"><span class="bar-ico stamina"></span><div class="bar stamina" role="meter" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100"><i id="bar-stamina"></i></div></div>
         </div>
         <div id="hud-waypoint" class="hidden"></div>
       </div>
 
       <div id="hud-objective" class="hidden">
-        <div id="obj-title"></div>
+        <div class="obj-head"><div id="obj-title"></div><div id="obj-dist" class="hidden"></div></div>
         <div id="obj-lines"></div>
         <div id="obj-timer"></div>
       </div>
@@ -45,24 +53,26 @@
       <div id="hud-weapon">
         <div id="weapon-icon"></div>
         <div id="weapon-meta"><div id="weapon-name">Fists</div><div id="weapon-ammo">—</div></div>
+        <div id="weapon-reload" class="hidden" aria-label="Reloading"><i></i></div>
       </div>
 
       <div id="hud-speedo" class="hidden">
         <svg id="gauge" viewBox="0 0 200 200" aria-hidden="true">
           <circle cx="100" cy="100" r="96" class="g-bg"/>
-          <circle cx="100" cy="100" r="96" class="g-rim"/>
+          <path d="M34.95 165.05 A92 92 0 1 1 165.05 165.05" class="g-track"/>
+          <path id="gauge-arc" d="M34.95 165.05 A92 92 0 1 1 165.05 165.05" pathLength="100" stroke-dasharray="0 100" class="g-arc"/>
           <g id="gauge-ticks"></g>
-          <g id="gauge-needle"><polygon points="97,100 100,32 103,100" class="g-needle"/></g>
-          <circle cx="100" cy="100" r="9" class="g-hub"/>
         </svg>
         <div id="speedo-read"><div id="speed-val">0</div><div id="speed-unit">km/h</div></div>
+        <div id="speed-gear" aria-label="Gear">N</div>
         <div id="speed-veh">Sedan</div>
-        <div class="bar veh"><i id="bar-veh"></i></div>
+        <div class="speed-dmg-row"><span id="speed-dmg-icon"></span><div class="bar veh" role="meter" aria-label="Vehicle condition" aria-valuemin="0" aria-valuemax="100"><i id="bar-veh"></i></div><span id="speed-dmg-value">100%</span></div>
         <div id="speed-radio"></div>
       </div>
 
       <div id="hud-prompt" class="hidden"></div>
-      <div id="hud-toasts"></div>
+      <div id="hud-subtitle" class="hidden" role="status"></div>
+      <div id="hud-toasts" aria-live="polite"></div>
       <div id="hud-banner" class="hidden"><h1 id="banner-title"></h1><p id="banner-sub"></p></div>
       <div id="hud-arrest" class="hidden"><div><i id="arrest-fill"></i></div><span>BEING ARRESTED</span></div>
       <div id="hud-fps" class="hidden">60 FPS</div>
@@ -74,8 +84,8 @@
     <section id="screen-loading" class="screen">
       <div class="loading-card">
         <h1 class="logo">LITE<span>CITY</span></h1>
-        <div class="loading-bar"><i id="loading-fill"></i></div>
-        <p id="loading-text">Starting…</p>
+        <div class="loading-bar" role="progressbar" aria-label="Loading city" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="loading-fill"></i></div>
+        <div class="loading-meta"><p id="loading-text">Starting…</p><output id="loading-pct">0%</output></div>
         <p class="tip" id="loading-tip"></p>
       </div>
     </section>
@@ -85,36 +95,55 @@
       <div class="letterbox top"></div><div class="letterbox bottom"></div>
       <div class="menu-shell">
         <div class="menu-brand">
-          <h1 class="logo big">LITE<span>CITY</span></h1>
-          <p>A lightweight open-world action game</p>
+          <div class="brand-lockup">
+            <span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M7 28V14h6v9h7V8h6v15h7v5H7Z" fill="currentColor"/><path d="M7 33h26" stroke="currentColor" stroke-width="2"/></svg></span>
+            <h1 class="logo big">LITE<span>CITY</span></h1>
+          </div>
         </div>
         <nav class="menu-list">
-          <button class="btn primary" id="btn-continue">Continue</button>
-          <button class="btn" id="btn-new">New Game</button>
+          <button class="btn primary" id="btn-new">Play</button>
+          <button class="btn" id="btn-continue">Continue</button>
           <button class="btn" id="btn-main-settings">Settings</button>
           <button class="btn" id="btn-main-controls">Controls</button>
+          <button class="btn" id="btn-main-credits">Credits</button>
           <button class="btn danger small" id="btn-delete-save">Delete Save</button>
         </nav>
         <div class="menu-save" id="menu-save-info"></div>
         <div class="menu-note" id="menu-note"></div>
-        <div class="menu-footer">Original assets · Three.js + Rapier · v1.0</div>
       </div>
     </section>
 
     <!-- ================= PAUSE ================= -->
     <section id="screen-pause" class="screen hidden">
-      <div class="panel narrow">
-        <h2>Paused</h2>
-        <div class="pause-stats" id="pause-stats"></div>
-        <div class="menu-list">
-          <button class="btn primary" id="btn-resume">Resume</button>
-          <button class="btn" id="btn-missions">Missions &amp; Progress</button>
-          <button class="btn" id="btn-restart-mission">Restart Mission</button>
-          <button class="btn" id="btn-abort-mission">Abort Mission</button>
-          <button class="btn" id="btn-save">Save Game</button>
-          <button class="btn" id="btn-pause-settings">Settings</button>
-          <button class="btn" id="btn-pause-controls">Controls</button>
-          <button class="btn danger" id="btn-quit">Quit to Main Menu</button>
+      <div class="panel pause-shell">
+        <header class="pause-header">
+          <h2 class="pause-title">Paused</h2>
+          <div class="pause-tabs" id="pause-tabs" role="tablist" aria-label="Pause menu">
+            <button class="ptab" role="tab" id="btn-pause-map" data-pane="map" aria-controls="pane-map">Map</button>
+            <button class="ptab" role="tab" id="btn-missions" data-pane="missions" aria-controls="pane-missions">Missions</button>
+            <button class="ptab" role="tab" id="btn-pause-shop" data-pane="shop" aria-controls="pane-shop">Shop</button>
+            <button class="ptab active" role="tab" id="btn-pause-stats" data-pane="stats" aria-controls="pane-stats" aria-selected="true">Stats</button>
+            <button class="ptab" role="tab" id="btn-pause-settings" data-pane="settings" aria-controls="pane-settings">Settings</button>
+            <button class="ptab" role="tab" id="btn-pause-controls" data-pane="controls" aria-controls="pane-controls">Controls</button>
+          </div>
+        </header>
+        <div class="pause-body">
+          <div class="pause-pane hidden" id="pane-map" role="tabpanel" aria-labelledby="btn-pause-map"><div class="pause-map-wrap" data-map-view></div></div>
+          <div class="pause-pane hidden" id="pane-missions" role="tabpanel" aria-labelledby="btn-missions">
+            <div class="mission-toolbar">
+              <strong>Mission progress</strong>
+              <div><button class="btn inline" id="btn-restart-mission">Restart Mission</button> <button class="btn inline" id="btn-abort-mission">Abort Mission</button></div>
+            </div>
+            <div id="mission-list" class="mission-list"></div>
+          </div>
+          <div class="pause-pane hidden" id="pane-shop" role="tabpanel" aria-labelledby="btn-pause-shop"><div class="shop-dir" id="shop-directory"></div></div>
+          <div class="pause-pane" id="pane-stats" role="tabpanel" aria-labelledby="btn-pause-stats"><div class="stats-grid" id="pause-stats"></div></div>
+          <div class="pause-pane hidden" id="pane-settings" role="tabpanel" aria-labelledby="btn-pause-settings"></div>
+          <div class="pause-pane hidden" id="pane-controls" role="tabpanel" aria-labelledby="btn-pause-controls"></div>
+        </div>
+        <div class="pause-footer">
+          <div class="pause-footer-left"><button class="btn primary" id="btn-resume">Resume</button><button class="btn" id="btn-save">Save Game</button><output id="pause-save-status" role="status"></output></div>
+          <div class="pause-footer-right"><button class="btn danger" id="btn-quit">Quit to Main Menu</button></div>
         </div>
       </div>
     </section>
@@ -151,6 +180,8 @@
             <select data-setting="weather"><option value="auto">Dynamic</option><option value="clear">Clear</option><option value="overcast">Overcast</option><option value="rain">Light rain</option><option value="storm">Storm</option><option value="fog">Fog</option></select></div>
           <div class="row"><label>Day length <output data-out="dayLength"></output></label>
             <input type="range" min="2" max="30" step="1" data-setting="dayLength" /></div>
+          <div class="row"><label>FPS limit</label>
+            <select data-setting="fpsLimit" data-num="1"><option value="0">Display refresh rate</option><option value="30">30 FPS</option><option value="45">45 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select></div>
           <div class="row"><label>Show FPS counter</label><input type="checkbox" data-setting="showFps" /></div>
         </div>
         <div class="tab-body hidden" id="tab-audio">
@@ -162,6 +193,10 @@
         <div class="tab-body hidden" id="tab-game">
           <div class="row"><label>Mouse sensitivity <output data-out="sensitivity"></output></label><input type="range" min="0.3" max="2.5" step="0.05" data-setting="sensitivity" /></div>
           <div class="row"><label>Invert Y axis</label><input type="checkbox" data-setting="invertY" /></div>
+          <div class="row"><label>Vertical field of view <output data-out="fov"></output></label><input type="range" min="48" max="86" step="1" data-setting="fov" /></div>
+          <div class="row"><label>UI scale <output data-out="uiScale"></output></label><input type="range" min="0.8" max="1.2" step="0.05" data-setting="uiScale" /></div>
+          <div class="row"><label>Subtitle size <output data-out="subtitleSize"></output></label><input type="range" min="12" max="28" step="1" data-setting="subtitleSize" /></div>
+          <div class="row"><label>Colorblind-friendly palette</label><input type="checkbox" data-setting="colorblind" /></div>
         </div>
         <div class="panel-actions"><span id="settings-msg"></span><button class="btn primary" id="btn-settings-back">Back</button></div>
       </div>
@@ -171,35 +206,26 @@
     <section id="screen-controls" class="screen hidden">
       <div class="panel wide">
         <h2>Controls</h2>
-        <div class="keys-grid">
-          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move / drive</span></div>
-          <div><kbd>Mouse</kbd><span>Look (arrow keys also rotate the camera)</span></div>
-          <div><kbd>Shift</kbd><span>Sprint</span></div>
-          <div><kbd>Space</kbd><span>Jump / handbrake</span></div>
-          <div><kbd>C</kbd><span>Crouch</span></div>
-          <div><kbd>Alt</kbd><span>Walk slowly</span></div>
-          <div><kbd>F</kbd><span>Enter / exit vehicle</span></div>
-          <div><kbd>E</kbd><span>Interact (shops, missions)</span></div>
-          <div><kbd>Left Mouse</kbd><span>Attack / shoot</span></div>
-          <div><kbd>Right Mouse</kbd><span>Aim</span></div>
-          <div><kbd>R</kbd><span>Reload</span></div>
-          <div><kbd>Tab</kbd><span>Weapon selection (or <kbd>1</kbd>–<kbd>5</kbd>, mouse wheel)</span></div>
-          <div><kbd>H</kbd><span>Vehicle horn</span></div>
-          <div><kbd>Q</kbd><span>Radio on / next station</span></div>
-          <div><kbd>M</kbd><span>World map (click to set a waypoint)</span></div>
-          <div><kbd>Esc</kbd><span>Pause menu</span></div>
+        <div class="keys-grid" id="key-bindings"></div>
+        <div class="controls-note">
+          <span>Move the mouse to look. Scroll to cycle weapons. Press Escape to pause or go back.</span>
+          <button class="btn inline" type="button" id="btn-reset-bindings">Reset bindings</button>
         </div>
+        <p id="binding-status" role="status" aria-live="polite"></p>
         <div class="panel-actions"><button class="btn primary" id="btn-controls-back">Back</button></div>
       </div>
     </section>
 
-    <!-- ================= MISSIONS LIST ================= -->
-    <section id="screen-missions" class="screen hidden">
+    <section id="screen-credits" class="screen hidden">
       <div class="panel wide">
-        <h2>Missions &amp; Progress</h2>
-        <div id="mission-list"></div>
-        <div id="progress-extra"></div>
-        <div class="panel-actions"><button class="btn primary" id="btn-missions-back">Back</button></div>
+        <h2>Credits</h2>
+        <div class="credits-list">
+          <div class="credit-box"><h4>City and artwork</h4><p>Original procedural models, textures, shaders and interface artwork.</p></div>
+          <div class="credit-box"><h4>Sound</h4><p>Original synthesis using the Web Audio API.</p></div>
+          <div class="credit-box"><h4>Typography</h4><p>Barlow Condensed by Jeremy Tribby and Inter by Rasmus Andersson, both under the SIL Open Font License.</p></div>
+          <div class="credit-box"><h4>Technology</h4><p>Three.js, Rapier and Vite.</p></div>
+        </div>
+        <div class="panel-actions"><button class="btn primary" id="btn-credits-back">Back</button></div>
       </div>
     </section>
 
@@ -211,8 +237,17 @@
           <div class="shop-cash"><span>Cash</span><b id="shop-cash">$0</b></div>
         </div>
         <div class="tabs" id="shop-tabs"></div>
-        <div id="shop-items" class="shop-items"></div>
-        <div class="panel-actions"><span id="shop-msg"></span><button class="btn primary" id="btn-shop-close">Leave</button></div>
+        <div class="shop-layout">
+          <div id="shop-items" class="shop-items"></div>
+          <aside class="shop-preview-col" aria-label="Item preview">
+            <div class="shop-preview-stage" id="shop-preview-stage">
+              <canvas id="shop-preview-canvas" aria-label="Rotating 3D item" role="img"></canvas>
+              <span class="shop-preview-hint">Drag to rotate</span>
+            </div>
+            <div class="shop-preview-info"><h4 id="shop-preview-name"></h4><p id="shop-preview-desc"></p><div class="shop-preview-meta" id="shop-preview-meta"></div></div>
+          </aside>
+        </div>
+        <div class="panel-actions"><span id="shop-msg" role="status"></span><button class="btn primary" id="btn-shop-close">Leave</button></div>
       </div>
     </section>
 
@@ -220,27 +255,27 @@
     <section id="screen-weapons" class="screen hidden transparent">
       <div class="weapon-wheel">
         <h3>Select weapon</h3>
-        <div id="weapon-list"></div>
-        <p>Click a weapon, press <kbd>1</kbd>–<kbd>5</kbd>, or press <kbd>Tab</kbd> to close</p>
+        <div class="wheel-stage" id="weapon-list"></div>
+        <p>Choose a weapon or use its shortcut · <kbd id="wheel-close-key">Tab</kbd> closes the wheel</p>
       </div>
     </section>
 
     <!-- ================= MAP ================= -->
     <section id="screen-map" class="screen hidden">
       <div class="panel map-panel">
-        <div class="map-head"><h2>Los Lite — World Map</h2><span>Click to place a waypoint · Click it again to remove · <kbd>M</kbd> to close</span></div>
-        <canvas id="worldmap" width="900" height="900"></canvas>
-        <div id="map-legend"></div>
+        <div class="map-head"><h2>Los Lite World Map</h2><button class="btn inline" type="button" id="btn-map-close">Back</button></div>
+        <div data-map-view></div>
       </div>
     </section>
 
     <!-- ================= GAME OVER ================= -->
     <section id="screen-gameover" class="screen hidden">
       <div class="gameover-card">
-        <h1 id="go-title">WASTED</h1>
+        <h1 id="go-title">Emergency extraction</h1>
         <p id="go-sub"></p>
         <div class="menu-list">
-          <button class="btn primary" id="btn-go-respawn">Respawn</button>
+          <button class="btn primary hidden" id="btn-go-retry">Retry Mission</button>
+          <button class="btn" id="btn-go-respawn">Respawn</button>
           <button class="btn" id="btn-go-load">Load Last Save</button>
           <button class="btn" id="btn-go-menu">Main Menu</button>
         </div>

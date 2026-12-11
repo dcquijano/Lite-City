@@ -152,7 +152,7 @@ export class VehicleManager extends Emitter {
     p.enterVehicle(v);
     g.cam.snap = true;
     g.audio.doorClose();
-    g.audio.startEngine(v.type.engine);
+    g.audio.startEngine(v.typeId, v.type.engine);
     g.events.emit('enterVehicle', v);
     g.mission?.onEnterVehicle?.(v);
     return true;
@@ -206,6 +206,16 @@ export class VehicleManager extends Emitter {
   }
 
   // ---- per-step hooks ---------------------------------------------------------------------
+  applyQuality() {
+    const enabled = settings.get('quality') !== 'low';
+    for (const light of this.headSpots) {
+      light.visible = enabled;
+      if (!enabled) light.intensity = 0;
+    }
+    this.sirenLight.visible = enabled;
+    if (!enabled) this.sirenLight.intensity = 0;
+  }
+
   fixedPre(dt) {
     for (const v of this.list) v.prePhysics(dt);
   }
@@ -222,11 +232,11 @@ export class VehicleManager extends Emitter {
 
     if (pv && g.canControl) {
       const c = pv.controls;
-      const W = inp.isDown('KeyW'), S = inp.isDown('KeyS');
-      const A = inp.isDown('KeyA'), D = inp.isDown('KeyD');
+      const W = inp.isActionDown('forward'), S = inp.isActionDown('back');
+      const A = inp.isActionDown('left'), D = inp.isActionDown('right');
       c.throttle = W ? 1 : 0;
       c.brake = S ? 1 : 0;
-      c.handbrake = inp.isDown('Space');
+      c.handbrake = inp.isActionDown('jump');
       const target = (D ? 1 : 0) - (A ? 1 : 0);
       const sp = Math.abs(pv.speed);
       const lim = 1 - clamp(sp / pv.type.maxSpeed, 0, 1) * 0.55;
@@ -234,14 +244,15 @@ export class VehicleManager extends Emitter {
       this.steerIn = damp(this.steerIn, target * lim, rate, dt);
       c.steer = this.steerIn;
       // horn
-      if (inp.isDown('KeyH')) {
+      if (inp.isActionDown('horn')) {
         if (!this.hornOn) { this.hornOn = true; g.audio.hornStart(pv.typeId === 'police' ? 1.2 : pv.typeId === 'motorcycle' ? 1.6 : 1); }
         g.police.onPlayerHonk?.(pv);
       } else if (this.hornOn) {
         this.hornOn = false;
         g.audio.hornStop();
       }
-      g.audio.updateEngine(clamp(sp / pv.type.maxSpeed, 0, 1.1), c.throttle, c.handbrake);
+      g.audio.updateEngine(clamp(sp / pv.type.maxSpeed, 0, 1.1), c.throttle, c.handbrake,
+        pv.gear, clamp(Math.abs(pv.latSpeed) / 6.5, 0, 1), g.layout.surfaceAt(pv.x, pv.z));
     } else if (pv) {
       pv.controls.throttle = 0; pv.controls.brake = 1;
     }
@@ -260,7 +271,7 @@ export class VehicleManager extends Emitter {
     }
 
     // Update real spotlight & siren light pool (Medium / High only)
-    const allowReal = settings.get('quality') !== 'low';
+    const allowReal = this.sirenLight.visible;
     if (allowReal && pv && pv.lightsOn && !pv.wrecked) {
       const sy = Math.sin(pv.yaw), cy = Math.cos(pv.yaw);
       const halfL = pv.type.size[1] * 0.48;
@@ -268,7 +279,7 @@ export class VehicleManager extends Emitter {
       const gy = g.layout.groundY(pv.x, pv.z) + 0.72;
       for (let i = 0; i < 2; i++) {
         const sp = this.headSpots[i];
-        if (pv.typeId === 'motorcycle' && i === 1) { sp.visible = false; continue; }
+        if (pv.typeId === 'motorcycle' && i === 1) { sp.intensity = 0; continue; }
         const side = i === 0 ? -offX : offX;
         const ox = pv.x + sy * halfL + cy * side;
         const oz = pv.z + cy * halfL - sy * side;
@@ -276,19 +287,17 @@ export class VehicleManager extends Emitter {
         sp.target.position.set(ox + sy * 20, gy - 1.3, oz + cy * 20);
         sp.target.updateMatrixWorld();
         sp.intensity = 28 * g.env.lampF;
-        sp.visible = true;
       }
     } else {
-      for (const sp of this.headSpots) sp.visible = false;
+      for (const sp of this.headSpots) sp.intensity = 0;
     }
     if (allowReal && nearestSiren) {
       const ph = Math.floor(g.time * 7.5) % 2;
       this.sirenLight.color.setHex(ph === 0 ? 0xff2424 : 0x2468ff);
       this.sirenLight.position.set(nearestSiren.x, g.layout.groundY(nearestSiren.x, nearestSiren.z) + 2.45, nearestSiren.z);
       this.sirenLight.intensity = 9;
-      this.sirenLight.visible = true;
     } else {
-      this.sirenLight.visible = false;
+      this.sirenLight.intensity = 0;
     }
     // keep owned vehicle health in sync
     if (pv && pv.owned) pv.owned.health = pv.health;
@@ -299,7 +308,7 @@ export class VehicleManager extends Emitter {
         if (!v.active || v.wrecked || v.driver === null || v.driver === 'player') continue;
         if (Math.abs(v.speed) < 3.5) continue;
         if (v.distTo(p.x, p.z) < 0.55) {
-          p.takeDamage(Math.min(45, Math.abs(v.speed) * 2.4), 'vehicle');
+          p.takeDamage(Math.min(45, Math.abs(v.speed) * 2.4), 'vehicle', v.x, v.z);
           const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
           p.vx = sy * Math.abs(v.speed) * 0.6; p.vz = cy * Math.abs(v.speed) * 0.6;
           g.audio.thud();

@@ -38,6 +38,11 @@ export const SaveSystem = {
   info() {
     const d = this.load();
     if (!d) return null;
-    return { cash: d.cash, savedAt: d.savedAt, playTime: d.stats?.playTime || 0, missions: Object.values(d.missions || {}).filter((m) => m.completed).length };
+    return {
+      cash: d.economy?.cash ?? d.cash ?? 0,
+      savedAt: d.savedAt,
+      playTime: d.economy?.stats?.playTime ?? d.stats?.playTime ?? 0,
+      missions: Object.values(d.missions || {}).filter((m) => m.completed).length,
+    };
   },
 };

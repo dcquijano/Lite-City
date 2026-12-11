@@ -1,12 +1,21 @@
+import { Vector3 } from 'three';
 import { fmtMoney, fmtTime, clamp } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
 import { Minimap } from './Minimap.js';
-import { weaponIcon } from './icons.js';
+import { uiIcon, weaponIcon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
 const GAUGE_START = 135, GAUGE_SWEEP = 270;
 const polar = (r, deg) => [100 + r * Math.cos((deg * Math.PI) / 180), 100 + r * Math.sin((deg * Math.PI) / 180)];
+const formatDistance = (meters) => meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
+
+function meter(fill, value) {
+  const width = `${clamp(Math.round(value), 0, 100)}%`;
+  if (fill.style.width === width) return;
+  fill.style.width = width;
+  fill.parentElement.setAttribute('aria-valuenow', width.slice(0, -1));
+}
 
 /** In-game heads-up display. */
 export class HUD {
@@ -14,28 +23,41 @@ export class HUD {
     this.game = game;
     this.root = $('hud');
     this.el = {
-      cash: $('cash-val'), cashWrap: $('hud-cash'), stars: $('hud-stars'), clock: $('clock-val'), weather: $('weather-val'),
+      cash: $('cash-val'), cashWrap: $('hud-cash'), cashDelta: $('hud-cash-delta'), stars: $('hud-stars'), clock: $('clock-val'), weather: $('weather-val'),
       hp: $('bar-hp'), hpT: $('bar-hp-t'), armor: $('bar-armor'), stamina: $('bar-stamina'),
-      obj: $('hud-objective'), objTitle: $('obj-title'), objLines: $('obj-lines'), objTimer: $('obj-timer'),
-      wIcon: $('weapon-icon'), wName: $('weapon-name'), wAmmo: $('weapon-ammo'),
-      speedo: $('hud-speedo'), speed: $('speed-val'), speedVeh: $('speed-veh'), vehBar: $('bar-veh'), radio: $('speed-radio'),
+      obj: $('hud-objective'), objTitle: $('obj-title'), objLines: $('obj-lines'), objTimer: $('obj-timer'), objDistance: $('obj-dist'),
+      wIcon: $('weapon-icon'), wName: $('weapon-name'), wAmmo: $('weapon-ammo'), reload: $('weapon-reload'),
+      speedo: $('hud-speedo'), speed: $('speed-val'), speedVeh: $('speed-veh'), vehBar: $('bar-veh'), gear: $('speed-gear'), condition: $('speed-dmg-value'), radio: $('speed-radio'),
       prompt: $('hud-prompt'), toasts: $('hud-toasts'), banner: $('hud-banner'), bannerT: $('banner-title'), bannerS: $('banner-sub'),
       arrest: $('hud-arrest'), arrestFill: $('arrest-fill'), fps: $('hud-fps'), lock: $('hud-lock'), damage: $('hud-damage'),
+      lowHealth: $('hud-lowhp'), dirDamage: $('hud-dir-dmg'), subtitle: $('hud-subtitle'),
       cross: $('crosshair'), hit: $('hitmarker'), wp: $('hud-waypoint'), hint: $('hud-pickup-hint'),
     };
+    this.el.stars.innerHTML = ('<i>' + uiIcon('star') + '</i>').repeat(5);
+    this.root.querySelector('.bar-ico.hp').innerHTML = uiIcon('heart');
+    this.root.querySelector('.bar-ico.armor').innerHTML = uiIcon('shield');
+    this.root.querySelector('.bar-ico.stamina').innerHTML = uiIcon('bolt');
+    $('speed-dmg-icon').innerHTML = uiIcon('wrench');
+    this._hpGhost = this.el.hp.previousElementSibling;
+    this._reloadFill = this.el.reload.firstElementChild;
     this.minimap = new Minimap(game);
     this._cash = -1;
     this._stars = -1;
-    this._flash = false;
     this._prompt = '';
+    this._promptProjection = new Vector3();
+    this._damageSourceX = 0;
+    this._damageSourceZ = 0;
+    this._damageDirectionTime = 0;
     this._bannerT = 0;
     this._hintT = 0;
+    this._subtitleT = 0;
     this._objKey = '';
+    this._objDistance = null;
     this._weaponKey = '';
     this._cashShown = 0;
-    this.toastCount = 0;
     this._gaugeMax = 0;
-    this._gaugeEl = { ticks: $('gauge-ticks'), needle: $('gauge-needle') };
+    this._mapElapsed = 0;
+    this._gaugeEl = { ticks: $('gauge-ticks'), arc: $('gauge-arc') };
     this._needle = 0;
   }
 
@@ -107,10 +129,21 @@ export class HUD {
     this._hintT = ms / 1000;
   }
 
-  flashDamage(a = 0.5) {
+  subtitle(text, durationMs = 3000) {
+    this.el.subtitle.textContent = text;
+    this.el.subtitle.classList.toggle('hidden', !text);
+    this._subtitleT = text ? durationMs / 1000 : 0;
+  }
+
+  flashDamage(a = 0.5, sourceX, sourceZ) {
     this.el.damage.style.opacity = String(clamp(0.35 + a, 0, 1));
     clearTimeout(this._dmgT);
     this._dmgT = setTimeout(() => { this.el.damage.style.opacity = '0'; }, 140);
+    if (Number.isFinite(sourceX) && Number.isFinite(sourceZ)) {
+      this._damageSourceX = sourceX;
+      this._damageSourceZ = sourceZ;
+      this._damageDirectionTime = 0.8;
+    }
   }
 
   hitMarker() {
@@ -121,15 +154,15 @@ export class HUD {
     this.game.audio.hitMarker();
   }
 
-  setWanted(n, flashing) {
+  setWanted(n, pursuing, cooldownFraction = 0) {
     if (n !== this._stars) {
       this._stars = n;
-      [...this.el.stars.children].forEach((s, i) => s.classList.toggle('on', i < n));
+      for (let i = 0; i < 5; i++) this.el.stars.children[i].classList.toggle('on', i < n);
+      this.el.stars.setAttribute('aria-label', `Wanted level ${n}`);
     }
-    if (flashing !== this._flash) {
-      this._flash = flashing;
-      this.el.stars.classList.toggle('flash', !!flashing && n > 0);
-    }
+    this.el.stars.classList.toggle('chase', !!pursuing && n > 0);
+    this.el.stars.classList.toggle('cooldown', !pursuing && n > 0);
+    this.el.stars.style.opacity = 1 - clamp(cooldownFraction, 0, 1) * 0.55;
   }
 
   setArrest(f) {
@@ -142,8 +175,10 @@ export class HUD {
     const e = this.el;
     if (!o) {
       if (this._objKey !== '') { e.obj.classList.add('hidden'); this._objKey = ''; }
+      this._objDistance = null;
       return;
     }
+    this._objDistance = o.distance ?? null;
     e.obj.classList.remove('hidden');
     const key = o.title + '|' + o.lines.join('|');
     if (key !== this._objKey) {
@@ -167,6 +202,9 @@ export class HUD {
     const g = this.game;
     if (!g.combat) return;
     const w = g.combat.currentWeapon, st = g.combat.state;
+    const key = `${w.id}:${st?.mag}:${st?.reserve}`;
+    if (key === this._weaponKey) return;
+    this._weaponKey = key;
     const e = this.el;
     e.wIcon.innerHTML = weaponIcon(w.id);
     e.wName.textContent = w.name;
@@ -179,11 +217,26 @@ export class HUD {
     }
   }
 
-  setPrompt(html) {
-    if (html === this._prompt) return;
-    this._prompt = html;
-    if (!html) this.el.prompt.classList.add('hidden');
-    else { this.el.prompt.innerHTML = html; this.el.prompt.classList.remove('hidden'); }
+  setPrompt(html, x, y, z) {
+    const e = this.el.prompt;
+    if (html !== this._prompt) {
+      this._prompt = html;
+      e.innerHTML = html || '';
+      e.classList.toggle('hidden', !html);
+    }
+    const hasAnchor = !!html && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z);
+    if (hasAnchor) this._promptProjection.set(x, y, z).project(this.game.camera);
+    const projected = this._promptProjection;
+    const visible = hasAnchor && projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < 0.65 && Math.abs(projected.y) < 0.78;
+    if (visible !== this._promptAnchored) {
+      this._promptAnchored = visible;
+      e.classList.toggle('anchored', visible);
+      if (!visible) e.style.left = e.style.top = '';
+    }
+    if (visible) {
+      e.style.left = `${((projected.x + 1) * 50).toFixed(1)}%`;
+      e.style.top = `${((1 - projected.y) * 50).toFixed(1)}%`;
+    }
   }
 
   /** Per-frame refresh. */
@@ -192,26 +245,43 @@ export class HUD {
     // cash (animated)
     const cash = g.economy.cash;
     if (cash !== this._cash) {
-      if (this._cash >= 0 && cash > this._cash) {
+      if (this._cash >= 0) {
+        const delta = cash - this._cash;
+        e.cashDelta.textContent = `${delta < 0 ? '−' : '+'}${fmtMoney(Math.abs(delta))}`;
+        e.cashDelta.className = '';
+        void e.cashDelta.offsetWidth;
+        e.cashDelta.className = delta < 0 ? 'minus' : 'plus';
         e.cashWrap.classList.remove('pop'); void e.cashWrap.offsetWidth; e.cashWrap.classList.add('pop');
-      }
+      } else this._cashShown = cash;
       this._cash = cash;
     }
     this._cashShown += (cash - this._cashShown) * Math.min(1, dt * 8);
     if (Math.abs(this._cashShown - cash) < 1) this._cashShown = cash;
-    e.cash.textContent = Math.floor(this._cashShown).toLocaleString('en-US');
+    const visibleCash = Math.floor(this._cashShown);
+    if (visibleCash !== this._visibleCash) {
+      this._visibleCash = visibleCash;
+      e.cash.textContent = visibleCash.toLocaleString('en-US');
+    }
 
-    e.hp.style.width = `${clamp(p.health, 0, 100)}%`;
-    e.hpT.textContent = Math.ceil(p.health);
-    e.armor.style.width = `${clamp(p.armor, 0, 100)}%`;
-    e.stamina.style.width = `${clamp(p.stamina, 0, 100)}%`;
+    meter(e.hp, p.health);
+    this._hpGhost.style.width = e.hp.style.width;
+    const health = Math.ceil(p.health);
+    if (health !== this._health) { this._health = health; e.hpT.textContent = health; }
+    meter(e.armor, p.armor);
+    meter(e.stamina, p.stamina);
     e.stamina.style.opacity = p.exhausted ? 0.5 : 1;
-    e.clock.textContent = g.env.clockString;
-    e.weather.textContent = g.env.stormF > 0.35 ? '⛈'
-      : g.env.rainF > 0.25 ? '🌧'
-        : g.env.fogF > 0.45 ? '🌫'
-          : g.env.overcastF > 0.45 ? '☁'
-            : g.env.isNight ? '🌙' : '☀';
+    const lowHealth = p.alive && p.health <= 25;
+    e.lowHealth.classList.toggle('on', lowHealth);
+    e.hp.parentElement.classList.toggle('low', lowHealth);
+    const clock = g.env.clockString;
+    if (clock !== this._clock) { this._clock = clock; e.clock.textContent = this._clock; }
+    const weather = g.env.stormF > 0.35 ? 'storm' : g.env.rainF > 0.25 ? 'rain' : g.env.fogF > 0.45 ? 'fog'
+      : g.env.overcastF > 0.45 ? 'cloud' : g.env.isNight ? 'moon' : 'sun';
+    if (weather !== this._weather) {
+      this._weather = weather;
+      e.weather.innerHTML = uiIcon(weather);
+      e.weather.title = weather === 'sun' ? 'Clear' : weather === 'moon' ? 'Clear night' : weather === 'cloud' ? 'Overcast' : weather;
+    }
 
     // speedometer
     const v = p.inVehicle;
@@ -220,19 +290,40 @@ export class HUD {
       const maxKmh = Math.ceil((v.type.maxSpeed * 3.6 * 1.1) / 20) * 20;
       this.buildGauge(maxKmh);
       this._needle += (Math.min(v.speedKmh, maxKmh) - this._needle) * Math.min(1, dt * 10);
-      this._gaugeEl.needle.setAttribute('transform', `rotate(${GAUGE_START + 90 + (this._needle / maxKmh) * GAUGE_SWEEP} 100 100)`);
-      e.speed.textContent = Math.round(v.speedKmh);
-      e.speedVeh.textContent = v.type.name;
-      e.vehBar.style.width = `${v.healthPct * 100}%`;
-      e.vehBar.style.background = v.healthPct < 0.3 ? 'linear-gradient(#ff8a8a,#d12a2a)' : '';
-      e.radio.textContent = g.audio.radioOn ? `♪ ${g.radioName || ''}` : '';
-    } else e.speedo.classList.add('hidden');
+      const percent = (this._needle / maxKmh) * 100;
+      this._gaugeEl.arc.setAttribute('stroke-dasharray', `${percent.toFixed(1)} 100`);
+      this._gaugeEl.arc.classList.toggle('red', percent >= 85);
+      const speed = Math.round(v.speedKmh);
+      if (speed !== this._speed) { this._speed = speed; e.speed.textContent = speed; }
+      const gear = speed === 0 ? 'N' : String(v.gear);
+      if (gear !== this._gear) { this._gear = gear; e.gear.textContent = gear; }
+      if (v.type !== this._vehicleType) { this._vehicleType = v.type; e.speedVeh.textContent = v.type.name; }
+      meter(e.vehBar, v.healthPct * 100);
+      if (e.vehBar.style.width !== this._condition) { this._condition = e.vehBar.style.width; e.condition.textContent = this._condition; }
+      e.vehBar.parentElement.classList.toggle('low', v.healthPct < 0.3);
+      e.vehBar.parentElement.parentElement.classList.toggle('low', v.healthPct < 0.3);
+      const station = g.audio.radioOn ? g.radioName : '';
+      if (station !== this._station) { this._station = station; e.radio.textContent = station ? `♪ ${station}` : ''; }
+    } else { this._needle = 0; e.speedo.classList.add('hidden'); }
 
     // crosshair
     const w = g.combat.currentWeapon;
-    const showCross = !v && p.alive && w.type === 'ranged' && g.state === 'playing';
+    const showCross = !v && p.alive && w.type === 'ranged' && g.state === 'playing' && !g.ui.modalOpen;
     e.cross.classList.toggle('on', showCross);
     e.cross.classList.toggle('aim', p.aiming);
+    if (showCross) {
+      const gap = Math.round((p.aiming ? 3 : 6) + w.spread * 80 + Math.min(8, p.speedNow * 1.2) + (p.grounded ? 0 : 5));
+      if (gap !== this._gap) { this._gap = gap; e.cross.style.setProperty('--cross-gap', `${gap}px`); }
+    }
+    e.reload.classList.toggle('hidden', !g.combat.reloading);
+    if (g.combat.reloading) this._reloadFill.style.width = `${clamp(1 - g.combat.reloadT / w.reload, 0, 1) * 100}%`;
+
+    if (this._damageDirectionTime > 0) {
+      this._damageDirectionTime -= dt;
+      const relative = Math.atan2(this._damageSourceX - p.x, this._damageSourceZ - p.z) - g.cam.yaw;
+      e.dirDamage.style.transform = `rotate(${-relative}rad)`;
+      e.dirDamage.style.opacity = clamp(this._damageDirectionTime * 2.5, 0, 1);
+    }
 
     // fps
     e.fps.classList.toggle('hidden', !settings.get('showFps'));
@@ -247,17 +338,39 @@ export class HUD {
       this._hintT -= dt;
       if (this._hintT <= 0) e.hint.classList.add('hidden');
     }
+    if (this._subtitleT > 0) {
+      this._subtitleT -= dt;
+      if (this._subtitleT <= 0) e.subtitle.classList.add('hidden');
+    }
 
     // waypoint distance
     const wp = g.waypoint;
     if (wp) {
       const d = Math.hypot(wp.x - p.x, wp.z - p.z);
       e.wp.classList.remove('hidden');
-      e.wp.textContent = `⚑ ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'}`;
+      const distance = formatDistance(d);
+      if (distance !== this._waypointDistance) {
+        this._waypointDistance = distance;
+        e.wp.innerHTML = uiIcon('pin') + distance;
+      }
       if (d < 6) { g.waypoint = null; g.hud.toast('Waypoint reached', 'good', 1500); }
     } else e.wp.classList.add('hidden');
 
-    // minimap
-    this.minimap.draw(dt, g.getBlips(), g.waypoint);
+    if (this._objKey) {
+      const distance = this._objDistance;
+      e.objDistance.classList.toggle('hidden', distance == null);
+      if (distance != null) {
+        const label = formatDistance(distance);
+        if (label !== this._objectiveLabel) { this._objectiveLabel = label; e.objDistance.textContent = label; }
+      }
+    }
+    // The radar does its own motion smoothing. Tick at up to 30 Hz independently of the 3D renderer.
+    if (!g.ui.modalOpen) {
+      this._mapElapsed += dt;
+      if (this._mapElapsed >= 0.032) {
+        this.minimap.draw(this._mapElapsed, g.getBlips(), g.waypoint);
+        this._mapElapsed = 0;
+      }
+    }
   }
 }

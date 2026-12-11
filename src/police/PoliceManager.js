@@ -55,6 +55,7 @@ export class PoliceManager {
     this.lastCrimeT = -99;
     this.graceT = 0;
     this.sirenDist = -1;
+    this.sirenVehicle = null;
     this._seeCache = new Map();
   }
 
@@ -77,6 +78,8 @@ export class PoliceManager {
 
   reset() {
     this.wanted = 0;
+    this.sirenDist = -1;
+    this.sirenVehicle = null;
     this.evadeT = 0;
     this.arrestT = 0;
     for (const v of [...this.cars]) if (v.active && v.driver !== 'player') this._releaseCar(v);
@@ -197,6 +200,7 @@ export class PoliceManager {
     // --- sight & evasion
     let seen = false;
     this.sirenDist = -1;
+    this.sirenVehicle = null;
     if (stars > 0 && p.alive) {
       for (const c of this.cops) {
         if (!c.active || !c.alive) continue;
@@ -212,21 +216,23 @@ export class PoliceManager {
     for (const v of this.cars) {
       if (v.active && v.siren && !v.wrecked) {
         const d = Math.sqrt(dist2(v.x, v.z, p.x, p.z));
-        if (this.sirenDist < 0 || d < this.sirenDist) this.sirenDist = d;
+        if (this.sirenDist < 0 || d < this.sirenDist) {
+          this.sirenDist = d;
+          this.sirenVehicle = v;
+        }
       }
     }
     this.seenNow = seen;
     if (stars > 0) {
+      const need = 10 + stars * 5;
       if (seen) {
         this.lastKnown.x = p.x; this.lastKnown.z = p.z;
         this.evadeT = 0;
       } else {
         this.evadeT += dt;
-        // being very far from every officer speeds up the cooldown
-        const need = 10 + stars * 5;
         if (this.evadeT >= need) this.setWanted(stars - 1);
       }
-      g.hud?.setWanted(this.wanted, !seen);
+      g.hud?.setWanted(this.wanted, seen, this.evadeT / need);
     }
 
     // --- spawning
@@ -495,8 +501,8 @@ export class PoliceManager {
         const moving = p.inVehicle ? Math.abs(p.inVehicle.speed) > 8 : p.speedNow > 3;
         const hit = Math.random() < w.acc * (moving ? 0.5 : 1) * clamp(1.1 - d / 30, 0.3, 1);
         g.combat.addTracer(c.x + Math.sin(c.yaw) * 0.6, 1.4, c.z + Math.cos(c.yaw) * 0.6, p.x + (hit ? 0 : rand(-1.5, 1.5)), 1.1, p.z + (hit ? 0 : rand(-1.5, 1.5)));
-        g.audio.gunshot(c.swat ? 'smg' : 'pistol', g.camera.position.distanceTo(c.model.group.position));
-        if (hit) p.takeDamage(w.dmg * (stars >= 4 ? 1.3 : 1), 'cop');
+        g.audio.gunshot(c.swat ? 'smg' : 'pistol', g.camera.position.distanceTo(c.model.group.position), c.model.group.position);
+        if (hit) p.takeDamage(w.dmg * (stars >= 4 ? 1.3 : 1), 'cop', c.x, c.z);
       }
     } else {
       // approach target (player if seen else last known)

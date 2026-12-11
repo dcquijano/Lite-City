@@ -6,6 +6,8 @@ const C = (h) => new THREE.Color(h);
 const _c1 = new THREE.Color(), _c2 = new THREE.Color(), _c3 = new THREE.Color(), _c4 = new THREE.Color();
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+const MEDIUM_SKY_CAPTURE = { size: 128 };
+const HIGH_SKY_CAPTURE = { size: 256 };
 
 /**
  * Sky palette keyframes by sun elevation (sin of solar altitude):
@@ -157,6 +159,9 @@ export class Environment {
     this.envTime = -99;
     this.envReal = 0;
     this.envRT = null;
+    this.envSize = 0;
+    this._clockMinute = -1;
+    this._clockText = '';
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.lightDir = new THREE.Vector3(0, 1, 0);
     this.lightColor = new THREE.Color();
@@ -274,8 +279,13 @@ export class Environment {
   get hourOfDay() { return this.time % 24; }
   get isNight() { return this.nightF > 0.55; }
   get clockString() {
-    const h = Math.floor(this.hourOfDay), m = Math.floor((this.hourOfDay % 1) * 60);
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    const minute = Math.floor(this.hourOfDay * 60);
+    if (minute !== this._clockMinute) {
+      this._clockMinute = minute;
+      const h = Math.floor(minute / 60), m = minute % 60;
+      this._clockText = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    }
+    return this._clockText;
   }
 
   setTime(h, instant = false) {
@@ -311,16 +321,26 @@ export class Environment {
   triggerLightning() {
     this.lightningF = 1.0;
     const dist = rand(180, 950); // metres away -> sound delay dist / 343 s
-    this.thunderQueue.push({ delay: clamp(dist / 343, 0.35, 2.8), dist });
+    const bearing = rand(0, Math.PI * 2);
+    const camera = this.game.camera.position;
+    const position = new THREE.Vector3(camera.x + Math.sin(bearing) * dist, 70, camera.z + Math.cos(bearing) * dist);
+    this.thunderQueue.push({ delay: clamp(dist / 343, 0.35, 2.8), dist, position });
   }
 
   applyQuality() {
-    if (!settings.get('ibl')) {
-      this.scene.environment = null;
-      if (this.envRT) { this.envRT.dispose(); this.envRT = null; }
-    } else this.envTime = -99;
+    if (!settings.get('ibl')) this._disposeEnvCapture();
     const q = settings.get('quality');
     this.rainGeo.instanceCount = q === 'high' ? MAX_RAIN : q === 'medium' ? 900 : 420;
+  }
+
+  _disposeEnvCapture() {
+    this.scene.environment = null;
+    this.envRT?.dispose();
+    this.pmrem?.dispose();
+    this.envRT = null;
+    this.pmrem = null;
+    this.envSize = 0;
+    this.envTime = -99;
   }
 
   _refreshEnv(force = false) {
@@ -328,14 +348,16 @@ export class Environment {
     if (!settings.get('ibl') || !g.renderer) return;
     const high = settings.get('quality') === 'high';
     const step = high ? 0.12 : 0.3;
-    const stale = this.envTime < -50 || Math.abs(this.time - this.envTime) > step;
+    const capture = high ? HIGH_SKY_CAPTURE : MEDIUM_SKY_CAPTURE;
+    const stale = this.envSize !== capture.size || this.envTime < -50 || Math.abs(this.time - this.envTime) > step;
     const nowMs = performance.now();
-    if (!force && (!stale || nowMs - this.envReal < 2500)) return;
+    if (!force && (!stale || (this.envRT && nowMs - this.envReal < 2500))) return;
     if (!this.pmrem) this.pmrem = new THREE.PMREMGenerator(g.renderer);
-    const rt = this.pmrem.fromScene(this.envScene, 0, 1, 1000);
+    const rt = this.pmrem.fromScene(this.envScene, 0, 1, 1000, capture);
     this.scene.environment = rt.texture;
-    if (this.envRT) this.envRT.dispose();
+    this.envRT?.dispose();
     this.envRT = rt;
+    this.envSize = capture.size;
     this.envTime = this.time;
     this.envReal = nowMs;
   }
@@ -433,7 +455,7 @@ export class Environment {
       this.thunderQueue[i].delay -= dt;
       if (this.thunderQueue[i].delay <= 0) {
         const th = this.thunderQueue.splice(i, 1)[0];
-        game.audio?.thunder?.(th.dist);
+        game.audio?.thunder?.(th.dist, th.position);
       }
     }
 
@@ -568,12 +590,19 @@ export class Environment {
   }
 
   dispose() {
-    this.envRT?.dispose();
-    this.pmrem?.dispose();
+    this._disposeEnvCapture();
+    this.scene.remove(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.moonSprite, this.rain, this.splashMesh);
+    for (const { s } of this.clouds) s.removeFromParent();
+    this.envSky.removeFromParent();
     this.skyGeo.dispose();
     this.skyMat.dispose();
+    this.stars.geometry.dispose();
+    this.starMat.dispose();
+    this.moonSprite.material.dispose();
+    this.cloudMat.dispose();
     this.rainGeo.dispose();
     this.rainMat.dispose();
+    this.splashMesh.dispose();
     this.splashMat.dispose();
   }
 }

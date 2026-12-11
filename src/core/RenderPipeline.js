@@ -44,6 +44,7 @@ const GradeShader = {
 export class RenderPipeline {
   constructor(game) {
     this.game = game;
+    game.renderer.info.autoReset = false;
     this.composer = null;
     this.bloom = null;
     this.grade = null;
@@ -76,10 +77,13 @@ export class RenderPipeline {
     composer.addPass(this.grade);
     composer.addPass(new OutputPass());
     this.composer = composer;
-    this.resize();
+    this.composerRatio = r.getPixelRatio();
+    this.composerWidth = window.innerWidth;
+    this.composerHeight = window.innerHeight;
   }
 
   _dispose() {
+    for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
     this.composer = null;
     this.bloom = null;
@@ -89,8 +93,17 @@ export class RenderPipeline {
   resize() {
     if (!this.composer) return;
     const r = this.game.renderer;
-    this.composer.setPixelRatio(r.getPixelRatio());
-    this.composer.setSize(window.innerWidth, window.innerHeight);
+    const ratio = r.getPixelRatio();
+    const { innerWidth: width, innerHeight: height } = window;
+    if (this.composerRatio !== ratio) {
+      this.composerRatio = ratio;
+      this.composer.setPixelRatio(ratio);
+    }
+    if (this.composerWidth !== width || this.composerHeight !== height) {
+      this.composerWidth = width;
+      this.composerHeight = height;
+      this.composer.setSize(width, height);
+    }
   }
 
   /** Time-of-day and weather driven colour grading, vignette, and bloom strength. */
@@ -123,6 +136,7 @@ export class RenderPipeline {
 
   render(dt) {
     const g = this.game;
+    g.renderer.info.reset();
     if (this.composer) {
       this.updateGrade();
       this.composer.render(dt);

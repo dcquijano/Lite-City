@@ -83,8 +83,11 @@ class Base {
     if (i >= 0) this.markers.splice(i, 1);
   }
   near(x, z, r) {
+    return this.distanceTo(x, z) < r;
+  }
+  distanceTo(x, z) {
     const p = this.game.player;
-    return Math.hypot(p.x - x, p.z - z) < r;
+    return Math.hypot(p.x - x, p.z - z);
   }
   start() {}
   update() {}
@@ -123,10 +126,12 @@ class Delivery extends Base {
     }
   }
   objective() {
+    const target = this.stage ? this.def.drop : this.def.pickup;
     return {
       title: this.def.name,
       lines: [this.stage === 0 ? 'Pick up the package' : 'Deliver the package to the boardwalk'],
       timer: this.stage ? this.left : null,
+      distance: this.distanceTo(target.x, target.z),
     };
   }
   blips() {
@@ -197,10 +202,12 @@ class Taxi extends Base {
   }
   objective() {
     const l = this.def.legs[this.leg];
+    const target = this.stage ? l.drop : l.pickup;
     return {
       title: `${this.def.name}  (${this.leg + 1}/${this.def.legs.length})`,
       lines: [this.stage === 0 ? 'Drive to the passenger in a car' : `Take the passenger to ${l.label}`],
       timer: this.stage ? this.left : null,
+      distance: this.distanceTo(target.x, target.z),
     };
   }
   blips() {
@@ -270,10 +277,12 @@ class Checkpoints extends Base {
   }
   objective() {
     const pts = this.def.points;
+    const target = pts[Math.min(this.i, pts.length - 1)];
     return {
       title: this.def.name,
       lines: [this.countdown > 0 ? 'Get ready…' : `Checkpoint ${Math.min(this.i + 1, pts.length)}/${pts.length}`],
       timer: this.countdown > 0 ? null : this.left,
+      distance: this.distanceTo(target.x, target.z),
     };
   }
   blips() {
@@ -348,10 +357,14 @@ class Collect extends Base {
   }
   objective() {
     const carrying = this.items.some((i) => !i.done && this.game.player.inVehicle === i.v);
+    let distance = Infinity;
+    if (carrying) distance = this.distanceTo(this.def.zone.x, this.def.zone.z);
+    else for (const { done, v } of this.items) if (!done) distance = Math.min(distance, this.distanceTo(v.x, v.z));
     return {
       title: this.def.name,
       lines: [carrying ? 'Deliver the vehicle to the garage yard' : 'Steal the marked vehicles', `Delivered ${this.count}/${this.items.length}`],
       timer: null,
+      distance: Number.isFinite(distance) ? distance : null,
     };
   }
   blips() {
@@ -407,6 +420,7 @@ class Escape extends Base {
       title: this.def.name,
       lines: [inCar || this.game.player.inVehicle ? `Lose the police (wanted ${this.game.police.wanted}★)` : 'Get in the getaway car!'],
       timer: this.left,
+      distance: this.game.player.inVehicle ? null : this.distanceTo(this.car.x, this.car.z),
     };
   }
   blips() {
@@ -460,6 +474,7 @@ export class MissionSystem {
     this.setStartMarkersVisible(false);
     this.active.start();
     g.hud.banner(def.name, def.brief, 'info', 3800);
+    g.hud.subtitle(def.brief, 4800);
     g.audio.checkpoint();
     g.events.emit('missionStart', def);
     return true;

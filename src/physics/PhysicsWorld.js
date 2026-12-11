@@ -94,11 +94,16 @@ export class PhysicsWorld {
     this.world.removeRigidBody(body);
   }
 
-  /** Ray cast. Returns {t, collider, owner, nx, ny, nz} or null. */
-  raycast(ox, oy, oz, dx, dy, dz, maxDist, filterGroups = RAY_SOLID, excludeCollider = null) {
+  setRay(ox, oy, oz, dx, dy, dz) {
     const r = this._ray;
     r.origin.x = ox; r.origin.y = oy; r.origin.z = oz;
     r.dir.x = dx; r.dir.y = dy; r.dir.z = dz;
+    return r;
+  }
+
+  /** Ray cast. Returns {t, collider, owner, nx, ny, nz} or null. */
+  raycast(ox, oy, oz, dx, dy, dz, maxDist, filterGroups = RAY_SOLID, excludeCollider = null) {
+    const r = this.setRay(ox, oy, oz, dx, dy, dz);
     const hit = this.world.castRayAndGetNormal(r, maxDist, true, undefined, filterGroups, excludeCollider);
     if (!hit) return null;
     const t = hit.timeOfImpact ?? hit.toi;
@@ -113,7 +118,8 @@ export class PhysicsWorld {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const len = Math.hypot(dx, dy, dz);
     if (len < 0.01) return true;
-    return !this.raycast(ax, ay, az, dx / len, dy / len, dz / len, len, RAY_CAM);
+    const ray = this.setRay(ax, ay, az, dx / len, dy / len, dz / len);
+    return !this.world.castRay(ray, len, true, undefined, RAY_CAM);
   }
 
   dispose() {

@@ -17,6 +17,7 @@ export class ThirdPersonCamera {
     this.armDist = 4.2; // spring-arm post-collision distance
     this.shoulder = 0;
     this.fov = 62;
+    this.baseFov = 62;
     this.shake = 0;
     this.impactKick = 0;
     this.idleT = 0;
@@ -50,6 +51,9 @@ export class ThirdPersonCamera {
     const cam = this.camera;
     const sens = 0.0022 * settings.get('sensitivity');
     const inv = settings.get('invertY') ? -1 : 1;
+    const baseFov = settings.get('fov');
+    this.fov += baseFov - this.baseFov;
+    this.baseFov = baseFov;
 
     if (mode === 'menu') {
       this.menuAngle += dt * 0.06;
@@ -69,10 +73,10 @@ export class ThirdPersonCamera {
     }
     if (g.canControl) {
       const k = 1.9 * dt;
-      if (inp.isDown('ArrowLeft')) { this.yaw += k; moved = true; }
-      if (inp.isDown('ArrowRight')) { this.yaw -= k; moved = true; }
-      if (inp.isDown('ArrowUp')) { this.pitch -= k * 0.8; moved = true; }
-      if (inp.isDown('ArrowDown')) { this.pitch += k * 0.8; moved = true; }
+      if (inp.isActionDown('lookLeft')) { this.yaw += k; moved = true; }
+      if (inp.isActionDown('lookRight')) { this.yaw -= k; moved = true; }
+      if (inp.isActionDown('lookUp')) { this.pitch -= k * 0.8; moved = true; }
+      if (inp.isActionDown('lookDown')) { this.pitch += k * 0.8; moved = true; }
     }
     this.pitch = clamp(this.pitch, -0.58, 1.22);
     this.yaw = wrapAngle(this.yaw);
@@ -91,7 +95,7 @@ export class ThirdPersonCamera {
       ty = gy + (v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
       tz = v.z;
       dist = 5.5 + T.size[1] * 0.34 + speedFrac * 2.1 + this.impactKick * 0.65;
-      fovT = 62 + speedFrac * 22 + this.impactKick * 6;
+      fovT = baseFov + speedFrac * 22 + this.impactKick * 6;
       const surf = g.layout.surfaceAt(v.x, v.z);
       speedVib = (speedFrac * speedFrac * 0.025) + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.04 : 0);
       if (this.idleT > 1.25) {
@@ -106,7 +110,7 @@ export class ThirdPersonCamera {
       tz = p.z;
       dist = aim ? 2.45 : p.sprinting ? 4.65 : 4.05;
       shoulder = aim ? 0.68 : 0.16;
-      fovT = aim ? 48 : p.sprinting ? 67 : 62;
+      fovT = baseFov + (aim ? -14 : p.sprinting ? 5 : 0);
     }
 
     this.impactKick = damp(this.impactKick, 0, 7, dt);

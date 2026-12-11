@@ -12,7 +12,7 @@ export const DEFAULT_OUTFIT = {
 
 const gunCache = new Map();
 
-function gunGeometry(kind) {
+export function gunGeometry(kind) {
   if (gunCache.has(kind)) return gunCache.get(kind);
   const b = new GeoBuilder();
   const dark = 0x1a1c20, metal = 0x454a52, wood = 0x7a5030;
@@ -263,6 +263,7 @@ export class CharacterModel {
   dispose() {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.mesh);
+    this.skeleton.dispose();
     if (this._geo) { this._geo.dispose(); this._geo = null; }
   }
 }

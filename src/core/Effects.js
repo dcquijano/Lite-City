@@ -146,18 +146,24 @@ export class WorldEffects {
   }
 
   flashMuzzle(x, y, z) {
-    if (settings.get('quality') === 'low') return;
+    if (!this.muzzleLight.visible) return;
     this.muzzleLight.position.set(x, y, z);
     this.muzzleLight.intensity = 16;
-    this.muzzleLight.visible = true;
     this.muzzleT = 0.055;
+  }
+
+  applyQuality() {
+    this.muzzleLight.visible = settings.get('quality') !== 'low';
+    if (!this.muzzleLight.visible) {
+      this.muzzleLight.intensity = 0;
+      this.muzzleT = 0;
+    }
   }
 
   update(dt) {
     if (this.muzzleT > 0) {
       this.muzzleT -= dt;
       if (this.muzzleT <= 0) {
-        this.muzzleLight.visible = false;
         this.muzzleLight.intensity = 0;
       } else {
         this.muzzleLight.intensity = 16 * (this.muzzleT / 0.055);

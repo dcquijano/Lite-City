@@ -17,6 +17,7 @@ function repairItems(game, near) {
   const cost = repairCost(v);
   return [{
     id: 'rep_' + v.id,
+    preview: { vehicle: v.typeId, color: v.color },
     name: `Repair ${v.type.name}`,
     desc: dmg < 0.01 ? 'In perfect condition.' : `Condition: ${Math.round(v.healthPct * 100)}% — restore to 100%.`,
     price: dmg < 0.01 ? 0 : cost,
@@ -41,6 +42,7 @@ function garageShop(game) {
   const S = game.layout.specials.garage;
   const showroom = Object.values(VEHICLE_TYPES).filter((t) => t.price > 0).map((t) => ({
     id: 'buy_' + t.id,
+    preview: { vehicle: t.id },
     name: t.name,
     desc: `${t.desc}  Top speed ${Math.round(t.maxSpeed * 3.6)} km/h · Durability ${t.hp}`,
     price: t.price,
@@ -64,6 +66,7 @@ function garageShop(game) {
     if (r.destroyed) {
       actions.push({
         label: `Recover ${fmtMoney(500)}`,
+        price: 500,
         run: () => {
           if (!eco.spend(500)) return fail('Not enough cash');
           r.destroyed = false; r.health = t.hp; r.x = null;
@@ -75,6 +78,7 @@ function garageShop(game) {
       if (live && dist > 60) {
         actions.push({
           label: `Deliver ${fmtMoney(150)}`,
+          price: 150,
           run: () => {
             if (live.driver) return fail('Vehicle is in use');
             if (!eco.spend(150)) return fail('Not enough cash');
@@ -88,6 +92,7 @@ function garageShop(game) {
         const cost = repairCost(live);
         actions.push({
           label: `Repair ${fmtMoney(cost)}`,
+          price: cost,
           disabled: dist > 60,
           run: () => {
             if (!eco.spend(cost)) return fail('Not enough cash');
@@ -110,7 +115,7 @@ function garageShop(game) {
       }
     }
     return {
-      id: 'own_' + r.uid, name: t.name, swatch: r.color,
+      id: 'own_' + r.uid, name: t.name, swatch: r.color, preview: { vehicle: t.id, color: r.color },
       desc: r.destroyed ? 'Destroyed — recover it from the impound.' : `Condition ${pct}%${live ? (dist > 60 ? ' · parked away from garage' : ' · in garage area') : ''}`,
       price: 0, actions, noPrice: true,
     };
@@ -196,6 +201,7 @@ function clothesShop(game) {
       const owned = eco.owns(c.id), eq = eco.equipped[slot] === c.id;
       return {
         id: c.id, name: c.name, swatch: c.color || 0x888888, price: owned ? 0 : c.price, noPrice: owned,
+        preview: { outfit: eco.outfitFor({ ...eco.equipped, [c.slot]: c.id }) },
         desc: eq ? 'Currently worn' : owned ? 'Owned' : 'Not owned',
         label: eq ? 'Worn' : owned ? 'Wear' : 'Buy', disabled: eq,
         run: () => {
@@ -217,6 +223,7 @@ function ammoShop(game) {
     const owned = !!eco.weapons[w.id]?.owned;
     return {
       id: 'w_' + w.id, name: w.name, desc: owned ? 'Owned' : w.desc, price: owned ? 0 : w.price, noPrice: owned,
+      preview: { weapon: w.id },
       label: owned ? 'Owned' : 'Buy', disabled: owned,
       run: () => {
         if (!eco.spend(w.price)) return fail('Not enough cash');

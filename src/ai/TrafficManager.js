@@ -13,6 +13,15 @@ const _pv = new THREE.Matrix4();
 const _sph = new THREE.Sphere();
 const _v3 = new THREE.Vector3();
 
+function pedestrianGap(vehicle, ped, sinYaw, cosYaw, halfWidth, halfLength) {
+  const dx = ped.x - vehicle.x, dz = ped.z - vehicle.z;
+  const forward = dx * sinYaw + dz * cosYaw;
+  const lateral = -dx * cosYaw + dz * sinYaw;
+  return forward > 0 && forward < 14 && Math.abs(lateral) < halfWidth + 0.7
+    ? forward - halfLength - 0.3
+    : Infinity;
+}
+
 /** Lane-following traffic that obeys traffic lights and avoids obstacles. */
 export class TrafficManager {
   constructor(game) {
@@ -79,7 +88,7 @@ export class TrafficManager {
       v.place(x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
       const hw = n.highway && d % 2 === 1;
       v.aiData = {
-        mode: 'lane', node: m, d, path: null, pi: 0, disabled: false, disabledT: 0,
+        mode: 'lane', node: m, entry: B, d, path: null, pi: 0, disabled: false, disabledT: 0,
         cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
         panic: 0, blockedT: 0, ghost: 0, honkCd: rand(0, 4),
       };
@@ -154,7 +163,7 @@ export class TrafficManager {
     v.setKinematic(false);
     v.controls.throttle = 0; v.controls.brake = 0.4; v.controls.steer = 0;
     const g = this.game;
-    g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1);
+    g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1, v.group.position);
     if (other && other.driver === 'player') g.police.reportCrime('hit_vehicle', v.x, v.z);
   }
 
@@ -200,7 +209,7 @@ export class TrafficManager {
     let tx, tz;
     let limit = a.cruise * (a.panic > 0 ? 1.35 : 1);
     if (a.mode === 'lane') {
-      const B = lay.entryPoint(a.node, a.d);
+      const B = a.entry;
       const along = (B.x - v.x) * dx + (B.z - v.z) * dz;
       if (a.d % 2 === 0) { tx = v.x + dx * 10; tz = B.z; } else { tx = B.x; tz = v.z + dz * 10; }
       // traffic light stop
@@ -243,7 +252,7 @@ export class TrafficManager {
           if (!a.node) { this.recycle(v); return; }
           const [ndx, ndz] = DIRS[a.d];
           tx = v.x + ndx * 10; tz = v.z + ndz * 10;
-          const B = lay.entryPoint(a.node, a.d);
+          const B = a.entry = lay.entryPoint(a.node, a.d);
           if (a.d % 2 === 0) tz = B.z; else tx = B.x;
         }
       }
@@ -267,16 +276,15 @@ export class TrafficManager {
           if (gp < gap) { gap = gp; blocker = o; }
         }
       }
-      const checkPed = (px, pz) => {
-        const ox = px - v.x, oz = pz - v.z;
-        const f = ox * sy + oz * cy, r = -ox * cy + oz * sy;
-        if (f > 0 && f < 14 && Math.abs(r) < halfW + 0.7) {
-          const gp = f - halfL - 0.3;
-          if (gp < gap) { gap = gp; blocker = null; }
-        }
-      };
-      for (const p of g.peds.pool) if (p.active && p.alive) checkPed(p.x, p.z);
-      if (!g.player.inVehicle) checkPed(g.player.x, g.player.z);
+      for (const ped of g.peds.pool) {
+        if (!ped.active || !ped.alive) continue;
+        const gp = pedestrianGap(v, ped, sy, cy, halfW, halfL);
+        if (gp < gap) { gap = gp; blocker = null; }
+      }
+      if (!g.player.inVehicle) {
+        const gp = pedestrianGap(v, g.player, sy, cy, halfW, halfL);
+        if (gp < gap) { gap = gp; blocker = null; }
+      }
     }
     if (gap < Infinity) limit = Math.min(limit, Math.sqrt(2 * 7 * Math.max(0, gap - 3.2)));
 
@@ -285,7 +293,7 @@ export class TrafficManager {
       a.blockedT += dt;
       if (a.blockedT > 3 && blocker && blocker.driver === 'player' && a.honkCd <= 0) {
         a.honkCd = 3.5;
-        g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1);
+        g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1, v.group.position);
       }
       if (a.blockedT > 14) { a.ghost = 6; a.blockedT = 0; }
     } else a.blockedT = Math.max(0, a.blockedT - dt);

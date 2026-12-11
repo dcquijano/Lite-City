@@ -13,6 +13,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const _o = new THREE.Object3D();
 const _c = new THREE.Color();
 const _zeroM = new THREE.Matrix4().makeScale(0, 0, 0);
+const _lampM = new THREE.Matrix4();
+const CHUNK_RELEASE_MARGIN = 45;
+const DETAIL_LOD_HYSTERESIS = 8;
+const MAX_CHUNK_RELEASES_PER_FRAME = 2;
 
 function instanced(geo, mat, matrices, colors = null) {
   if (!matrices.length) return null;
@@ -58,6 +62,9 @@ export class City {
     this.propMeshes = [];
     this.boats = [];
     this.streetLights = [];
+    this._streetLightLimit = 0;
+    this._bestLamps = new Array(6);
+    this._bestLampD = new Float32Array(6);
     this._lightUpdateT = 0;
     this.grassMesh = null;
     this._grassCellX = 1e9;
@@ -325,7 +332,7 @@ export class City {
     this.root.add(group);
     const fm = this._mesh(F, assets.mat.building, 'bld', { cast: true, receive: true, parent: group });
     const dm = this._mesh(D, assets.mat.vertex, 'dec', { cast: false, receive: true, parent: group });
-    this.chunks.push({ group, bld: fm, dec: dm, x: b.cx, z: b.cz, block: b });
+    this.chunks.push({ group, bld: fm, dec: dm, x: b.cx, z: b.cz, block: b, facadeRetained: false, detailRetained: false });
   }
 
   // ---- vegetation: alpha-tested trees, palms, bushes & near-player grass --
@@ -772,17 +779,16 @@ export class City {
   }
 
   _updateLightPool(camPos) {
-    const q = settings.get('quality');
-    const maxL = q === 'high' ? 6 : q === 'medium' ? 4 : 0;
+    const maxL = this._streetLightLimit;
     const lampF = this.game.env?.lampF || 0;
-    if (maxL === 0 || lampF < 0.05) {
-      for (const l of this.streetLights) { l.visible = false; l.intensity = 0; }
+    if (lampF < 0.05 || !maxL) {
+      for (let i = 0; i < maxL; i++) this.streetLights[i].intensity = 0;
       return;
     }
     // Find nearest maxL lamps without sorting the whole array (small fixed top-K scan)
     const lamps = this.layout.lamps;
-    const best = this._bestLamps || (this._bestLamps = new Array(6));
-    const bestD = this._bestLampD || (this._bestLampD = new Float32Array(6));
+    const best = this._bestLamps;
+    const bestD = this._bestLampD;
     for (let i = 0; i < maxL; i++) { best[i] = null; bestD[i] = 55 * 55; }
     for (let i = 0; i < lamps.length; i++) {
       const lm = lamps[i];
@@ -795,16 +801,14 @@ export class City {
       best[k] = lm;
     }
     const inten = lampF * 18;
-    for (let i = 0; i < this.streetLights.length; i++) {
+    for (let i = 0; i < maxL; i++) {
       const l = this.streetLights[i];
-      const lm = i < maxL ? best[i] : null;
+      const lm = best[i];
       if (lm) {
         const y = (lm.highway ? 8.4 : 6.7);
         l.position.set(lm.x + lm.dx * 1.7, y, lm.z + lm.dz * 1.7);
         l.intensity = inten * (1 - Math.sqrt(bestD[i]) / 60);
-        l.visible = true;
       } else {
-        l.visible = false;
         l.intensity = 0;
       }
     }
@@ -881,6 +885,14 @@ export class City {
   applyQuality() {
     const sh = settings.get('shadows');
     const showProps = settings.preset.props !== false;
+    const quality = settings.get('quality');
+    this._streetLightLimit = quality === 'high' ? 6 : quality === 'medium' ? 4 : 0;
+    // Keep the renderer's light count stable through day/night changes and sparse districts.
+    for (let i = 0; i < this.streetLights.length; i++) {
+      const light = this.streetLights[i];
+      light.visible = i < this._streetLightLimit;
+      if (!light.visible) light.intensity = 0;
+    }
     for (const m of this.casters) m.castShadow = sh >= 1024;
     for (const m of this.receivers) m.receiveShadow = sh > 0;
     for (const m of this.treeMeshes) m.castShadow = sh >= 2048;
@@ -890,21 +902,41 @@ export class City {
     this._lightUpdateT = 99;
   }
 
-  /** Chunk culling + distance LOD + wind/water/boats + traffic lights + light pool + grass. */
-  update(dt, camPos, time) {
-    const dd = settings.get('drawDistance') + 70;
-    const dd2 = dd * dd;
-    const q = settings.get('quality');
-    const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
+  _updateChunks(camPos, drawDist, detailDist) {
+    const facadeDist2 = drawDist * drawDist + 1800;
+    const facadeRelease2 = (Math.sqrt(facadeDist2) + CHUNK_RELEASE_MARGIN) ** 2;
     const detailDist2 = detailDist * detailDist;
-
+    const detailExit2 = (detailDist + DETAIL_LOD_HYSTERESIS) ** 2;
+    const detailRelease2 = (detailDist + CHUNK_RELEASE_MARGIN) ** 2;
+    let releaseBudget = MAX_CHUNK_RELEASES_PER_FRAME;
     for (const c of this.chunks) {
       const dx = c.x - camPos.x, dz = c.z - camPos.z;
       const d2 = dx * dx + dz * dz;
-      const vis = d2 < dd2 + 1800;
-      c.group.visible = vis;
-      if (vis && c.dec) c.dec.visible = d2 < detailDist2;
+      c.group.visible = d2 < facadeDist2;
+      if (c.bld && c.group.visible) c.facadeRetained = true;
+      if (c.dec) {
+        c.dec.visible = c.group.visible && d2 < (c.dec.visible ? detailExit2 : detailDist2);
+        if (c.dec.visible) c.detailRetained = true;
+      }
+      // Release GPU buffers for far chunks. The retained attributes upload again on re-entry.
+      if (releaseBudget && c.detailRetained && !c.dec.visible && d2 > detailRelease2) {
+        c.dec.geometry.dispose();
+        c.detailRetained = false;
+        releaseBudget--;
+      }
+      if (releaseBudget && c.facadeRetained && !c.group.visible && d2 > facadeRelease2) {
+        c.bld.geometry.dispose();
+        c.facadeRetained = false;
+        releaseBudget--;
+      }
     }
+  }
+
+  /** Update distance LOD, ambient animation, active streetlights and grass. */
+  update(dt, camPos, time) {
+    const q = settings.get('quality');
+    const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
+    this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist);
 
     // Shared world shader uniforms (wind sway, water scrolling, rain wetness, puddles)
     const U = this.assets.uniforms;
@@ -925,7 +957,7 @@ export class City {
       if (this.lampConeMesh) {
         const darkF = 1 - env.dayF * 0.85;
         const coneAlpha = env.lampF * darkF * (0.34 + (env.fogF || 0) * 0.16 + env.rainF * 0.16);
-        const showCone = coneAlpha > 0.03 && settings.get('quality') !== 'low';
+        const showCone = coneAlpha > 0.03 && q !== 'low';
         this.lampConeMesh.visible = showCone;
         if (showCone) {
           this.assets.mat.lampCone.uniforms.uOpacity.value = THREE.MathUtils.clamp(coneAlpha, 0, 0.52);
@@ -956,22 +988,27 @@ export class City {
 
     // Traffic lights
     const hs = this.trafficHeads;
+    let lampsChanged = false;
     for (let k = 0; k < hs.length; k++) {
       const h = hs[k];
       const st = this.layout.lightState(h.node, h.axis, time);
       if (st === this._headState[k]) continue;
       this._headState[k] = st;
+      lampsChanged = true;
       for (let l = 0; l < 3; l++) {
-        const on = l === st;
-        this.headLamps[l].setMatrixAt(k, on ? matrixAt(h.x, this._headY[l], h.z, 0) : _zeroM);
-        this.headLamps[l].instanceMatrix.needsUpdate = true;
+        this.headLamps[l].setMatrixAt(k, l === st ? _lampM.makeTranslation(h.x, this._headY[l], h.z) : _zeroM);
       }
     }
+    if (lampsChanged) for (const lamps of this.headLamps) lamps.instanceMatrix.needsUpdate = true;
   }
 
   dispose() {
     for (const l of this.streetLights) l.removeFromParent();
-    disposeObject(this.root, new Set(Object.values(this.assets.mat).filter((m) => m && m.isMaterial)));
+    const shared = new Set([
+      ...Object.values(this.assets.mat), ...Object.values(this.assets.geo), ...Object.values(this.assets.tex), ...this.signTextures.values(),
+    ]);
+    disposeObject(this.root, shared);
     for (const t of this.signTextures.values()) t.dispose();
+    this.signTextures.clear();
   }
 }

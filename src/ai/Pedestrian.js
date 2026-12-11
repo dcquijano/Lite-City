@@ -8,6 +8,8 @@ const BEACH_SHIRTS = [0xff7a45, 0x2db8b0, 0xf4cc44, 0xf5f5f2, 0xe85a70];
 const PANTS = [0x2f4d80, 0x1b1b1f, 0xb59f6a, 0x58673b, 0x4a4a52, 0x6a4a35];
 const HAIRS = [0x2b1d14, 0x14100c, 0x6a4a2a, 0xc9a56a, 0x8a8a8a, 0x331a0e];
 const CIV_VARIANTS = NPC_VARIANTS.slice(0, 6);
+const DEAD_POSE = { dead: true, lod: 0 };
+const IDLE_POSE = { speed: 0 };
 
 export function randomOutfit() {
   const v = pick(CIV_VARIANTS);
@@ -39,6 +41,7 @@ export class Pedestrian {
     this.alive = true;
     this.x = 0; this.z = 0; this.yaw = 0;
     this.speed = 0;
+    this.stepDistance = 0;
     this.radius = 0.4;
     this.maxHealth = 50;
     this.health = 50;
@@ -60,6 +63,7 @@ export class Pedestrian {
     this.hitSeq = 0;
     this.body = null; // cop-specific extras
     this.sw = 0;
+    this.animationState = { attackKind: 'punch' };
   }
 
   spawn(x, z, yaw = 0) {
@@ -70,11 +74,12 @@ export class Pedestrian {
     this.kx = this.kz = 0;
     this.deadT = 0;
     this.speed = 0;
+    this.stepDistance = (Math.abs(x + z) % 1) * 0.7;
     this.armsUp = false;
     this.model.group.visible = true;
     this.model.group.rotation.set(0, yaw, 0);
     this.model.group.position.set(x, 0, z);
-    this.model.update(0.016, { speed: 0 });
+    this.model.update(0.016, IDLE_POSE);
   }
 
   destroy() {
@@ -135,6 +140,15 @@ export class Pedestrian {
     if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
     m.group.position.set(this.x, this.game.layout.groundY(this.x, this.z), this.z);
     m.group.rotation.y = this.yaw;
+    if (this.alive && this.speed > 0.4 && d2 < 15 ** 2 && this.game.audio.ok) {
+      this.stepDistance += this.speed * dt;
+      const stride = this.speed > 3 ? 0.92 : 0.7;
+      if (this.stepDistance >= stride) {
+        this.stepDistance %= stride;
+        this.game.audio.footstep(this.speed > 3 ? 0.8 : 0.5,
+          this.game.layout.surfaceAt(this.x, this.z), m.group.position);
+      }
+    }
 
     // 3-tier NPC LOD: 0 = near full (<36m), 1 = mid simplified (<80m), 2 = far frozen
     const lod = d2 < 36 * 36 ? 0 : d2 < 80 * 80 ? 1 : 2;
@@ -142,7 +156,7 @@ export class Pedestrian {
     m.mesh.castShadow = sh >= 1024 && (lod === 0 || (lod === 1 && sh >= 2048));
 
     if (!this.alive) {
-      m.update(dt, { dead: true, lod: 0 });
+      m.update(dt, DEAD_POSE);
       return;
     }
     let lookYaw = 0;
@@ -153,10 +167,16 @@ export class Pedestrian {
         lookYaw = angleDiff(this.yaw, Math.atan2(pdx, pdz));
       }
     }
-    m.update(dt, {
-      speed: this.speed, aim: this.aimPose, attack: this.attackAnim, attackKind: 'punch',
-      hitT: this.hitT, hitSeq: this.hitSeq, armsUp: this.armsUp, lookYaw, lod,
-    });
+    const state = this.animationState;
+    state.speed = this.speed;
+    state.aim = this.aimPose;
+    state.attack = this.attackAnim;
+    state.hitT = this.hitT;
+    state.hitSeq = this.hitSeq;
+    state.armsUp = this.armsUp;
+    state.lookYaw = lookYaw;
+    state.lod = lod;
+    m.update(dt, state);
   }
 
   faceTo(tx, tz, lambda, dt) {

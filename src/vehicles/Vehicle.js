@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
 import { clamp, lerp, damp } from '../utils/math.js';
-import { RAPIER } from '../physics/PhysicsWorld.js';
+import { G_PROP, G_VEHICLE, RAPIER } from '../physics/PhysicsWorld.js';
 import { settings } from '../core/Settings.js';
 
 let _id = 0;
 let sharedMats = null;
 let sirenGeo = null;
+const impactPosition = new THREE.Vector3();
 
 function getShared() {
   if (!sharedMats) {
@@ -312,7 +313,7 @@ export class Vehicle {
     this.wreckTimer = 50;
     const g = this.game;
     g.fx.explosion(this.x, 0.8, this.z);
-    g.audio.explosion(g.camera.position.distanceTo(this.group.position));
+    g.audio.explosion(g.camera.position.distanceTo(this.group.position), this.group.position);
     g.cam.addShake(clamp(1.2 - g.camera.position.distanceTo(this.group.position) / 60, 0, 1));
     if (this.owned) { this.owned.health = 0; this.owned.destroyed = true; }
     this.applyDent(0, this.type.size[1] * 0.35, 16);
@@ -331,7 +332,7 @@ export class Vehicle {
   onImpact(dv, dvx = 0, dvz = 0) {
     const g = this.game;
     if (dv > 12 && this.driver === 'player') {
-      g.player.takeDamage((dv - 12) * 1.5, 'crash');
+      g.player.takeDamage((dv - 12) * 1.5, 'crash', this.x - dvx, this.z - dvz);
     }
     const dmg = Math.pow(Math.max(0, dv - 4.5), 1.15) * 2.2 * (this.type.hp >= 140 ? 0.8 : 1);
     this.damage(dmg, g.vehicles.lastImpactSource);
@@ -350,8 +351,19 @@ export class Vehicle {
     const sz = this.z + cy * lz + sy * lx;
     g.fx.sparks(sx, 0.65, sz, Math.min(12, Math.floor(dv * 1.2)), 0xffd070);
     this.suspVel -= Math.min(2.6, dv * 0.18);
-    const camD = g.camera.position.distanceTo(this.group.position);
-    g.audio.crash(Math.min(1, dv / 18), camD);
+    if (g.audio.ok) {
+      impactPosition.set(sx, this.group.position.y + 0.65, sz);
+      const cameraDistance = g.camera.position.distanceTo(impactPosition);
+      if (cameraDistance < 120) {
+        const surface = g.layout.surfaceAt(sx, sz);
+        let material = surface === 'asphalt' ? 'concrete' : surface;
+        g.physics.world.contactPairsWith(this.collider, (other) => {
+          const group = other.collisionGroups() >>> 16;
+          if (group & (G_VEHICLE | G_PROP)) material = 'metal';
+        });
+        g.audio.crash(Math.min(1, dv / 18), cameraDistance, material, impactPosition);
+      }
+    }
     if (this.driver === 'player') g.cam.addImpact?.(Math.min(1, dv / 14)) || g.cam.addShake(Math.min(1, dv / 15));
     g.events.emit('vehicleImpact', this, dv);
   }

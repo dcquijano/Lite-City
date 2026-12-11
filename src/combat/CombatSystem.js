@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from './Weapons.js';
 import { RAY_SOLID } from '../physics/PhysicsWorld.js';
+import { WEAPON_ACTIONS } from '../core/Input.js';
 import { clamp, dampAngle } from '../utils/math.js';
 
 const MAX_TRACERS = 18;
@@ -135,14 +136,13 @@ export class CombatSystem {
     }
     const w = this.currentWeapon;
     // weapon keys
-    const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
-    num.forEach((k, i) => {
-      if (inp.wasPressed(k)) this.select(WEAPON_ORDER[i]);
-    });
+    for (let i = 0; i < WEAPON_ACTIONS.length; i++) {
+      if (inp.wasActionPressed(WEAPON_ACTIONS[i])) this.select(WEAPON_ORDER[i]);
+    }
     if (inp.wheel) this.cycle(inp.wheel > 0 ? 1 : -1);
-    if (inp.wasPressed('KeyR')) this.startReload();
+    if (inp.wasActionPressed('reload')) this.startReload();
 
-    const lmb = inp.mouseDown[0], lmbP = inp.mousePressed[0];
+    const lmb = inp.isActionDown('attack'), lmbP = inp.wasActionPressed('attack');
     if (w.type === 'melee') {
       if ((lmbP || (lmb && this.cooldown <= 0)) && this.cooldown <= 0 && this.attackT < 0) this.startMelee();
     } else if (lmb && this.cooldown <= 0 && !this.reloading) {

@@ -1,6 +1,65 @@
 import { Emitter } from './Emitter.js';
+import { settings } from './Settings.js';
 
-const PREVENT = new Set(['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'AltLeft', 'AltRight', 'F1', 'F3', 'F5']);
+const PREVENT = new Set(['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'AltLeft', 'AltRight']);
+const CODE_FORMAT = /^[A-Z][A-Za-z0-9]{0,39}$/;
+const ALTERNATE = { ShiftLeft: 'ShiftRight', AltLeft: 'AltRight' };
+const ALIAS = { ShiftRight: 'ShiftLeft', AltRight: 'AltLeft' };
+const KEY_LABELS = {
+  Mouse0: 'Left mouse', Mouse2: 'Right mouse', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  ShiftLeft: 'Shift', AltLeft: 'Alt', Escape: 'Esc',
+};
+
+export const ACTIONS = {
+  forward: ['Move forward / accelerate', 'KeyW'],
+  back: ['Move backward / brake or reverse', 'KeyS'],
+  left: ['Move or steer left', 'KeyA'],
+  right: ['Move or steer right', 'KeyD'],
+  lookLeft: ['Look left', 'ArrowLeft'],
+  lookRight: ['Look right', 'ArrowRight'],
+  lookUp: ['Look up', 'ArrowUp'],
+  lookDown: ['Look down', 'ArrowDown'],
+  sprint: ['Sprint', 'ShiftLeft'],
+  walk: ['Walk slowly', 'AltLeft'],
+  jump: ['Jump / handbrake', 'Space'],
+  crouch: ['Crouch', 'KeyC'],
+  vehicle: ['Enter / exit vehicle', 'KeyF'],
+  interact: ['Interact', 'KeyE'],
+  attack: ['Attack / fire', 'Mouse0'],
+  aim: ['Aim', 'Mouse2'],
+  reload: ['Reload', 'KeyR'],
+  weaponWheel: ['Weapon wheel', 'Tab'],
+  weapon1: ['Fists', 'Digit1'],
+  weapon2: ['Baseball bat', 'Digit2'],
+  weapon3: ['Pistol', 'Digit3'],
+  weapon4: ['SMG', 'Digit4'],
+  weapon5: ['Shotgun', 'Digit5'],
+  horn: ['Horn', 'KeyH'],
+  radio: ['Radio', 'KeyQ'],
+  map: ['World map', 'KeyM'],
+};
+
+export const WEAPON_ACTIONS = ['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5'];
+export const bindingCode = (action) => settings.get('bindings')?.[action] || ACTIONS[action]?.[1];
+export const keyLabel = (code) => typeof code === 'string' && CODE_FORMAT.test(code)
+  ? KEY_LABELS[ALIAS[code] || code] || code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ')
+  : 'Unassigned';
+export const bindingLabel = (action) => keyLabel(bindingCode(action));
+
+export function rebind(action, code) {
+  if (!Object.hasOwn(ACTIONS, action)) return 'Unknown action.';
+  if (typeof code !== 'string' || !CODE_FORMAT.test(code) || /^(Escape|Unidentified|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|F\d+|(?:Control|Meta)(?:Left|Right))$/.test(code)) {
+    return 'Choose a different key. Escape closes menus.';
+  }
+  code = ALIAS[code] || code;
+  const conflict = Object.keys(ACTIONS).find((other) => other !== action && bindingCode(other) === code);
+  if (conflict) return `${keyLabel(code)} is assigned to ${ACTIONS[conflict][0]}.`;
+  const bindings = { ...settings.get('bindings') };
+  if (code === ACTIONS[action][1]) delete bindings[action];
+  else bindings[action] = code;
+  settings.set('bindings', bindings);
+  return '';
+}
 
 /** Keyboard + mouse + pointer lock. Gameplay code polls this each frame. */
 export class Input extends Emitter {
@@ -19,6 +78,7 @@ export class Input extends Emitter {
     this.locked = false;
     this.fallback = false; // pointer-lock unavailable => free look
     this.enabled = false; // gameplay input enabled
+    this.gameplayContext = () => true;
     this.mx = 0;
     this.my = 0;
 
@@ -28,8 +88,8 @@ export class Input extends Emitter {
     target.addEventListener('mousedown', (e) => this._mouse(e, true));
     window.addEventListener('mouseup', (e) => this._mouse(e, false));
     window.addEventListener('mousemove', (e) => this._move(e));
-    window.addEventListener('wheel', (e) => { if (this.enabled) this.wheel += Math.sign(e.deltaY); }, { passive: true });
-    window.addEventListener('contextmenu', (e) => { if (e.target === target || this.enabled) e.preventDefault(); });
+    window.addEventListener('wheel', (e) => { if (this.gameplayActive) this.wheel += Math.sign(e.deltaY); }, { passive: true });
+    window.addEventListener('contextmenu', (e) => { if (e.target === target || this.gameplayActive) e.preventDefault(); });
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === target;
@@ -45,23 +105,29 @@ export class Input extends Emitter {
     });
   }
 
+  get gameplayActive() { return this.enabled && this.gameplayContext(); }
+
   _key(e, isDown) {
-    if (PREVENT.has(e.code) && (this.enabled || e.code === 'Tab')) e.preventDefault();
-    if (e.repeat) return;
-    if (isDown) {
-      if (!this.down.has(e.code)) this.pressed.add(e.code);
-      this.down.add(e.code);
-      this.emit('keydown', e.code, e);
-    } else {
+    if (!isDown) {
       this.down.delete(e.code);
       this.released.add(e.code);
+      return;
     }
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+    const active = this.gameplayActive;
+    if (active && PREVENT.has(e.code)) e.preventDefault();
+    if (e.repeat) return;
+    if (active) {
+      if (!this.down.has(e.code)) this.pressed.add(e.code);
+      this.down.add(e.code);
+    }
+    this.emit('keydown', e.code, e);
   }
 
   _mouse(e, isDown) {
-    if (!this.enabled) return;
     if (e.button > 2) return;
     if (isDown) {
+      if (!this.gameplayActive) return;
       if (!this.mouseDown[e.button]) this.mousePressed[e.button] = true;
       this.mouseDown[e.button] = true;
     } else {
@@ -73,7 +139,7 @@ export class Input extends Emitter {
   _move(e) {
     this.mx = e.clientX;
     this.my = e.clientY;
-    if (!this.enabled) return;
+    if (!this.gameplayActive) return;
     if (this.locked || this.fallback) {
       this.dx += e.movementX || 0;
       this.dy += e.movementY || 0;
@@ -106,6 +172,28 @@ export class Input extends Emitter {
     return codes.some((c) => this.down.has(c));
   }
 
+  matches(action, code) {
+    return bindingCode(action) === (ALIAS[code] || code);
+  }
+
+  weaponSlot(code) {
+    return WEAPON_ACTIONS.findIndex((action) => this.matches(action, code));
+  }
+
+  isActionDown(action) {
+    const code = bindingCode(action);
+    if (code === 'Mouse0') return this.mouseDown[0];
+    if (code === 'Mouse2') return this.mouseDown[2];
+    return this.down.has(code) || this.down.has(ALTERNATE[code]);
+  }
+
+  wasActionPressed(action) {
+    const code = bindingCode(action);
+    if (code === 'Mouse0') return this.mousePressed[0];
+    if (code === 'Mouse2') return this.mousePressed[2];
+    return this.pressed.has(code) || this.pressed.has(ALTERNATE[code]);
+  }
+
   /** Clear per-frame edge triggers (call at end of each frame). */
   endFrame() {
     this.pressed.clear();
@@ -120,5 +208,6 @@ export class Input extends Emitter {
   reset() {
     this.down.clear();
     this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
+    this.endFrame();
   }
 }

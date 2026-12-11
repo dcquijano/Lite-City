@@ -19,6 +19,7 @@ const DEFAULTS = {
   antialias: true, // MSAA (applies after restart)
   pedDensity: 1, // 1.0 == 10 active pedestrians
   trafficDensity: 1, // 1.0 == 10 active traffic cars
+  fpsLimit: 0, // 0 == display refresh rate
   showFps: false,
   master: 0.8,
   sfx: 0.9,
@@ -26,6 +27,11 @@ const DEFAULTS = {
   ambient: 0.7,
   sensitivity: 1,
   invertY: false,
+  fov: 62,
+  uiScale: 1,
+  subtitleSize: 16,
+  colorblind: false,
+  bindings: {},
   dayLength: 14, // real minutes per in-game day
   weather: 'auto', // auto | clear | rain
 };

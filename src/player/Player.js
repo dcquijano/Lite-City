@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { CharacterModel, DEFAULT_OUTFIT } from './CharacterModel.js';
 import { clamp, damp, dampAngle, angleDiff } from '../utils/math.js';
 import { CG_CHAR } from '../physics/PhysicsWorld.js';
@@ -6,6 +5,9 @@ import { CG_CHAR } from '../physics/PhysicsWorld.js';
 const RADIUS = 0.35;
 const HALF = 0.5;
 const CENTER_Y = RADIUS + HALF; // body centre above feet
+const DEAD_POSE = { dead: true };
+const RIDE_POSE = { ride: true, speed: 0, lod: 0 };
+const DRIVE_POSE = { drive: true, speed: 0, lod: 0 };
 
 export const MAX_HEALTH = 100;
 export const MAX_STAMINA = 100;
@@ -50,6 +52,8 @@ export class Player {
     this.hitT = 0;
     this.hitSeq = 0;
     this.enterT = 0;
+    this.movement = { x: 0, y: 0, z: 0 };
+    this.animationState = { lod: 0 };
   }
 
   get pos() {
@@ -75,7 +79,7 @@ export class Player {
     this.model.group.rotation.x = 0;
   }
 
-  takeDamage(amount, source = null) {
+  takeDamage(amount, source = null, sourceX, sourceZ) {
     if (!this.alive || amount <= 0) return;
     const g = this.game;
     if (g.state === 'cutscene') return;
@@ -89,7 +93,7 @@ export class Player {
     this.health -= a;
     this.hitT = 0.24;
     this.hitSeq++;
-    g.hud?.flashDamage(Math.min(1, amount / 25));
+    g.hud?.flashDamage(Math.min(1, amount / 25), sourceX, sourceZ);
     g.audio.hurt();
     if (this.health <= 0) {
       this.health = 0;
@@ -118,7 +122,7 @@ export class Player {
     const m = this.model;
     if (!this.alive) {
       this.deathT += dt;
-      m.update(dt, { dead: true });
+      m.update(dt, DEAD_POSE);
       m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
       return;
     }
@@ -175,7 +179,10 @@ export class Player {
     if (this.vy < -40) this.vy = -40;
 
     // collide & move
-    const desired = { x: this.vx * dt, y: this.vy * dt, z: this.vz * dt };
+    const desired = this.movement;
+    desired.x = this.vx * dt;
+    desired.y = this.vy * dt;
+    desired.z = this.vz * dt;
     this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR);
     const mv = this.ctl.computedMovement();
     this.grounded = this.ctl.computedGrounded();
@@ -195,7 +202,10 @@ export class Player {
     if (mv.y > desired.y + 0.0001 && this.vy > 0 && mv.y < desired.y * 0.5) this.vy = 0; // head bump
     const t = this.body.translation();
     const nx = t.x + mv.x, ny = t.y + mv.y, nz = t.z + mv.z;
-    this.body.setTranslation({ x: nx, y: ny, z: nz }, true);
+    desired.x = nx;
+    desired.y = ny;
+    desired.z = nz;
+    this.body.setTranslation(desired, true);
     g.physics.world.propagateModifiedBodyPositionsToColliders?.();
     this.x = nx; this.z = nz; this.y = Math.max(0, ny - CENTER_Y - 0.05);
     this.speedNow = Math.hypot(mv.x, mv.z) / Math.max(dt, 0.0001);
@@ -224,17 +234,25 @@ export class Player {
     m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
     m.group.rotation.y = this.yaw;
     const ranged = g.combat.currentWeapon.type === 'ranged';
-    const jumpPhase = !this.grounded ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
-    m.update(dt, {
-      speed: this.speedNow, air: !this.grounded, jumpPhase, crouch: this.crouch,
-      aim: this.aiming || (ranged && this.anim.attack >= 0),
-      sprint: this.sprinting, attack: this.anim.attack, attackKind: this.anim.attackKind,
-      meleeCombo: this.anim.meleeCombo, meleeSeq: this.anim.meleeSeq,
-      reloading: g.combat.reloading, recoil: this.anim.recoil,
-      hitT: this.hitT, hitSeq: this.hitSeq, entering: this.enterT > 0,
-      lookYaw: angleDiff(this.yaw, camYaw), lookPitch: clamp(g.cam.pitch * 0.65, -0.35, 0.35),
-      lod: 0,
-    });
+    const state = this.animationState;
+    state.speed = this.speedNow;
+    state.air = !this.grounded;
+    state.jumpPhase = state.air ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
+    state.crouch = this.crouch;
+    state.aim = this.aiming || (ranged && this.anim.attack >= 0);
+    state.sprint = this.sprinting;
+    state.attack = this.anim.attack;
+    state.attackKind = this.anim.attackKind;
+    state.meleeCombo = this.anim.meleeCombo;
+    state.meleeSeq = this.anim.meleeSeq;
+    state.reloading = g.combat.reloading;
+    state.recoil = this.anim.recoil;
+    state.hitT = this.hitT;
+    state.hitSeq = this.hitSeq;
+    state.entering = this.enterT > 0;
+    state.lookYaw = angleDiff(this.yaw, camYaw);
+    state.lookPitch = clamp(g.cam.pitch * 0.65, -0.35, 0.35);
+    m.update(dt, state);
   }
 
   enterVehicle(v) {
@@ -281,11 +299,7 @@ export class Player {
     if (!v) return;
     this.x = v.x; this.z = v.z; this.y = 0;
     this.speedNow = Math.abs(v.speed);
-    if (v.typeId === 'motorcycle') {
-      this.model.update(dt, { ride: true, speed: 0, lod: 0 });
-    } else {
-      this.model.update(dt, { drive: true, speed: 0, lod: 0 });
-    }
+    this.model.update(dt, v.typeId === 'motorcycle' ? RIDE_POSE : DRIVE_POSE);
     this.stamina = Math.min(MAX_STAMINA, this.stamina + 20 * dt);
   }
 }

@@ -18,6 +18,8 @@ export class CombatSystem {
     this.recoil = 0;
     this.fireHeld = false;
     this.lastShotT = -10;
+    this.lastMeleeT = -10;
+    this.meleeCombo = 0;
 
     // tracers
     this.tPos = new Float32Array(MAX_TRACERS * 6);
@@ -155,7 +157,12 @@ export class CombatSystem {
     this.attackT = 0;
     this.attackDur = Math.min(0.4, w.rate * 0.7);
     this.attackHitDone = false;
-    p.anim.attackKind = w.id === 'bat' ? 'swing' : 'punch';
+    if (this.game.time - this.lastMeleeT < 0.9) this.meleeCombo = (this.meleeCombo + 1) % 3;
+    else this.meleeCombo = 0;
+    this.lastMeleeT = this.game.time;
+    p.anim.attackKind = w.id === 'bat' ? 'swing' : (this.meleeCombo === 2 ? 'swing' : 'punch');
+    p.anim.meleeCombo = this.meleeCombo;
+    p.anim.meleeSeq = (p.anim.meleeSeq || 0) + 1;
     this.game.audio.swing();
     // face camera direction (with a little aim assist)
     p.yaw = this.game.cam.yaw;
@@ -229,10 +236,12 @@ export class CombatSystem {
       if (r.hit) anyHit = true;
       this.addTracer(m.x, m.y, m.z, r.px, r.py, r.pz);
     }
-    // feedback
+    // feedback: muzzle flash particle + brief light + brass shell casing
     g.audio.gunshot(w.id, 0);
-    g.fx.emit(m.x, m.y, m.z, 0, 0.2, 0, 0.06, 0.5, 0.7, 0xffe28a, 0xffa030, 1, 0, 0, false);
+    g.fx.emit(m.x, m.y, m.z, 0, 0.2, 0, 0.06, 0.55, 0.85, 0xfff0b0, 0xff9828, 1, 0, 0, false);
     g.fx.sparks(m.x, m.y, m.z, 2, 0xffd070);
+    g.effects?.flashMuzzle(m.x, m.y, m.z);
+    g.effects?.ejectShell(m.x, m.y, m.z, -Math.cos(p.yaw), Math.sin(p.yaw), w.id);
     g.cam.addShake(0.06 + (w.recoil || 0.4) * 0.1);
     g.peds.notify('gunshot', p.x, p.z, 60, 'player');
     g.police.reportCrime('gunfire', p.x, p.z);
@@ -296,7 +305,10 @@ export class CombatSystem {
       }
       return { hit: true, px, py, pz };
     }
-    if (wr) g.fx.puff(px, py, pz, 0xbfb8a8, 2);
+    if (wr) {
+      g.fx.puff(px, py, pz, 0xbfb8a8, 2);
+      g.effects?.addBulletDecal(px, py, pz, wr.nx, wr.ny, wr.nz, 0.2);
+    }
     return { hit: false, px, py, pz };
   }
 

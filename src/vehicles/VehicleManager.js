@@ -1,7 +1,9 @@
+import * as THREE from 'three';
 import { Vehicle } from './Vehicle.js';
 import { VEHICLE_TYPES } from './VehicleTypes.js';
 import { clamp, damp, pick, rand } from '../utils/math.js';
 import { Emitter } from '../core/Emitter.js';
+import { settings } from '../core/Settings.js';
 
 /** Owns every vehicle in the world and the player's enter/exit/driving logic. */
 export class VehicleManager extends Emitter {
@@ -13,6 +15,19 @@ export class VehicleManager extends Emitter {
     this.steerIn = 0;
     this.hornT = 0;
     this.ownedRecords = [];
+
+    // Small pool of real vehicle lights (2 headlights SpotLights + 1 siren PointLight on Medium/High)
+    this.headSpots = [];
+    for (let i = 0; i < 2; i++) {
+      const sp = new THREE.SpotLight(0xfff1cf, 0, 42, Math.PI * 0.28, 0.55, 1.6);
+      sp.visible = false;
+      game.scene.add(sp);
+      game.scene.add(sp.target);
+      this.headSpots.push(sp);
+    }
+    this.sirenLight = new THREE.PointLight(0xff2020, 0, 22, 2);
+    this.sirenLight.visible = false;
+    game.scene.add(this.sirenLight);
   }
 
   create(typeId, color, role = 'parked') {
@@ -233,10 +248,47 @@ export class VehicleManager extends Emitter {
     if (!pv && this.hornOn) { this.hornOn = false; g.audio.hornStop(); }
 
     const cam = g.camera.position;
+    let nearestSiren = null, sirenD2 = 75 * 75;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const v = this.list[i];
       v.update(dt, cam);
+      if (v.active && v.siren && !v.wrecked) {
+        const d2 = (v.x - cam.x) ** 2 + (v.z - cam.z) ** 2;
+        if (d2 < sirenD2) { sirenD2 = d2; nearestSiren = v; }
+      }
       if (v.wrecked && v.wreckTimer <= 0 && v.driver === null) this.retire(v, cam);
+    }
+
+    // Update real spotlight & siren light pool (Medium / High only)
+    const allowReal = settings.get('quality') !== 'low';
+    if (allowReal && pv && pv.lightsOn && !pv.wrecked) {
+      const sy = Math.sin(pv.yaw), cy = Math.cos(pv.yaw);
+      const halfL = pv.type.size[1] * 0.48;
+      const offX = pv.typeId === 'motorcycle' ? 0 : pv.type.size[0] * 0.34;
+      const gy = g.layout.groundY(pv.x, pv.z) + 0.72;
+      for (let i = 0; i < 2; i++) {
+        const sp = this.headSpots[i];
+        if (pv.typeId === 'motorcycle' && i === 1) { sp.visible = false; continue; }
+        const side = i === 0 ? -offX : offX;
+        const ox = pv.x + sy * halfL + cy * side;
+        const oz = pv.z + cy * halfL - sy * side;
+        sp.position.set(ox, gy, oz);
+        sp.target.position.set(ox + sy * 20, gy - 1.3, oz + cy * 20);
+        sp.target.updateMatrixWorld();
+        sp.intensity = 28 * g.env.lampF;
+        sp.visible = true;
+      }
+    } else {
+      for (const sp of this.headSpots) sp.visible = false;
+    }
+    if (allowReal && nearestSiren) {
+      const ph = Math.floor(g.time * 7.5) % 2;
+      this.sirenLight.color.setHex(ph === 0 ? 0xff2424 : 0x2468ff);
+      this.sirenLight.position.set(nearestSiren.x, g.layout.groundY(nearestSiren.x, nearestSiren.z) + 2.45, nearestSiren.z);
+      this.sirenLight.intensity = 9;
+      this.sirenLight.visible = true;
+    } else {
+      this.sirenLight.visible = false;
     }
     // keep owned vehicle health in sync
     if (pv && pv.owned) pv.owned.health = pv.health;

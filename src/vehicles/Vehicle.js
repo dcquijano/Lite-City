@@ -2,20 +2,24 @@ import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
 import { clamp, lerp, damp } from '../utils/math.js';
 import { RAPIER } from '../physics/PhysicsWorld.js';
-import { disposeObject } from '../utils/dispose.js';
 import { settings } from '../core/Settings.js';
 
 let _id = 0;
 let sharedMats = null;
 let sirenGeo = null;
 
-function getShared(assets) {
+function getShared() {
   if (!sharedMats) {
     sharedMats = {
-      lightsOn: new THREE.MeshBasicMaterial({ vertexColors: true }),
-      lightsOff: new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x5c5c5c }),
-      red: new THREE.MeshBasicMaterial({ color: 0xff2020 }),
-      blue: new THREE.MeshBasicMaterial({ color: 0x2a5cff }),
+      headOn: new THREE.MeshBasicMaterial({ color: 0xfff8dc }),
+      headOff: new THREE.MeshBasicMaterial({ color: 0x62666e }),
+      tailDim: new THREE.MeshBasicMaterial({ color: 0x991616 }),
+      tailBrake: new THREE.MeshBasicMaterial({ color: 0xff2424 }),
+      tailOff: new THREE.MeshBasicMaterial({ color: 0x4a1414 }),
+      revOn: new THREE.MeshBasicMaterial({ color: 0xf4f8ff }),
+      indOn: new THREE.MeshBasicMaterial({ color: 0xffa818 }),
+      red: new THREE.MeshBasicMaterial({ color: 0xff2222 }),
+      blue: new THREE.MeshBasicMaterial({ color: 0x2664ff }),
     };
     sirenGeo = sirenGeometry();
   }
@@ -24,7 +28,8 @@ function getShared(assets) {
 
 /**
  * A vehicle: Rapier body (dynamic, or kinematic while traffic AI drives it),
- * a low-poly mesh and an arcade driving model.
+ * sculpted multi-part low-poly mesh, 4-channel lighting, vertex-dent damage,
+ * suspension/weight-transfer feel, drift slip, and pooled tire/exhaust FX.
  */
 export class Vehicle {
   constructor(game, typeId, color, role = 'parked') {
@@ -42,42 +47,92 @@ export class Vehicle {
     this.wreckTimer = 0;
     this.driver = null; // 'player' | 'npc' | 'cop' | null
     this.stolen = false;
-    this.owned = null; // owned-vehicle record
+    this.owned = null;
     this.pooled = false;
     this.mission = false;
     this.controls = { throttle: 0, brake: 0, steer: 0, handbrake: false };
     this.x = 0; this.z = 0; this.yaw = 0; this.vx = 0; this.vz = 0;
-    this.speed = 0; // signed forward speed
+    this.speed = 0;
+    this.latSpeed = 0;
     this.yawRate = 0;
     this.steerVis = 0;
+    this.gear = 1;
     this.kinematic = false;
     this.active = true;
     this.impactCd = 0;
+    this.scrapeCd = 0;
     this.lastVx = 0; this.lastVz = 0;
     this.lightsOn = false;
+    this.braking = false;
     this.siren = false;
     this.wheelSpin = 0;
     this.smokeT = 0;
+    this.fxT = 0;
+    this.exhaustT = 0;
     this.lean = 0;
     this.pitchVis = 0;
+    this.suspY = 0;
+    this.suspVel = 0;
+    this.lastGroundY = 0.04;
     this.prevSpeed = 0;
     this.hornT = 0;
     this.burnT = 0;
     this.aiData = null;
+    this._dentGeo = null;
+    this._cracked = false;
 
     const M = game.assets.mat;
-    const sh = getShared(game.assets);
+    const sh = getShared();
     this.model = acquireModel(typeId, this.color);
     this.group = new THREE.Group();
     this.tilt = new THREE.Group();
     this.group.add(this.tilt);
+
+    // Body paint
     this.bodyMat = game.assets.makeBodyMaterial(settings.get('quality') === 'high');
     game.shadowRig?.registerMaterial(this.bodyMat);
     this.bodyMesh = new THREE.Mesh(this.model.body, this.bodyMat);
     this.bodyMesh.castShadow = true;
-    this.lightsMesh = new THREE.Mesh(this.model.lights, sh.lightsOff);
-    this.tilt.add(this.bodyMesh, this.lightsMesh);
-    // wheels
+    this.bodyMesh.receiveShadow = true;
+    this.tilt.add(this.bodyMesh);
+
+    // Separate reflective cabin glass (swaps to cracked texture on damage)
+    if (this.model.glass) {
+      this.glassMesh = new THREE.Mesh(this.model.glass, M.carGlass);
+      this.tilt.add(this.glassMesh);
+    }
+    // License plates
+    if (this.model.plates) {
+      this.plateMesh = new THREE.Mesh(this.model.plates, M.plate);
+      this.tilt.add(this.plateMesh);
+    }
+
+    // 4-channel vehicle lights (headlights, taillights/brake, reverse, indicators)
+    if (this.model.head) {
+      this.headMesh = new THREE.Mesh(this.model.head, sh.headOff);
+      this.tilt.add(this.headMesh);
+    }
+    if (this.model.tail) {
+      this.tailMesh = new THREE.Mesh(this.model.tail, sh.tailOff);
+      this.tilt.add(this.tailMesh);
+    }
+    if (this.model.rev) {
+      this.revMesh = new THREE.Mesh(this.model.rev, sh.revOn);
+      this.revMesh.visible = false;
+      this.tilt.add(this.revMesh);
+    }
+    if (this.model.indL) {
+      this.indLMesh = new THREE.Mesh(this.model.indL, sh.indOn);
+      this.indLMesh.visible = false;
+      this.tilt.add(this.indLMesh);
+    }
+    if (this.model.indR) {
+      this.indRMesh = new THREE.Mesh(this.model.indR, sh.indOn);
+      this.indRMesh.visible = false;
+      this.tilt.add(this.indRMesh);
+    }
+
+    // Separate wheels that spin and steer (mounted on group, slightly coupled to ground)
     this.wheels = [];
     const w = T.wheel;
     const wg = wheelGeometry(typeId);
@@ -86,22 +141,24 @@ export class Vehicle {
       const pivot = new THREE.Group();
       pivot.position.set(px, w.r, pz);
       const m = new THREE.Mesh(wg, M.vertex);
+      m.castShadow = true;
       pivot.add(m);
-      this.tilt.add(pivot);
-      this.wheels.push({ pivot, mesh: m, front });
+      (typeId === 'motorcycle' ? this.tilt : this.group).add(pivot);
+      this.wheels.push({ pivot, mesh: m, front, px, pz });
     }
+
     if (typeId === 'police') {
       this.sirenR = new THREE.Mesh(sirenGeo, sh.red);
       this.sirenB = new THREE.Mesh(sirenGeo, sh.blue);
-      this.sirenR.position.set(0.27, 1.64, -0.15);
-      this.sirenB.position.set(-0.27, 1.64, -0.15);
-      this.sirenR.scale.set(1, 1, 1);
+      this.sirenR.position.set(0.32, 1.66, -0.15);
+      this.sirenB.position.set(-0.32, 1.66, -0.15);
       this.tilt.add(this.sirenR, this.sirenB);
       this.sirenR.visible = this.sirenB.visible = false;
     }
-    // headlight beam on the ground
+
+    // Lightweight ground headlight beam for NPC cars (player car uses real SpotLights on Medium/High)
     this.beam = new THREE.Mesh(game.assets.geo.plane, M.beam);
-    this.beam.scale.set(10, 1, 5.5);
+    this.beam.scale.set(10, 1, 5.2);
     this.beam.position.set(0, 0.13, T.size[1] / 2 + 5);
     this.beam.rotation.y = -Math.PI / 2;
     this.beam.visible = false;
@@ -109,7 +166,7 @@ export class Vehicle {
     this.group.add(this.beam);
     game.scene.add(this.group);
 
-    // physics
+    // Physics
     const { body, collider } = game.physics.createVehicleBody(0, 0, 0, T.half, T.mass, false);
     this.body = body;
     this.collider = collider;
@@ -118,18 +175,10 @@ export class Vehicle {
   }
 
   // ---- state helpers ----------------------------------------------------
-  get half() {
-    return this.type.half;
-  }
-  get speedKmh() {
-    return Math.abs(this.speed) * 3.6;
-  }
-  get healthPct() {
-    return clamp(this.health / this.maxHealth, 0, 1);
-  }
-  get isDrivable() {
-    return !this.wrecked && this.active;
-  }
+  get half() { return this.type.half; }
+  get speedKmh() { return Math.abs(this.speed) * 3.6; }
+  get healthPct() { return clamp(this.health / this.maxHealth, 0, 1); }
+  get isDrivable() { return !this.wrecked && this.active; }
 
   place(x, z, yaw) {
     this.x = x; this.z = z; this.yaw = yaw;
@@ -137,8 +186,11 @@ export class Vehicle {
     this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    this.vx = this.vz = this.speed = this.lastVx = this.lastVz = 0;
-    this.group.position.set(x, 0, z);
+    this.vx = this.vz = this.speed = this.latSpeed = this.lastVx = this.lastVz = 0;
+    const gy = this.game.layout.groundY(x, z);
+    this.lastGroundY = gy;
+    this.suspY = 0; this.suspVel = 0;
+    this.group.position.set(x, gy, z);
     this.group.rotation.y = yaw;
   }
 
@@ -162,7 +214,14 @@ export class Vehicle {
     }
   }
 
-  /** Reset to a fresh undamaged state (used when recycling pooled vehicles). */
+  _clearDents() {
+    if (this._dentGeo) {
+      this.bodyMesh.geometry = this.model.body;
+      this._dentGeo.dispose();
+      this._dentGeo = null;
+    }
+  }
+
   resetState() {
     this.health = this.maxHealth;
     this.wrecked = false;
@@ -171,24 +230,55 @@ export class Vehicle {
     this.stolen = false;
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.controls.handbrake = false;
+    this._clearDents();
     this.applyDamageTint();
   }
 
   repair(amount = null) {
     if (this.wrecked) return;
     this.health = amount == null ? this.maxHealth : Math.min(this.maxHealth, this.health + amount);
+    if (this.health >= this.maxHealth * 0.9) this._clearDents();
     this.applyDamageTint();
   }
 
   applyDamageTint() {
-    if (this.wrecked) this.bodyMat.color.setRGB(0.12, 0.11, 0.1);
-    else {
-      const k = 0.45 + 0.55 * this.healthPct;
+    const M = this.game.assets.mat;
+    if (this.wrecked) {
+      this.bodyMat.color.setRGB(0.12, 0.11, 0.1);
+    } else {
+      const k = 0.52 + 0.48 * this.healthPct;
       this.bodyMat.color.setRGB(k, k * 0.98, k * 0.96);
+    }
+    const wantCrack = this.wrecked || this.healthPct < 0.58;
+    if (this.glassMesh && wantCrack !== this._cracked) {
+      this._cracked = wantCrack;
+      this.glassMesh.material = wantCrack ? M.carGlassCracked : M.carGlass;
     }
   }
 
-  /** Distance from a world point to the vehicle footprint (0 when inside). */
+  /** Crumple local body vertices inward near an impact point (only clones geo when damaged). */
+  applyDent(lx, lz, strength) {
+    if (this.typeId === 'motorcycle') return;
+    if (!this._dentGeo) {
+      this._dentGeo = this.model.body.clone();
+      this.bodyMesh.geometry = this._dentGeo;
+    }
+    const pos = this._dentGeo.attributes.position;
+    const rad = 1.25;
+    const maxPush = clamp(strength * 0.015, 0.04, 0.22);
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      if (vy < 0.25) continue;
+      const d = Math.hypot(vx - lx, vz - lz);
+      if (d > rad) continue;
+      const w = (1 - d / rad) * (1 - d / rad) * maxPush;
+      // Push inward toward vehicle centerline + slight vertical buckle
+      pos.setXYZ(i, vx * (1 - w * 0.65), vy + (vy > 0.7 ? -w * 0.18 : w * 0.12), vz * (1 - w * 0.5));
+    }
+    pos.needsUpdate = true;
+    this._dentGeo.computeVertexNormals();
+  }
+
   distTo(px, pz) {
     const dx = px - this.x, dz = pz - this.z;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -213,38 +303,48 @@ export class Vehicle {
     this.health = 0;
     this.wreckTimer = 50;
     const g = this.game;
-    const y = 0.8;
-    g.fx.explosion(this.x, y, this.z);
+    g.fx.explosion(this.x, 0.8, this.z);
     g.audio.explosion(g.camera.position.distanceTo(this.group.position));
     g.cam.addShake(clamp(1.2 - g.camera.position.distanceTo(this.group.position) / 60, 0, 1));
     if (this.owned) { this.owned.health = 0; this.owned.destroyed = true; }
+    this.applyDent(0, this.type.size[1] * 0.35, 16);
     this.applyDamageTint();
     this.siren = false;
     this.lightsOn = false;
-    // area damage
     g.onExplosion(this.x, this.z, 7, 70, this, source);
-    if (this.driver === 'player') {
-      g.vehicles.ejectPlayer(this, true);
-    } else if (this.driver === 'npc' || this.driver === 'cop') {
-      this.driver = null;
-    }
+    if (this.driver === 'player') g.vehicles.ejectPlayer(this, true);
+    else if (this.driver === 'npc' || this.driver === 'cop') this.driver = null;
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.body.setLinvel({ x: this.vx * 0.5, y: 0, z: this.vz * 0.5 }, true);
     this.body.setLinearDamping(1.5);
     g.events.emit('vehicleWrecked', this, source);
   }
 
-  onImpact(dv) {
+  onImpact(dv, dvx = 0, dvz = 0) {
     const g = this.game;
     if (dv > 12 && this.driver === 'player') {
-      g.player.takeDamage((dv - 12) * 1.6, 'crash');
+      g.player.takeDamage((dv - 12) * 1.5, 'crash');
     }
-    const dmg = Math.pow(dv - 5, 1.15) * 2.2 * (this.type.hp >= 140 ? 0.8 : 1);
+    const dmg = Math.pow(Math.max(0, dv - 4.5), 1.15) * 2.2 * (this.type.hp >= 140 ? 0.8 : 1);
     this.damage(dmg, g.vehicles.lastImpactSource);
-    g.fx.sparks(this.x, 0.7, this.z, Math.min(10, Math.floor(dv)), 0xffd070);
+
+    // Compute approximate local impact corner from impulse direction
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const lf = -(dvx * sy + dvz * cy);
+    const lr = -(-dvx * cy + dvz * sy);
+    const hl = this.type.size[1] * 0.48, hw = this.type.size[0] * 0.48;
+    const len = Math.hypot(lf, lr) || 1;
+    const lx = clamp((lr / len) * hw, -hw, hw);
+    const lz = clamp((lf / len) * hl, -hl, hl);
+    if (dv > 6) this.applyDent(lx, lz, dv);
+
+    const sx = this.x + sy * lz - cy * lx;
+    const sz = this.z + cy * lz + sy * lx;
+    g.fx.sparks(sx, 0.65, sz, Math.min(12, Math.floor(dv * 1.2)), 0xffd070);
+    this.suspVel -= Math.min(2.6, dv * 0.18);
     const camD = g.camera.position.distanceTo(this.group.position);
     g.audio.crash(Math.min(1, dv / 18), camD);
-    if (this.driver === 'player') g.cam.addShake(Math.min(1, dv / 15));
+    if (this.driver === 'player') g.cam.addImpact?.(Math.min(1, dv / 14)) || g.cam.addShake(Math.min(1, dv / 15));
     g.events.emit('vehicleImpact', this, dv);
   }
 
@@ -254,57 +354,84 @@ export class Vehicle {
     const b = this.body;
     const v = b.linvel();
     if (this.impactCd > 0) this.impactCd -= dt;
+    if (this.scrapeCd > 0) this.scrapeCd -= dt;
     const dvx = v.x - this.lastVx, dvz = v.z - this.lastVz;
     const dv = Math.hypot(dvx, dvz);
-    if (dv > 5 && this.impactCd <= 0 && !this.wrecked) {
+    if (dv > 4.5 && this.impactCd <= 0 && !this.wrecked) {
       this.impactCd = 0.2;
-      this.onImpact(dv);
+      this.onImpact(dv, dvx, dvz);
+    } else if (dv > 1.8 && dv <= 4.5 && this.scrapeCd <= 0 && Math.hypot(v.x, v.z) > 4 && !this.wrecked) {
+      // Scrape sparks on glancing wall/curb rubs
+      this.scrapeCd = 0.14;
+      this.game.fx.sparks(this.x, 0.55, this.z, 3, 0xffd278);
     }
+
     const q = b.rotation();
     this.yaw = 2 * Math.atan2(q.y, q.w);
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const c = this.controls;
     const driven = this.driver !== null && !this.wrecked;
     let nvx = v.x, nvz = v.z;
+
     if (driven) {
       const T = this.type;
       const rain = this.game.env ? this.game.env.rainF : 0;
+      const surf = this.game.layout.surfaceAt(this.x, this.z);
+      const offroad = surf === 'sand' || surf === 'grass';
       let vf = v.x * sy + v.z * cy;
       let vr = -v.x * cy + v.z * sy;
-      const maxS = T.maxSpeed * (this.healthPct < 0.3 ? 0.8 : 1);
+      const maxS = T.maxSpeed * (this.healthPct < 0.3 ? 0.78 : 1) * (offroad ? (this.typeId === 'pickup' ? 0.92 : 0.76) : 1);
+
+      // Weight transfer shifts longitudinal/lateral balance under throttle & braking
+      this.braking = (c.brake > 0 && vf > 0.5) || c.handbrake;
       if (c.throttle > 0) {
         if (vf < -0.5) vf += T.brake * dt;
-        else if (vf < maxS) vf += T.accel * c.throttle * (1 - clamp(vf / maxS, 0, 1) * 0.92) * dt;
+        else if (vf < maxS) {
+          // Slight low-end torque boost for punchier launch
+          const torque = 1.15 - clamp(vf / maxS, 0, 1) * 0.95;
+          vf += T.accel * c.throttle * torque * dt;
+        }
       }
       if (c.brake > 0) {
         if (vf > 0.5) vf -= T.brake * c.brake * dt;
-        else vf -= T.accel * 0.62 * c.brake * dt * (1 - clamp(-vf / T.reverse, 0, 1));
+        else vf -= T.accel * 0.65 * c.brake * dt * (1 - clamp(-vf / T.reverse, 0, 1));
       }
       if (c.throttle <= 0 && c.brake <= 0) {
-        const s = Math.sign(vf);
-        vf -= s * Math.min(Math.abs(vf), (1.5 + Math.abs(vf) * 0.06) * dt);
+        const drag = (offroad ? 3.2 : 1.45) + Math.abs(vf) * 0.055;
+        vf -= Math.sign(vf) * Math.min(Math.abs(vf), drag * dt);
       }
-      if (vf > maxS) vf -= (vf - maxS) * 1.2 * dt;
-      if (c.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 13 * dt);
-      const grip = c.handbrake ? 1.3 : T.grip * (1 - 0.3 * rain);
+      if (vf > maxS) vf -= (vf - maxS) * 1.4 * dt;
+      if (c.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 14 * dt);
+
+      // Progressive lateral tire grip + controllable handbrake drift
+      const slipRatio = clamp(Math.abs(vr) / 6.5, 0, 1);
+      const baseGrip = T.grip * (1 - 0.28 * rain) * (offroad ? 0.78 : 1);
+      const grip = c.handbrake ? T.driftGrip : lerp(baseGrip, T.driftGrip * 1.65, slipRatio * 0.55);
       vr *= Math.exp(-grip * dt);
+
       nvx = sy * vf - cy * vr;
       nvz = cy * vf + sy * vr;
+
+      // Speed-sensitive steering curve with extra yaw rotation on handbrake drift
       const sp = Math.abs(vf);
-      const f1 = clamp(sp / 4, 0, 1) * (1 - 0.6 * clamp(sp / T.maxSpeed, 0, 1));
+      const lowRamp = clamp(sp / 3.5, 0, 1);
+      const hiTaper = 1 - 0.58 * clamp(sp / T.maxSpeed, 0, 1);
       const dir = vf >= -0.3 ? 1 : -1;
-      const target = -c.steer * T.turn * f1 * dir * (c.handbrake ? 1.45 : 1);
+      const driftBoost = c.handbrake && sp > 6 ? 1.55 : 1.0;
+      const targetYaw = -c.steer * T.turn * lowRamp * hiTaper * dir * driftBoost;
       const av = b.angvel();
-      b.setAngvel({ x: 0, y: lerp(av.y, target, 1 - Math.exp(-11 * dt)), z: 0 }, true);
-      b.setLinearDamping(0.05);
-      if (this.game.layout.inWater(this.x, this.z)) {
-        nvx *= Math.exp(-1.2 * dt); nvz *= Math.exp(-1.2 * dt);
+      const resp = c.handbrake ? 8.5 : 12.5;
+      b.setAngvel({ x: 0, y: lerp(av.y, targetYaw, 1 - Math.exp(-resp * dt)), z: 0 }, true);
+      b.setLinearDamping(0.04);
+
+      if (surf === 'water') {
+        nvx *= Math.exp(-1.5 * dt); nvz *= Math.exp(-1.5 * dt);
         this.damage(5 * dt);
       }
       b.setLinvel({ x: nvx, y: 0, z: nvz }, true);
     } else if (!this.wrecked) {
-      b.setLinearDamping(1.6);
-      b.setAngularDamping(2.5);
+      b.setLinearDamping(1.8);
+      b.setAngularDamping(2.8);
     }
     this.lastVx = nvx;
     this.lastVz = nvz;
@@ -318,81 +445,162 @@ export class Vehicle {
     this.vx = v.x; this.vz = v.z;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     this.speed = v.x * sy + v.z * cy;
+    this.latSpeed = -v.x * cy + v.z * sy;
     this.yawRate = this.body.angvel().y;
   }
 
-  /** Called by traffic AI inside the fixed step: advance along heading. */
   kinematicStep(dt) {
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     this.vx = sy * this.speed;
     this.vz = cy * this.speed;
     this.x += this.vx * dt;
     this.z += this.vz * dt;
+    this.latSpeed = 0;
     this.body.setNextKinematicTranslation({ x: this.x, y: 0, z: this.z });
     this.body.setNextKinematicRotation({ x: 0, y: Math.sin(this.yaw / 2), z: 0, w: Math.cos(this.yaw / 2) });
   }
 
-  // ---- visuals ---------------------------------------------------------------------
+  // ---- visuals, suspension, 4-channel lights & pooled FX ---------------------
   update(dt, camPos) {
     if (!this.active) return;
     const g = this.game;
+    const sh = getShared();
     const dx = this.x - camPos.x, dz = this.z - camPos.z;
     const d2 = dx * dx + dz * dz;
-    const dd = g.drawDistanceSq;
-    const vis = d2 < dd || this.driver === 'player';
+    const vis = d2 < g.drawDistanceSq || this.driver === 'player';
     this.group.visible = vis;
     if (this.wrecked) {
       this.wreckTimer -= dt;
       this.burnT += dt;
     }
+
+    const gy = g.layout.groundY(this.x, this.z);
     if (!vis && !this.wrecked) {
-      this.group.position.set(this.x, 0, this.z);
+      this.group.position.set(this.x, gy, this.z);
       this.group.rotation.y = this.yaw;
+      this.lastGroundY = gy;
       return;
     }
-    this.group.position.set(this.x, 0, this.z);
-    this.group.rotation.y = this.yaw;
+
     const T = this.type;
-    // wheels
-    const steerTarget = this.controls.steer * 0.5;
+    const sp = Math.abs(this.speed);
+
+    // 1. Simulated gear (R or 1..5)
+    if (this.speed < -0.4) this.gear = 'R';
+    else this.gear = clamp(1 + Math.floor((sp / T.maxSpeed) * 5), 1, 5);
+
+    // 2. Suspension heave spring-damper (curb hops + off-road washboard bumps)
+    const surf = g.layout.surfaceAt(this.x, this.z);
+    const stepDelta = gy - this.lastGroundY;
+    this.lastGroundY = gy;
+    if (Math.abs(stepDelta) > 0.02 && sp > 1) this.suspVel -= stepDelta * 9.5;
+    if ((surf === 'sand' || surf === 'grass') && sp > 3) {
+      this.suspVel += Math.sin(g.time * 22 + this.id) * 0.45 * clamp(sp / 15, 0, 1) * dt * 10;
+    }
+    const springF = -T.suspStiff * this.suspY - T.suspDamp * this.suspVel;
+    this.suspVel += springF * dt;
+    this.suspY = clamp(this.suspY + this.suspVel * dt, -0.12, 0.14);
+
+    this.group.position.set(this.x, gy, this.z);
+    this.group.rotation.y = this.yaw;
+
+    // 3. Separate wheel spin & steering
+    const steerTarget = this.controls.steer * 0.52;
     this.steerVis = damp(this.steerVis, steerTarget, 12, dt);
     this.wheelSpin += (this.speed / T.wheel.r) * dt;
     for (const w of this.wheels) {
       w.pivot.rotation.y = w.front ? this.steerVis : 0;
       w.mesh.rotation.x = this.wheelSpin;
     }
-    // body roll / pitch
+
+    // 4. Suspension body roll, acceleration squat & brake dive
     const acc = (this.speed - this.prevSpeed) / Math.max(dt, 0.001);
     this.prevSpeed = this.speed;
-    const tiltTarget = clamp(this.yawRate * this.speed * -0.012, -0.12, 0.12);
-    this.lean = damp(this.lean, this.typeId === 'motorcycle' ? clamp(this.yawRate * this.speed * -0.03, -0.55, 0.55) : tiltTarget, 6, dt);
-    this.pitchVis = damp(this.pitchVis, clamp(-acc * 0.004, -0.05, 0.05), 6, dt);
+    const rollMax = this.typeId === 'motorcycle' ? 0.58 : 0.14;
+    const tiltTarget = clamp(this.yawRate * this.speed * -T.rollFactor, -rollMax, rollMax);
+    this.lean = damp(this.lean, tiltTarget, 7, dt);
+    this.pitchVis = damp(this.pitchVis, clamp(-acc * T.pitchFactor, -0.065, 0.065), 7, dt);
+    this.tilt.position.y = this.suspY;
     this.tilt.rotation.z = this.lean;
     this.tilt.rotation.x = this.pitchVis;
-    // lights
+
+    // 5. 4-channel lighting: headlights, taillights + brake boost, reverse, indicators
     const lampOn = g.env.lampF > 0.25;
-    const lit = (this.driver !== null && !this.wrecked && lampOn);
-    if (lit !== this.lightsOn) {
-      this.lightsOn = lit;
-      this.lightsMesh.material = lit ? sharedMats.lightsOn : sharedMats.lightsOff;
+    const activeDriver = this.driver !== null && !this.wrecked;
+    const lit = activeDriver && lampOn;
+    if (this.headMesh) this.headMesh.material = lit ? sh.headOn : sh.headOff;
+    if (this.tailMesh) {
+      const brakingNow = activeDriver && (this.braking || (this.kinematic && this.speed < 0.5));
+      this.tailMesh.material = brakingNow ? sh.tailBrake : lit ? sh.tailDim : sh.tailOff;
     }
-    this.beam.visible = lit && d2 < 90 * 90;
+    if (this.revMesh) this.revMesh.visible = activeDriver && this.speed < -0.4;
+    const blink = Math.floor(g.time * 3.2) % 2 === 0;
+    const steerSig = activeDriver ? this.controls.steer : 0;
+    if (this.indLMesh) this.indLMesh.visible = blink && steerSig < -0.45;
+    if (this.indRMesh) this.indRMesh.visible = blink && steerSig > 0.45;
+
+    this.lightsOn = lit;
+    const realSpotOnPlayer = this.driver === 'player' && settings.get('quality') !== 'low';
+    this.beam.visible = lit && !realSpotOnPlayer && d2 < 90 * 90;
+
     if (this.siren && !this.wrecked) {
-      const ph = Math.floor(g.time * 7) % 2;
+      const ph = Math.floor(g.time * 7.5) % 2;
       this.sirenR.visible = ph === 0;
       this.sirenB.visible = ph === 1;
     } else if (this.sirenR) {
       this.sirenR.visible = this.sirenB.visible = false;
     }
-    // damage smoke / fire
+
+    // 6. Pooled driving FX (tire smoke, skid marks, off-road dust, water splash, exhaust)
+    if (activeDriver && d2 < 85 * 85) {
+      const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+      this.fxT -= dt;
+      const slipping = (Math.abs(this.latSpeed) > 3.2 && sp > 5) || (this.controls.handbrake && sp > 4.5);
+      if (this.fxT <= 0) {
+        if (surf === 'water' && sp > 2) {
+          this.fxT = 0.07;
+          g.fx.waterSplash(this.x, 0.14, this.z, clamp(sp / 12, 0.5, 1.5));
+        } else if (slipping) {
+          this.fxT = 0.045;
+          const intensity = clamp(Math.abs(this.latSpeed) / 9 + (this.controls.handbrake ? 0.5 : 0), 0.4, 1.2);
+          for (const w of this.wheels) {
+            if (w.front) continue;
+            const wx = this.x + sy * w.pz + cy * w.px;
+            const wz = this.z + cy * w.pz - sy * w.px;
+            if (surf === 'asphalt' || surf === 'concrete') {
+              g.effects?.addSkid(wx, gy + 0.02, wz, this.yaw, T.wheel.w * 0.9, clamp(sp * 0.08, 0.65, 1.4));
+              g.fx.tireSmoke(wx, gy + 0.12, wz, this.vx, this.vz, intensity);
+            } else if (surf === 'sand' || surf === 'grass') {
+              g.fx.dust(wx, gy + 0.12, wz, -this.vx * 0.15, -this.vz * 0.15);
+            }
+          }
+        } else if ((surf === 'sand' || surf === 'grass') && sp > 6) {
+          this.fxT = 0.12;
+          const wx = this.x - sy * (T.size[1] * 0.38);
+          const wz = this.z - cy * (T.size[1] * 0.38);
+          g.fx.dust(wx, gy + 0.12, wz, -this.vx * 0.15, -this.vz * 0.15);
+        }
+      }
+      // Subtle exhaust puffs
+      this.exhaustT -= dt;
+      if (this.exhaustT <= 0 && T.exhaust) {
+        this.exhaustT = this.controls.throttle > 0 ? 0.16 : 0.42;
+        const [ex, ey, ez] = T.exhaust;
+        const wx = this.x + sy * ez + cy * ex;
+        const wz = this.z + cy * ez - sy * ex;
+        g.fx.exhaust(wx, gy + ey, wz, -sy * 1.4, -cy * 1.4);
+      }
+    }
+
+    // 7. Damage smoke / fire
     if (d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked)) {
       this.smokeT -= dt;
       if (this.smokeT <= 0) {
         this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : 0.2;
         const fx = this.x + Math.sin(this.yaw) * T.size[1] * 0.3;
         const fz = this.z + Math.cos(this.yaw) * T.size[1] * 0.3;
-        g.fx.smoke(fx, 1.0, fz, this.wrecked ? 0.12 : 0.5);
-        if (this.wrecked || this.healthPct < 0.15) g.fx.fire(fx, 0.9, fz);
+        g.fx.smoke(fx, gy + 1.0, fz, this.wrecked ? 0.12 : 0.5);
+        if (this.wrecked || this.healthPct < 0.15) g.fx.fire(fx, gy + 0.9, fz);
       }
     }
   }
@@ -404,8 +612,8 @@ export class Vehicle {
     this.group.removeFromParent();
     g.shadowRig?.unregisterMaterial(this.bodyMat);
     this.bodyMat.dispose();
+    this._clearDents();
     releaseModel(this.model);
     this.beam.removeFromParent();
-    void disposeObject;
   }
 }

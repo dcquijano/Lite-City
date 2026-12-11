@@ -23,7 +23,7 @@ void main(){
 
 /** One pooled Points object powering smoke, fire, sparks and explosions. */
 export class Particles {
-  constructor(scene, max = 480) {
+  constructor(scene, max = 720) {
     this.max = max;
     this.pos = new Float32Array(max * 3);
     this.col = new Float32Array(max * 4);
@@ -71,10 +71,33 @@ export class Particles {
   }
 
   smoke(x, y, z, dark = 0.4) {
-    const g = dark;
+    const g = Math.floor(Math.max(0, Math.min(1, dark)) * 255);
+    const hex = (g << 16) | (g << 8) | g;
     this.emit(x + (Math.random() - 0.5) * 0.4, y, z + (Math.random() - 0.5) * 0.4,
       (Math.random() - 0.5) * 0.6, 1.4 + Math.random(), (Math.random() - 0.5) * 0.6,
-      1.6 + Math.random(), 0.6, 2.6, new THREE.Color(g, g, g).getHex(), 0x888888, 0.55, 0, 0.5);
+      1.6 + Math.random(), 0.6, 2.6, hex, 0x888888, 0.55, 0, 0.5);
+  }
+  tireSmoke(x, y, z, vx = 0, vz = 0, intensity = 1) {
+    this.emit(x + (Math.random() - 0.5) * 0.25, y, z + (Math.random() - 0.5) * 0.25,
+      vx * 0.25 + (Math.random() - 0.5) * 1.1, 0.45 + Math.random() * 0.5, vz * 0.25 + (Math.random() - 0.5) * 1.1,
+      0.55 + Math.random() * 0.45, 0.35, 1.45 + intensity * 0.5, 0xd8dce0, 0xa8aeb4, 0.42 * intensity, 0.1, 1.4);
+  }
+  dust(x, y, z, vx = 0, vz = 0) {
+    this.emit(x + (Math.random() - 0.5) * 0.3, y, z + (Math.random() - 0.5) * 0.3,
+      vx + (Math.random() - 0.5) * 1.3, 0.55 + Math.random() * 0.6, vz + (Math.random() - 0.5) * 1.3,
+      0.65 + Math.random() * 0.35, 0.3, 1.25, 0xcab993, 0xa59779, 0.44, -0.3, 1.5);
+  }
+  exhaust(x, y, z, vx = 0, vz = 0) {
+    this.emit(x, y, z, vx + (Math.random() - 0.5) * 0.35, 0.35 + Math.random() * 0.3, vz + (Math.random() - 0.5) * 0.35,
+      0.45 + Math.random() * 0.25, 0.16, 0.62, 0x7b7f86, 0xa5aab0, 0.24, 0.2, 1.6);
+  }
+  waterSplash(x, y, z, intensity = 1) {
+    const n = Math.max(2, Math.round(5 * intensity));
+    for (let k = 0; k < n; k++) {
+      this.emit(x + (Math.random() - 0.5) * 0.4, y, z + (Math.random() - 0.5) * 0.4,
+        (Math.random() - 0.5) * 2.8 * intensity, (1.4 + Math.random() * 2.2) * intensity, (Math.random() - 0.5) * 2.8 * intensity,
+        0.35 + Math.random() * 0.25, 0.22, 0.65, 0xe8f6ff, 0x8ccbe0, 0.72, -9.5, 0.5);
+    }
   }
   fire(x, y, z) {
     this.emit(x + (Math.random() - 0.5) * 0.7, y, z + (Math.random() - 0.5) * 0.7,

@@ -30,8 +30,14 @@ const _sph = new THREE.Sphere();
 const _v3 = new THREE.Vector3();
 const _tmp = {};
 
-const COP_OUTFIT = { skin: 0xe0ac86, hair: 0x2b1d14, shirt: 0x24509e, pants: 0x151c2e, shoes: 0x111111, hat: 'cap', hatColor: 0x151c2e };
-const SWAT_OUTFIT = { skin: 0xc68a64, hair: 0x111111, shirt: 0x1a1d22, pants: 0x1a1d22, shoes: 0x0a0a0a, hat: 'helmet', hatColor: 0x23272e };
+const COP_OUTFIT = {
+  skin: 0xe0ac86, hair: 0x2b1d14, shirt: 0x24509e, pants: 0x151c2e, shoes: 0x111111,
+  hat: 'cap', hatColor: 0x151c2e, style: 'police', build: [1.03, 1.02],
+};
+const SWAT_OUTFIT = {
+  skin: 0xc68a64, hair: 0x111111, shirt: 0x1a1d22, pants: 0x1a1d22, shoes: 0x0a0a0a,
+  hat: 'helmet', hatColor: 0x23272e, style: 'swat', backpack: true, build: [1.08, 1.04],
+};
 
 /** Five-star wanted system, police cars and foot officers. */
 export class PoliceManager {

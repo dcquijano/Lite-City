@@ -51,11 +51,16 @@ arrow keys always rotate the camera.
   billboards, power lines) plus a small pool of real night streetlights; alpha-tested wind-swaying trees, palms, bushes,
   and near-player grass tufts; and a waterfront with boardwalk, twin piers, lighthouse, moored bobbing boats, wet sand,
   and dual-normal-map Fresnel/foam ocean water.
-* **Player** – walk, run, sprint, jump, crouch, stamina, health & armor, procedural animation, third-person camera with
-  collision, aim mode, vehicle entry/exit.
-* **Vehicles** – sedan, sports car, police cruiser, pickup truck and motorcycle. Arcade physics on top of Rapier rigid
-  bodies: acceleration, braking, reverse, steering, handbrake drifting, collision damage, smoke/fire/explosions,
-  speedometer, horn, engine sound, headlights, radio.
+* **Player & NPCs** – 14-bone rigged low-poly `SkinnedMesh` characters (1 draw call each) with a `THREE.AnimationMixer`
+  crossfade state machine (idle, walk, run, sprint, jump start/air/land, crouch, aim, shoot, reload, 3-hit melee combo,
+  hit flinch, ragdoll death collapse, vehicle enter/drive/ride), head look-at, footsteps by surface (asphalt, concrete,
+  grass, sand, wood, water), 6+ civilian & police/SWAT archetype variants, and 3-tier distance LOD.
+* **Vehicles** – 5 sculpted low-poly vehicles (sedan, sports car, police cruiser with working lightbar & real siren light,
+  pickup truck with rollbar, motorcycle with leaning rider) with reflective cabin glass, side mirrors, `LC 4820` license
+  plates, 4-channel lights (headlights + real `SpotLight` pool on Medium/High, taillights/brake boost, reverse, blinking
+  indicators), vertex-displacement crash dents, cracked windshields, suspension heave/roll/pitch weight transfer,
+  speed-sensitive steering, handbrake drifting, and pooled tire smoke, skid marks, dust, water splashes, sparks, exhaust,
+  bullet impact decals, brass shell casings, and muzzle flash lights.
 * **AI** – pedestrians walk sidewalks, wait for lights and cross; they flee from gunfire/explosions/traffic, some fight back.
   Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
   is spawned/despawned around the player and pooled.

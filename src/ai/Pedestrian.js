@@ -1,14 +1,28 @@
-import { CharacterModel, SKIN_TONES } from '../player/CharacterModel.js';
-import { dampAngle, pick, rand } from '../utils/math.js';
+import { CharacterModel, SKIN_TONES, NPC_VARIANTS } from '../player/CharacterModel.js';
+import { angleDiff, dampAngle, pick, rand } from '../utils/math.js';
+import { settings } from '../core/Settings.js';
 
-const SHIRTS = [0xd32f2f, 0x1f3f8f, 0x4a6b2f, 0xf2c230, 0xffffff, 0x7b3fa8, 0x2a2a2e, 0xff7a2f, 0x2e9aa8, 0xb0b0b8];
+const SHIRTS = [0xd32f2f, 0x1f3f8f, 0x4a6b2f, 0xf2c230, 0xf2f0ea, 0x7b3fa8, 0x2a2a2e, 0xe8732a, 0x2e9aa8, 0xb0b0b8];
+const SUITS = [0x232832, 0x343a44, 0x2b3648, 0x4a4640];
+const BEACH_SHIRTS = [0xff7a45, 0x2db8b0, 0xf4cc44, 0xf5f5f2, 0xe85a70];
 const PANTS = [0x2f4d80, 0x1b1b1f, 0xb59f6a, 0x58673b, 0x4a4a52, 0x6a4a35];
 const HAIRS = [0x2b1d14, 0x14100c, 0x6a4a2a, 0xc9a56a, 0x8a8a8a, 0x331a0e];
+const CIV_VARIANTS = NPC_VARIANTS.slice(0, 6);
 
 export function randomOutfit() {
+  const v = pick(CIV_VARIANTS);
+  const shirt = v.id === 'business' ? pick(SUITS) : v.id === 'beach' ? pick(BEACH_SHIRTS) : v.id === 'worker' ? 0x3e4650 : pick(SHIRTS);
+  const pants = v.id === 'business' ? shirt : pick(PANTS);
+  const hat = v.id === 'worker' ? (Math.random() < 0.7 ? 'helmet' : 'cap')
+    : v.id === 'street' ? (Math.random() < 0.55 ? 'beanie' : 'cap')
+    : Math.random() < 0.2 ? pick(['cap', 'beanie']) : 'none';
+  const hatColor = v.id === 'worker' ? 0xf2be18 : pick(SHIRTS);
   return {
-    skin: pick(SKIN_TONES), hair: pick(HAIRS), shirt: pick(SHIRTS), pants: pick(PANTS), shoes: pick([0x1c1c1c, 0xf0f0f0, 0x6b4a2e]),
-    hat: Math.random() < 0.2 ? pick(['cap', 'beanie']) : 'none', hatColor: pick(SHIRTS),
+    skin: pick(SKIN_TONES), hair: pick(HAIRS), shirt, pants,
+    shoes: pick([0x1c1c1c, 0xf0f0f0, 0x6b4a2e]),
+    hat, hatColor,
+    style: v.style, hairStyle: v.hairStyle, shorts: v.shorts, backpack: v.backpack,
+    build: [v.build[0] * rand(0.96, 1.04), v.build[1] * rand(0.95, 1.05)],
   };
 }
 
@@ -42,6 +56,8 @@ export class Pedestrian {
     this.fireT = 0;
     this.aimPose = false;
     this.cd = 0;
+    this.hitT = 0;
+    this.hitSeq = 0;
     this.body = null; // cop-specific extras
     this.sw = 0;
   }
@@ -85,6 +101,8 @@ export class Pedestrian {
   damage(amount, source = null, hx = 0, hz = 0) {
     if (!this.alive) return;
     this.health -= amount;
+    this.hitT = 0.28;
+    this.hitSeq++;
     if (hx || hz) {
       const l = Math.hypot(hx, hz) || 1;
       this.kx += (hx / l) * 1.5; this.kz += (hz / l) * 1.5;
@@ -106,26 +124,39 @@ export class Pedestrian {
     this.game.onPedKilled(this, source);
   }
 
-  /** Animate and place the mesh. */
+  /** Animate and place the mesh with 3-tier distance LOD and head look-at. */
   animate(dt, camPos, drawDistSq) {
     const m = this.model;
     const dx = this.x - camPos.x, dz = this.z - camPos.z;
-    const vis = dx * dx + dz * dz < drawDistSq;
+    const d2 = dx * dx + dz * dz;
+    const vis = d2 < drawDistSq;
     m.group.visible = vis;
     if (!vis) return;
+    if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
     m.group.position.set(this.x, this.game.layout.groundY(this.x, this.z), this.z);
     m.group.rotation.y = this.yaw;
+
+    // 3-tier NPC LOD: 0 = near full (<36m), 1 = mid simplified (<80m), 2 = far frozen
+    const lod = d2 < 36 * 36 ? 0 : d2 < 80 * 80 ? 1 : 2;
+    const sh = settings.get('shadows');
+    m.mesh.castShadow = sh >= 1024 && (lod === 0 || (lod === 1 && sh >= 2048));
+
     if (!this.alive) {
-      m.update(dt, { dead: true });
+      m.update(dt, { dead: true, lod: 0 });
       return;
+    }
+    let lookYaw = 0;
+    if (lod === 0) {
+      const p = this.game.player;
+      const pdx = p.x - this.x, pdz = p.z - this.z;
+      if (pdx * pdx + pdz * pdz < 18 * 18) {
+        lookYaw = angleDiff(this.yaw, Math.atan2(pdx, pdz));
+      }
     }
     m.update(dt, {
       speed: this.speed, aim: this.aimPose, attack: this.attackAnim, attackKind: 'punch',
+      hitT: this.hitT, hitSeq: this.hitSeq, armsUp: this.armsUp, lookYaw, lod,
     });
-    if (this.armsUp) {
-      m.armL.rotation.x = m.armR.rotation.x = -2.8;
-      m.armL.rotation.z = 0.3; m.armR.rotation.z = -0.3;
-    }
   }
 
   faceTo(tx, tz, lambda, dt) {

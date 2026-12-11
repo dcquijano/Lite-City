@@ -661,6 +661,28 @@ export class CityLayout {
     return z > SHORE_Z;
   }
 
+  /** Ground material surface at (x,z) for footsteps, dust, splashes, and grip. */
+  surfaceAt(x, z) {
+    const p = this.beach?.pier;
+    if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return 'wood';
+    const mp = this.beach?.marinaPier;
+    if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return 'wood';
+    if (z > SHORE_Z) return 'water';
+    if (z >= 217 && z <= 224) return 'wood';
+    if (z > 224) return 'sand';
+    if (this.isGrass(x, z)) return 'grass';
+    const b = this.blockAt(x, z);
+    if (b) {
+      const L = b.lot;
+      const inLot = x >= L.x0 && x <= L.x1 && z >= L.z0 && z <= L.z1;
+      if (inLot && (b.type === 'parking' || b.type === 'gas' || (b.type === 'garage' && z >= L.z0 + 19) || (b.type === 'police' && z >= L.z0 + 24))) {
+        return 'asphalt';
+      }
+      return 'concrete';
+    }
+    return this.onRoad(x, z) ? 'asphalt' : 'grass';
+  }
+
   /** Visual surface Y at (x,z): accounts for curbs, drive-in lots, boardwalk, and piers. */
   groundY(x, z) {
     const p = this.beach?.pier;

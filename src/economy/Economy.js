@@ -79,8 +79,13 @@ export class Economy extends Emitter {
   get outfit() {
     const f = (id) => CLOTHING.find((c) => c.id === id);
     const s = f(this.equipped.shirt), p = f(this.equipped.pants), h = f(this.equipped.hat), sh = f(this.equipped.shoes);
+    const styleMap = {
+      top_black: 'hoodie', top_green: 'jacket', top_orange: 'tank', top_blue: 'blazer', top_purple: 'hoodie',
+    };
     return {
-      ...DEFAULT_OUTFIT, shirt: s.color, pants: p.color, shoes: sh.color, hat: h.style || 'none', hatColor: h.color || 0,
+      ...DEFAULT_OUTFIT,
+      shirt: s.color, pants: p.color, shoes: sh.color, hat: h.style || 'none', hatColor: h.color || 0,
+      style: styleMap[s.id] || 'tee',
     };
   }
 

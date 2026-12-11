@@ -613,6 +613,54 @@ export class Assets {
     ctx.moveTo(0, 26); ctx.lineTo(64, 4); ctx.lineTo(64, 60); ctx.lineTo(0, 38);
     ctx.fill();
     this.tex.beam = toTexture(c, { repeat: false, mip: false });
+
+    // ---- Cracked car windshield texture (256x256) ----
+    [c, ctx] = canvas(256, 256);
+    ctx.fillStyle = '#141f2c';
+    ctx.fillRect(0, 0, 256, 256);
+    const drawCrack = (ox, oy, rays) => {
+      ctx.strokeStyle = 'rgba(225,240,255,0.78)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < rays; i++) {
+        const a = (i / rays) * Math.PI * 2 + (i % 3) * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        let rx = ox, ry = oy;
+        for (let s = 1; s <= 5; s++) {
+          const r = s * (16 + (i % 4) * 5);
+          rx = ox + Math.cos(a + Math.sin(s * 2.1 + i) * 0.12) * r;
+          ry = oy + Math.sin(a + Math.cos(s * 1.7 + i) * 0.12) * r;
+          ctx.lineTo(rx, ry);
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(205,230,248,0.48)';
+      ctx.lineWidth = 1;
+      for (const rad of [18, 36, 58]) {
+        ctx.beginPath(); ctx.arc(ox, oy, rad, 0, Math.PI * 2); ctx.stroke();
+      }
+    };
+    drawCrack(88, 128, 12);
+    drawCrack(178, 110, 9);
+    this.tex.carGlassCracked = toTexture(c, { repeat: true, aniso: 2 });
+
+    // ---- Vehicle License Plate texture (128x64) ----
+    [c, ctx] = canvas(128, 64);
+    ctx.fillStyle = '#eceee8';
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.fillStyle = '#1f4f8f';
+    ctx.fillRect(0, 0, 128, 16);
+    ctx.strokeStyle = '#1c2430';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, 124, 60);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 10px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('LITE CITY', 64, 12);
+    ctx.fillStyle = '#182436';
+    ctx.font = '700 28px "Bahnschrift", "Segoe UI", Arial, sans-serif';
+    ctx.fillText('LC 4820', 64, 46);
+    this.tex.plate = toTexture(c, { repeat: false, aniso: 2 });
   }
 
   _materials() {
@@ -705,6 +753,13 @@ export class Assets {
       normalMap: this.tex.pavementNormal, normalScale: new THREE.Vector2(0.55, 0.55),
     });
     m.wood = std({ map: this.tex.wood, vertexColors: true, roughness: 0.85 });
+    m.carGlass = new THREE.MeshStandardMaterial({
+      color: 0x162432, roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.72, envMapIntensity: 1.5,
+    });
+    m.carGlassCracked = new THREE.MeshStandardMaterial({
+      map: this.tex.carGlassCracked, color: 0xdce8f4, roughness: 0.34, metalness: 0.1, transparent: true, opacity: 0.86, envMapIntensity: 1.1,
+    });
+    m.plate = std({ map: this.tex.plate, roughness: 0.45, metalness: 0.25 });
 
     // ---- Shared Storefront & Billboard Sign Atlas (slightly emissive at night) ----
     m.signAtlas = std({

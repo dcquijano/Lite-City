@@ -41,9 +41,15 @@ export class Player {
     this.lastDamageT = -99;
     this.stepAcc = 0;
     this.energyBuff = 0;
-    this.anim = { attack: -1, attackKind: 'punch', recoil: 0 };
+    this.anim = { attack: -1, attackKind: 'punch', recoil: 0, meleeCombo: 0, meleeSeq: 0 };
     this.deathT = 0;
     this.sidewalkY = 0;
+    this.jumpStartT = 0;
+    this.landT = 0;
+    this.wasGrounded = true;
+    this.hitT = 0;
+    this.hitSeq = 0;
+    this.enterT = 0;
   }
 
   get pos() {
@@ -81,6 +87,8 @@ export class Player {
       a -= absorbed;
     }
     this.health -= a;
+    this.hitT = 0.24;
+    this.hitSeq++;
     g.hud?.flashDamage(Math.min(1, amount / 25));
     g.audio.hurt();
     if (this.health <= 0) {
@@ -160,6 +168,7 @@ export class Player {
       this.vy = 8.0;
       this.stamina -= 8;
       this.grounded = false;
+      this.jumpStartT = 0.22;
       g.audio.jump();
     }
     this.vy -= 24 * dt;
@@ -170,6 +179,18 @@ export class Player {
     this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR);
     const mv = this.ctl.computedMovement();
     this.grounded = this.ctl.computedGrounded();
+    const surf = g.layout.surfaceAt(this.x, this.z);
+    if (!this.wasGrounded && this.grounded && this.vy < -2.5) {
+      this.landT = 0.22;
+      g.audio.footstep(1.15, surf);
+      if (surf === 'water') g.fx.waterSplash?.(this.x, 0.14, this.z, 1.0);
+      else if (surf === 'sand' || surf === 'grass') g.fx.dust?.(this.x, this.sidewalkY + 0.05, this.z, 0, 0);
+    }
+    this.wasGrounded = this.grounded;
+    if (this.jumpStartT > 0) this.jumpStartT = Math.max(0, this.jumpStartT - dt);
+    if (this.landT > 0) this.landT = Math.max(0, this.landT - dt);
+    if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
+    if (this.enterT > 0) this.enterT = Math.max(0, this.enterT - dt);
     if (this.grounded && this.vy < 0) this.vy = 0;
     if (mv.y > desired.y + 0.0001 && this.vy > 0 && mv.y < desired.y * 0.5) this.vy = 0; // head bump
     const t = this.body.translation();
@@ -184,12 +205,14 @@ export class Player {
     if (firing) this.yaw = dampAngle(this.yaw, camYaw, 18, dt);
     else if (dl > 0 && this.speedNow > 0.4) this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 12, dt);
 
-    // footsteps
+    // footsteps by surface + subtle dust/water feedback
     this.stepAcc += this.speedNow * dt;
     const stride = this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
     if (this.stepAcc > stride && this.grounded) {
       this.stepAcc = 0;
-      g.audio.footstep(this.sprinting ? 1 : 0.6);
+      g.audio.footstep(this.sprinting ? 1 : 0.6, surf);
+      if (surf === 'water') g.fx.waterSplash?.(this.x, 0.12, this.z, this.sprinting ? 0.9 : 0.45);
+      else if ((surf === 'sand' || surf === 'grass') && this.sprinting) g.fx.dust?.(this.x, this.sidewalkY + 0.05, this.z, -this.vx * 0.15, -this.vz * 0.15);
     }
 
     // regen health slowly
@@ -201,11 +224,17 @@ export class Player {
     m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
     m.group.rotation.y = this.yaw;
     const ranged = g.combat.currentWeapon.type === 'ranged';
+    const jumpPhase = !this.grounded ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
     m.update(dt, {
-      speed: this.speedNow, air: !this.grounded, crouch: this.crouch, aim: this.aiming || (ranged && this.anim.attack >= 0),
-      sprint: this.sprinting, attack: this.anim.attack, attackKind: this.anim.attackKind, recoil: this.anim.recoil,
+      speed: this.speedNow, air: !this.grounded, jumpPhase, crouch: this.crouch,
+      aim: this.aiming || (ranged && this.anim.attack >= 0),
+      sprint: this.sprinting, attack: this.anim.attack, attackKind: this.anim.attackKind,
+      meleeCombo: this.anim.meleeCombo, meleeSeq: this.anim.meleeSeq,
+      reloading: g.combat.reloading, recoil: this.anim.recoil,
+      hitT: this.hitT, hitSeq: this.hitSeq, entering: this.enterT > 0,
+      lookYaw: angleDiff(this.yaw, camYaw), lookPitch: clamp(g.cam.pitch * 0.65, -0.35, 0.35),
+      lod: 0,
     });
-    void angleDiff;
   }
 
   enterVehicle(v) {
@@ -215,13 +244,20 @@ export class Player {
     this.aiming = false;
     if (v.typeId === 'motorcycle') {
       this.model.group.visible = true;
-      this.model.group.position.set(0, 0, -0.25);
+      this.model.group.position.set(0, 0.06, -0.24);
       this.model.group.rotation.set(0, 0, 0);
       v.tilt.add(this.model.group);
-      this.model.group.position.y = 0.05;
       this.model.setWeapon('none');
     } else {
-      this.model.group.visible = false;
+      // Visible seated driver cleanly inside the cabin glass below the roof!
+      this.model.group.visible = true;
+      const sx = v.typeId === 'pickup' ? 0.42 : 0.36;
+      const sy = v.typeId === 'sports' ? -0.32 : v.typeId === 'pickup' ? 0.08 : -0.10;
+      const sz = v.typeId === 'pickup' ? 0.56 : -0.06;
+      this.model.group.position.set(sx, sy, sz);
+      this.model.group.rotation.set(0, 0, 0);
+      v.tilt.add(this.model.group);
+      this.model.setWeapon('none');
     }
   }
 
@@ -233,7 +269,9 @@ export class Player {
     this.model.group.rotation.set(0, yaw, 0);
     this.body.setEnabled(true);
     this.vx = this.vz = 0;
+    this.enterT = 0.24;
     this.teleport(x, z, yaw, 0);
+    this.game.combat?.refreshWeaponState?.();
     void v;
   }
 
@@ -244,7 +282,9 @@ export class Player {
     this.x = v.x; this.z = v.z; this.y = 0;
     this.speedNow = Math.abs(v.speed);
     if (v.typeId === 'motorcycle') {
-      this.model.update(dt, { ride: true, speed: 0 });
+      this.model.update(dt, { ride: true, speed: 0, lod: 0 });
+    } else {
+      this.model.update(dt, { drive: true, speed: 0, lod: 0 });
     }
     this.stamina = Math.min(MAX_STAMINA, this.stamina + 20 * dt);
   }

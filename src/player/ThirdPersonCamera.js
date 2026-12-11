@@ -3,7 +3,10 @@ import { clamp, damp, dampAngle, wrapAngle } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
 import { RAY_CAM } from '../physics/PhysicsWorld.js';
 
-/** Orbit-style third person camera for on-foot, driving and the menu flyover. */
+/**
+ * Spring-arm third person camera for on-foot, over-the-shoulder aiming,
+ * speed-reactive driving, and the main menu flyover.
+ */
 export class ThirdPersonCamera {
   constructor(game, camera) {
     this.game = game;
@@ -11,9 +14,11 @@ export class ThirdPersonCamera {
     this.yaw = 0;
     this.pitch = 0.22;
     this.dist = 4.2;
+    this.armDist = 4.2; // spring-arm post-collision distance
     this.shoulder = 0;
     this.fov = 62;
     this.shake = 0;
+    this.impactKick = 0;
     this.idleT = 0;
     this.menuAngle = 0;
     this.target = new THREE.Vector3();
@@ -23,6 +28,11 @@ export class ThirdPersonCamera {
 
   addShake(a) {
     this.shake = Math.min(1.2, this.shake + a);
+  }
+
+  addImpact(strength) {
+    this.shake = Math.min(1.25, this.shake + strength * 0.9);
+    this.impactKick = Math.min(0.9, this.impactKick + strength * 0.55);
   }
 
   /** Aim ray from camera centre. */
@@ -64,59 +74,86 @@ export class ThirdPersonCamera {
       if (inp.isDown('ArrowUp')) { this.pitch -= k * 0.8; moved = true; }
       if (inp.isDown('ArrowDown')) { this.pitch += k * 0.8; moved = true; }
     }
-    this.pitch = clamp(this.pitch, -0.6, 1.25);
+    this.pitch = clamp(this.pitch, -0.58, 1.22);
     this.yaw = wrapAngle(this.yaw);
     this.idleT = moved ? 0 : this.idleT + dt;
 
     const p = g.player;
     const v = p.inVehicle;
-    let tx, ty, tz, dist, fovT, shoulder = 0;
+    let tx, ty, tz, dist, fovT, shoulder = 0, speedVib = 0;
+
     if (v) {
       const T = v.type;
-      tx = v.x; ty = 1.25; tz = v.z;
-      dist = 5.6 + T.size[1] * 0.35 + Math.min(2.5, Math.abs(v.speed) * 0.06);
-      fovT = 62 + clamp(Math.abs(v.speed) * 0.45, 0, 26);
-      if (this.idleT > 1.3) {
-        const sp = Math.abs(v.speed);
-        const tgtYaw = v.speed < -4 ? v.yaw + Math.PI : v.yaw;
-        this.yaw = dampAngle(this.yaw, tgtYaw, sp > 1.5 ? 2.4 : 0.6, dt);
-        this.pitch = damp(this.pitch, 0.2, 1.5, dt);
+      const sp = Math.abs(v.speed);
+      const speedFrac = clamp(sp / T.maxSpeed, 0, 1);
+      const gy = g.layout.groundY(v.x, v.z);
+      tx = v.x;
+      ty = gy + (v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
+      tz = v.z;
+      dist = 5.5 + T.size[1] * 0.34 + speedFrac * 2.1 + this.impactKick * 0.65;
+      fovT = 62 + speedFrac * 22 + this.impactKick * 6;
+      const surf = g.layout.surfaceAt(v.x, v.z);
+      speedVib = (speedFrac * speedFrac * 0.025) + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.04 : 0);
+      if (this.idleT > 1.25) {
+        const tgtYaw = v.speed < -3.5 ? v.yaw + Math.PI : v.yaw;
+        this.yaw = dampAngle(this.yaw, tgtYaw, sp > 1.5 ? 2.6 : 0.65, dt);
+        this.pitch = damp(this.pitch, 0.2, 1.6, dt);
       }
     } else {
       const aim = p.aiming;
-      tx = p.x; ty = p.y + (p.crouch ? 1.2 : 1.6); tz = p.z;
-      dist = aim ? 2.7 : p.sprinting ? 4.7 : 4.2;
-      shoulder = aim ? 0.75 : 0.0;
-      fovT = aim ? 50 : p.sprinting ? 68 : 62;
+      tx = p.x;
+      ty = p.y + p.sidewalkY + (p.crouch ? 1.15 : 1.58);
+      tz = p.z;
+      dist = aim ? 2.45 : p.sprinting ? 4.65 : 4.05;
+      shoulder = aim ? 0.68 : 0.16;
+      fovT = aim ? 48 : p.sprinting ? 67 : 62;
     }
+
+    this.impactKick = damp(this.impactKick, 0, 7, dt);
+
     if (this.snap) {
-      this.dist = dist; this.fov = fovT; this.target.set(tx, ty, tz);
+      this.dist = this.armDist = dist;
+      this.fov = fovT;
+      this.shoulder = shoulder;
+      this.target.set(tx, ty, tz);
       this.snap = false;
     }
-    this.dist = damp(this.dist, dist, 7, dt);
-    this.fov = damp(this.fov, fovT, 6, dt);
-    this.shoulder = damp(this.shoulder, shoulder, 12, dt);
-    const posLambda = v ? 14 : 22;
-    this.target.x = damp(this.target.x, tx, posLambda, dt);
-    this.target.y = damp(this.target.y, ty, 10, dt);
-    this.target.z = damp(this.target.z, tz, posLambda, dt);
-    if (v) { this.target.x = tx; this.target.z = tz; }
+
+    this.dist = damp(this.dist, dist, 7.5, dt);
+    this.fov = damp(this.fov, fovT, 6.5, dt);
+    this.shoulder = damp(this.shoulder, shoulder, 13, dt);
+    this.target.x = v ? tx : damp(this.target.x, tx, 22, dt);
+    this.target.y = damp(this.target.y, ty, 11, dt);
+    this.target.z = v ? tz : damp(this.target.z, tz, 22, dt);
 
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const fx = Math.sin(this.yaw) * cp, fy = -sp, fz = Math.cos(this.yaw) * cp;
     const rx = -Math.cos(this.yaw), rz = Math.sin(this.yaw);
-    let d = this.dist;
-    // camera collision (static geometry only)
+
+    // 3-probe spring arm wall collision (center + left/right shoulder probes)
     const bx = this.target.x + rx * this.shoulder, by = this.target.y, bz = this.target.z + rz * this.shoulder;
-    const hit = g.physics.raycast(bx, by, bz, -fx, -fy, -fz, d + 0.3, RAY_CAM);
-    if (hit) d = Math.max(0.6, hit.t - 0.3);
-    let cx = bx - fx * d, cy = by - fy * d, cz = bz - fz * d;
-    if (cy < 0.35) cy = 0.35;
-    if (this.shake > 0.001) {
-      const s = this.shake * 0.35;
-      cx += (Math.random() - 0.5) * s; cy += (Math.random() - 0.5) * s; cz += (Math.random() - 0.5) * s;
-      this.shake = damp(this.shake, 0, 4, dt);
+    let clearD = this.dist;
+    for (const off of [0, -0.26, 0.26]) {
+      const hit = g.physics.raycast(bx + rx * off, by, bz + rz * off, -fx, -fy, -fz, this.dist + 0.35, RAY_CAM);
+      if (hit) clearD = Math.min(clearD, Math.max(0.65, hit.t - 0.32));
     }
+    // Instant pull-in when blocked by a wall, smooth spring-out when clearing the corner
+    this.armDist = clearD < this.armDist ? damp(this.armDist, clearD, 28, dt) : damp(this.armDist, clearD, 8, dt);
+
+    let cx = bx - fx * this.armDist;
+    let cy = by - fy * this.armDist;
+    let cz = bz - fz * this.armDist;
+    if (cy < 0.4) cy = 0.4;
+
+    // Combined impact shake + high-speed micro-vibration
+    const totalShake = this.shake * 0.34 + speedVib;
+    if (totalShake > 0.001) {
+      cx += (Math.random() - 0.5) * totalShake;
+      cy += (Math.random() - 0.5) * totalShake;
+      cz += (Math.random() - 0.5) * totalShake;
+    }
+    if (this.shake > 0.001) this.shake = damp(this.shake, 0, 4.5, dt);
+
     cam.position.set(cx, cy, cz);
     cam.lookAt(cx + fx, cy + fy, cz + fz);
     if (Math.abs(cam.fov - this.fov) > 0.05) {

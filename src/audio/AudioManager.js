@@ -166,8 +166,20 @@ export class AudioManager {
   }
 
   // ---- gameplay sfx -----------------------------------------------------------------------------
-  footstep(v = 1) {
-    this._noise(0.06, { type: 'bandpass', f0: 900 + Math.random() * 300, q: 0.8, gain: 0.035 * v });
+  footstep(v = 1, surface = 'concrete') {
+    if (surface === 'water') {
+      this._noise(0.11, { type: 'bandpass', f0: 1400 + Math.random() * 500, f1: 600, q: 0.7, gain: 0.08 * v });
+    } else if (surface === 'grass') {
+      this._noise(0.075, { type: 'bandpass', f0: 520 + Math.random() * 180, q: 0.6, gain: 0.032 * v });
+    } else if (surface === 'sand') {
+      this._noise(0.09, { type: 'bandpass', f0: 1650 + Math.random() * 350, q: 0.5, gain: 0.04 * v });
+    } else if (surface === 'wood') {
+      this._tone(135 + Math.random() * 25, 0.055, { type: 'triangle', gain: 0.045 * v, f1: 75 });
+      this._noise(0.045, { type: 'bandpass', f0: 750 + Math.random() * 200, q: 1.0, gain: 0.025 * v });
+    } else {
+      // concrete / asphalt
+      this._noise(0.05, { type: 'bandpass', f0: 950 + Math.random() * 320, q: 0.9, gain: 0.038 * v });
+    }
   }
   jump() { this._noise(0.08, { type: 'bandpass', f0: 700, q: 0.6, gain: 0.04 }); }
   hurt() {

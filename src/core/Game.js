@@ -4,6 +4,7 @@ import { Input } from './Input.js';
 import { settings } from './Settings.js';
 import { Assets } from './Assets.js';
 import { Particles } from './Particles.js';
+import { WorldEffects } from './Effects.js';
 import { RenderPipeline } from './RenderPipeline.js';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { CityLayout } from '../world/CityLayout.js';
@@ -111,6 +112,7 @@ export class Game {
     }
     this.pipeline = new RenderPipeline(this);
     this.fx = new Particles(this.scene);
+    this.effects = new WorldEffects(this);
     this.markers = new MarkerManager(this);
     this.pickups = new PickupManager(this);
     this.cam = new ThirdPersonCamera(this, this.camera);
@@ -796,6 +798,7 @@ export class Game {
       this.peds.update(dt);
       this.markers.update(dt, this.camera.position);
       this.fx.update(dt, this.camera, this.renderer);
+      this.effects.update(dt);
 
       // --- death sequence
       if (st === 'dead') {

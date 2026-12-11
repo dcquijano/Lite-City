@@ -1,0 +1,271 @@
+import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
+import { CLOTHING } from './Economy.js';
+import { WEAPONS } from '../combat/Weapons.js';
+import { fmtMoney } from '../utils/math.js';
+
+const ok = (msg) => ({ ok: true, msg });
+const fail = (msg) => ({ ok: false, msg });
+
+export const repairCost = (v) => Math.max(40, Math.round(((1 - v.healthPct) * (v.type.price || 4000) * 0.12) / 10) * 10);
+
+function repairItems(game, near) {
+  const v = near;
+  if (!v) {
+    return [{ id: 'rep_none', name: 'Vehicle Repair', desc: 'No vehicle nearby. Park one close to this shop.', price: 0, label: '—', disabled: true }];
+  }
+  const dmg = 1 - v.healthPct;
+  const cost = repairCost(v);
+  return [{
+    id: 'rep_' + v.id,
+    name: `Repair ${v.type.name}`,
+    desc: dmg < 0.01 ? 'In perfect condition.' : `Condition: ${Math.round(v.healthPct * 100)}% — restore to 100%.`,
+    price: dmg < 0.01 ? 0 : cost,
+    label: dmg < 0.01 ? 'OK' : 'Repair',
+    disabled: dmg < 0.01 || v.wrecked,
+    run: () => {
+      if (!game.economy.spend(cost)) return fail('Not enough cash');
+      v.repair();
+      return ok(`${v.type.name} repaired`);
+    },
+  }];
+}
+
+function nearestVehicleTo(game, pos) {
+  const p = game.player;
+  if (p.inVehicle) return p.inVehicle;
+  return game.vehicles.nearestVehicle(pos.x, pos.z, 40, (v) => !v.wrecked && v.driver === null);
+}
+
+function garageShop(game) {
+  const eco = game.economy;
+  const S = game.layout.specials.garage;
+  const showroom = Object.values(VEHICLE_TYPES).filter((t) => t.price > 0).map((t) => ({
+    id: 'buy_' + t.id,
+    name: t.name,
+    desc: `${t.desc}  Top speed ${Math.round(t.maxSpeed * 3.6)} km/h · Durability ${t.hp}`,
+    price: t.price,
+    swatches: t.colors.slice(0, 6),
+    label: 'Buy',
+    run: (idx = 0) => {
+      if (!eco.spend(t.price)) return fail('Not enough cash');
+      const rec = eco.addVehicle(t.id, t.colors[idx] ?? t.colors[0]);
+      const v = game.vehicles.spawnOwned(rec);
+      rec.health = v.health;
+      return ok(`${t.name} delivered to the garage yard`);
+    },
+  }));
+  const mine = eco.vehicles.map((r) => {
+    const t = VEHICLE_TYPES[r.type];
+    const live = r.live && r.live.active && !r.live.wrecked ? r.live : null;
+    const pct = live ? Math.round(live.healthPct * 100) : r.destroyed ? 0 : Math.round((Math.min(r.health, t.hp) / t.hp) * 100);
+    const dist = live ? Math.hypot(live.x - S.marker.x, live.z - S.marker.z) : 9999;
+    const sellPrice = Math.floor(t.price * 0.5);
+    const actions = [];
+    if (r.destroyed) {
+      actions.push({
+        label: `Recover ${fmtMoney(500)}`,
+        run: () => {
+          if (!eco.spend(500)) return fail('Not enough cash');
+          r.destroyed = false; r.health = t.hp; r.x = null;
+          game.vehicles.spawnOwned(r);
+          return ok(`${t.name} recovered`);
+        },
+      });
+    } else {
+      if (live && dist > 60) {
+        actions.push({
+          label: `Deliver ${fmtMoney(150)}`,
+          run: () => {
+            if (live.driver) return fail('Vehicle is in use');
+            if (!eco.spend(150)) return fail('Not enough cash');
+            const s = game.vehicles.freeGarageSlot();
+            live.place(s.x, s.z, s.yaw);
+            return ok('Vehicle delivered to the garage');
+          },
+        });
+      }
+      if (live && pct < 100) {
+        const cost = repairCost(live);
+        actions.push({
+          label: `Repair ${fmtMoney(cost)}`,
+          disabled: dist > 60,
+          run: () => {
+            if (!eco.spend(cost)) return fail('Not enough cash');
+            live.repair(); r.health = live.health;
+            return ok('Repaired');
+          },
+        });
+      }
+      if (r.type !== 'sedan' || eco.vehicles.length > 1) {
+        actions.push({
+          label: `Sell ${fmtMoney(sellPrice)}`,
+          run: () => {
+            if (live && live.driver) return fail('Vehicle is in use');
+            if (live) { game.vehicles.remove(live); r.live = null; }
+            eco.vehicles.splice(eco.vehicles.indexOf(r), 1);
+            eco.add(sellPrice, 'sale');
+            return ok(`${t.name} sold for ${fmtMoney(sellPrice)}`);
+          },
+        });
+      }
+    }
+    return {
+      id: 'own_' + r.uid, name: t.name, swatch: r.color,
+      desc: r.destroyed ? 'Destroyed — recover it from the impound.' : `Condition ${pct}%${live ? (dist > 60 ? ' · parked away from garage' : ' · in garage area') : ''}`,
+      price: 0, actions, noPrice: true,
+    };
+  });
+  const near = nearestVehicleTo(game, S.marker);
+  return {
+    id: 'garage', title: 'Dockside Garage', subtitle: 'Buy, store, repair and sell vehicles',
+    tabs: [
+      { id: 'showroom', name: 'Showroom', items: showroom },
+      { id: 'mine', name: 'My Vehicles', items: mine.length ? mine : [{ id: 'none', name: 'No vehicles', desc: 'Buy one from the showroom.', noPrice: true, price: 0, label: '—', disabled: true }] },
+      { id: 'repair', name: 'Repair Bay', items: repairItems(game, near) },
+    ],
+  };
+}
+
+function hospitalShop(game) {
+  const p = game.player, eco = game.economy;
+  const need = Math.ceil(100 - p.health);
+  const cost = need <= 0 ? 0 : 40 + need * 3;
+  return {
+    id: 'hospital', title: 'St. Marina Hospital', subtitle: 'Patch yourself up',
+    tabs: [{
+      id: 'care', name: 'Treatment', items: [
+        {
+          id: 'heal', name: 'Full Treatment', desc: need <= 0 ? 'You are in perfect health.' : `Restore health to 100% (+${need} HP).`,
+          price: cost, label: need <= 0 ? 'Healthy' : 'Treat', disabled: need <= 0,
+          run: () => {
+            if (!eco.spend(cost)) return fail('Not enough cash');
+            p.health = 100;
+            return ok('Fully healed');
+          },
+        },
+        {
+          id: 'adr', name: 'Adrenaline Shot', desc: 'Refill stamina and run 18% faster for 45 seconds.', price: 60, label: 'Buy',
+          run: () => {
+            if (!eco.spend(60)) return fail('Not enough cash');
+            p.stamina = 100; p.energyBuff = 45;
+            return ok('Adrenaline rush!');
+          },
+        },
+      ],
+    }],
+  };
+}
+
+function gasShop(game) {
+  const p = game.player, eco = game.economy;
+  const near = nearestVehicleTo(game, game.layout.specials.gas.marker);
+  return {
+    id: 'gas', title: 'Roadside Market & Service', subtitle: 'Snacks, drinks and quick repairs',
+    tabs: [
+      {
+        id: 'snacks', name: 'Snacks', items: [
+          {
+            id: 'burger', name: 'Cheeseburger', desc: 'Restores 25 health.', price: 25, label: 'Eat',
+            run: () => {
+              if (p.health >= 100) return fail('Already at full health');
+              if (!eco.spend(25)) return fail('Not enough cash');
+              p.heal(25);
+              return ok('+25 health');
+            },
+          },
+          {
+            id: 'energy', name: 'Energy Drink', desc: 'Refills stamina and speeds you up for 30s.', price: 20, label: 'Drink',
+            run: () => {
+              if (!eco.spend(20)) return fail('Not enough cash');
+              p.stamina = 100; p.energyBuff = 30;
+              return ok('Feeling energised!');
+            },
+          },
+        ],
+      },
+      { id: 'repair', name: 'Repair Service', items: repairItems(game, near) },
+    ],
+  };
+}
+
+function clothesShop(game) {
+  const eco = game.economy;
+  const tabs = [['shirt', 'Tops'], ['pants', 'Pants'], ['hat', 'Hats'], ['shoes', 'Shoes']].map(([slot, name]) => ({
+    id: slot, name,
+    items: CLOTHING.filter((c) => c.slot === slot).map((c) => {
+      const owned = eco.owns(c.id), eq = eco.equipped[slot] === c.id;
+      return {
+        id: c.id, name: c.name, swatch: c.color || 0x888888, price: owned ? 0 : c.price, noPrice: owned,
+        desc: eq ? 'Currently worn' : owned ? 'Owned' : 'Not owned',
+        label: eq ? 'Worn' : owned ? 'Wear' : 'Buy', disabled: eq,
+        run: () => {
+          if (!owned) {
+            if (!eco.buyClothing(c.id)) return fail('Not enough cash');
+          }
+          eco.equip(c.id);
+          return ok(owned ? `Wearing ${c.name}` : `Bought and wearing ${c.name}`);
+        },
+      };
+    }),
+  }));
+  return { id: 'clothes', title: 'Urban Threads', subtitle: 'Customise your look', tabs };
+}
+
+function ammoShop(game) {
+  const eco = game.economy, p = game.player;
+  const guns = Object.values(WEAPONS).filter((w) => w.price > 0).map((w) => {
+    const owned = !!eco.weapons[w.id]?.owned;
+    return {
+      id: 'w_' + w.id, name: w.name, desc: owned ? 'Owned' : w.desc, price: owned ? 0 : w.price, noPrice: owned,
+      label: owned ? 'Owned' : 'Buy', disabled: owned,
+      run: () => {
+        if (!eco.spend(w.price)) return fail('Not enough cash');
+        eco.weapons[w.id] = { owned: true, mag: w.mag || 0, reserve: w.packSize || 0 };
+        game.combat.refreshWeaponState();
+        return ok(`${w.name} purchased`);
+      },
+    };
+  });
+  const ammo = Object.values(WEAPONS).filter((w) => w.type === 'ranged').map((w) => {
+    const st = eco.weapons[w.id];
+    const owned = !!st?.owned;
+    const full = owned && st.reserve >= 300;
+    return {
+      id: 'a_' + w.id, name: `${w.name} Ammo ×${w.packSize}`, desc: owned ? `You carry ${st.mag}/${st.reserve}` : 'Requires the weapon', price: w.packPrice,
+      label: owned ? (full ? 'Full' : 'Buy') : 'Locked', disabled: !owned || full,
+      run: () => {
+        if (!eco.spend(w.packPrice)) return fail('Not enough cash');
+        st.reserve += w.packSize;
+        game.combat.refreshWeaponState();
+        return ok(`+${w.packSize} ${w.name} rounds`);
+      },
+    };
+  });
+  const armor = [{
+    id: 'armor', name: 'Body Armor', desc: `Absorbs 70% of damage until depleted. Current: ${Math.round(p.armor)}/100`, price: 250,
+    label: p.armor >= 100 ? 'Full' : 'Buy', disabled: p.armor >= 100,
+    run: () => {
+      if (!eco.spend(250)) return fail('Not enough cash');
+      p.armor = 100;
+      return ok('Armor equipped');
+    },
+  }];
+  return {
+    id: 'ammo', title: 'Gun & Ammo', subtitle: 'Weapons, ammunition and protection',
+    tabs: [{ id: 'weapons', name: 'Weapons', items: guns }, { id: 'ammo', name: 'Ammunition', items: ammo }, { id: 'armor', name: 'Armor', items: armor }],
+  };
+}
+
+export const SHOP_BUILDERS = { garage: garageShop, hospital: hospitalShop, gas: gasShop, clothes: clothesShop, ammo: ammoShop };
+
+export function getShop(game, id) {
+  return SHOP_BUILDERS[id](game);
+}
+
+export const SHOP_META = {
+  garage: { label: 'Garage', color: '#f2b200', icon: 'G' },
+  hospital: { label: 'Hospital', color: '#ff4d4d', icon: '+' },
+  gas: { label: 'Gas Station', color: '#ff8a3c', icon: '⛽' },
+  clothes: { label: 'Clothing Store', color: '#ff5fb0', icon: 'C' },
+  ammo: { label: 'Gun & Ammo', color: '#9bd13a', icon: 'A' },
+};

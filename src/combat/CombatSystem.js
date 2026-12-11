@@ -1,0 +1,319 @@
+import * as THREE from 'three';
+import { WEAPONS, WEAPON_ORDER } from './Weapons.js';
+import { RAY_SOLID } from '../physics/PhysicsWorld.js';
+import { clamp, dampAngle } from '../utils/math.js';
+
+const MAX_TRACERS = 18;
+
+/** Melee + hitscan shooting, reloading, ammo and weapon switching. */
+export class CombatSystem {
+  constructor(game) {
+    this.game = game;
+    this.cooldown = 0;
+    this.reloadT = 0;
+    this.reloading = false;
+    this.attackT = -1; // melee progress seconds
+    this.attackDur = 0.3;
+    this.attackHitDone = false;
+    this.recoil = 0;
+    this.fireHeld = false;
+    this.lastShotT = -10;
+
+    // tracers
+    this.tPos = new Float32Array(MAX_TRACERS * 6);
+    this.tLife = new Float32Array(MAX_TRACERS);
+    this.tNext = 0;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.tPos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.tracerMat = new THREE.LineBasicMaterial({ color: 0xffe6a0, transparent: true, opacity: 0.85, depthWrite: false, fog: false });
+    this.tracers = new THREE.LineSegments(geo, this.tracerMat);
+    this.tracers.frustumCulled = false;
+    game.scene.add(this.tracers);
+    this._o = {};
+    this._d = new THREE.Vector3();
+  }
+
+  get eco() {
+    return this.game.economy;
+  }
+  get currentWeapon() {
+    return WEAPONS[this.eco.equippedWeapon] || WEAPONS.fist;
+  }
+  get state() {
+    return this.eco.weapons[this.currentWeapon.id] || { owned: true, mag: 0, reserve: 0 };
+  }
+
+  refreshWeaponState() {
+    const w = this.eco.weapons[this.eco.equippedWeapon];
+    if (!w || !w.owned) this.eco.equippedWeapon = 'fist';
+    this.game.player.model.setWeapon(this.currentWeapon.model);
+    this.game.hud?.updateWeapon();
+  }
+
+  ownedList() {
+    return WEAPON_ORDER.filter((id) => this.eco.weapons[id]?.owned);
+  }
+
+  select(id) {
+    if (!this.eco.weapons[id]?.owned) return false;
+    if (this.eco.equippedWeapon !== id) {
+      this.eco.equippedWeapon = id;
+      this.reloading = false;
+      this.reloadT = 0;
+      this.attackT = -1;
+      this.game.audio.click();
+    }
+    this.refreshWeaponState();
+    return true;
+  }
+
+  cycle(dir) {
+    const list = this.ownedList();
+    const i = list.indexOf(this.eco.equippedWeapon);
+    this.select(list[(i + dir + list.length) % list.length]);
+  }
+
+  startReload() {
+    const w = this.currentWeapon;
+    const st = this.state;
+    if (w.type !== 'ranged' || this.reloading) return;
+    if (st.mag >= w.mag || st.reserve <= 0) return;
+    this.reloading = true;
+    this.reloadT = w.reload;
+    this.game.audio.reload();
+    this.game.hud?.toast('Reloading…', 'info', 800);
+  }
+
+  update(dt) {
+    const g = this.game, p = g.player, inp = g.input;
+    this.cooldown -= dt;
+    this.recoil = Math.max(0, this.recoil - dt * 6);
+    p.anim.recoil = this.recoil;
+
+    // tracers fade
+    let any = false;
+    for (let i = 0; i < MAX_TRACERS; i++) {
+      if (this.tLife[i] > 0) {
+        this.tLife[i] -= dt;
+        any = true;
+        if (this.tLife[i] <= 0) for (let k = 0; k < 6; k++) this.tPos[i * 6 + k] = 0;
+      }
+    }
+    if (any) this.tracers.geometry.attributes.position.needsUpdate = true;
+
+    if (this.reloading) {
+      this.reloadT -= dt;
+      if (this.reloadT <= 0) {
+        const w = this.currentWeapon, st = this.state;
+        const fill = Math.min(w.mag - st.mag, st.reserve);
+        st.mag += fill;
+        st.reserve -= fill;
+        this.reloading = false;
+        g.hud?.updateWeapon();
+      }
+    }
+
+    // melee animation
+    if (this.attackT >= 0) {
+      this.attackT += dt;
+      p.anim.attack = clamp(this.attackT / this.attackDur, 0, 1);
+      if (!this.attackHitDone && this.attackT >= this.attackDur * 0.45) {
+        this.attackHitDone = true;
+        this.meleeHit();
+      }
+      if (this.attackT >= this.attackDur) {
+        this.attackT = -1;
+        p.anim.attack = -1;
+      }
+    } else p.anim.attack = -1;
+
+    if (!g.canControl || p.inVehicle || !p.alive) {
+      p.aiming = false;
+      return;
+    }
+    const w = this.currentWeapon;
+    // weapon keys
+    const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
+    num.forEach((k, i) => {
+      if (inp.wasPressed(k)) this.select(WEAPON_ORDER[i]);
+    });
+    if (inp.wheel) this.cycle(inp.wheel > 0 ? 1 : -1);
+    if (inp.wasPressed('KeyR')) this.startReload();
+
+    const lmb = inp.mouseDown[0], lmbP = inp.mousePressed[0];
+    if (w.type === 'melee') {
+      if ((lmbP || (lmb && this.cooldown <= 0)) && this.cooldown <= 0 && this.attackT < 0) this.startMelee();
+    } else if (lmb && this.cooldown <= 0 && !this.reloading) {
+      if (w.auto || lmbP) this.fire();
+    } else if (lmbP && this.reloading) g.audio.empty();
+  }
+
+  // ---- melee -----------------------------------------------------------------------------------------
+  startMelee() {
+    const w = this.currentWeapon, p = this.game.player;
+    this.cooldown = w.rate;
+    this.attackT = 0;
+    this.attackDur = Math.min(0.4, w.rate * 0.7);
+    this.attackHitDone = false;
+    p.anim.attackKind = w.id === 'bat' ? 'swing' : 'punch';
+    this.game.audio.swing();
+    // face camera direction (with a little aim assist)
+    p.yaw = this.game.cam.yaw;
+    let best = null, bd = w.range * 1.6;
+    for (const t of this.game.getTargets()) {
+      const dx = t.x - p.x, dz = t.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bd || d < 0.01) continue;
+      const dot = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / d;
+      if (dot < 0.55) continue;
+      bd = d; best = t;
+    }
+    if (best) p.yaw = Math.atan2(best.x - p.x, best.z - p.z);
+  }
+
+  meleeHit() {
+    const g = this.game, p = g.player, w = this.currentWeapon;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    let hit = false;
+    for (const t of g.getTargets()) {
+      const dx = t.x - p.x, dz = t.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > w.range) continue;
+      if ((dx * fx + dz * fz) / Math.max(d, 0.01) < 0.35) continue;
+      t.damage(w.damage, 'player', dx, dz);
+      hit = true;
+      g.fx.sparks(t.x, 1.2, t.z, 3, 0xffffff);
+      if (t.role === 'civ') g.peds.notify('attack', p.x, p.z, 25, 'player');
+    }
+    if (hit) {
+      g.audio.punch();
+      g.hud?.hitMarker();
+      g.cam.addShake(0.12);
+    }
+  }
+
+  // ---- shooting -------------------------------------------------------------------------------------------
+  muzzle(out) {
+    const p = this.game.player, yaw = p.yaw;
+    out.x = p.x + (-0.31 * Math.cos(yaw) + 0.7 * Math.sin(yaw));
+    out.z = p.z + (0.31 * Math.sin(yaw) + 0.7 * Math.cos(yaw));
+    out.y = p.y + (p.crouch ? 0.95 : 1.4);
+    return out;
+  }
+
+  fire() {
+    const g = this.game, p = g.player, w = this.currentWeapon, st = this.state;
+    if (st.mag <= 0) {
+      if (st.reserve > 0) this.startReload();
+      else { g.audio.empty(); g.hud?.toast('Out of ammo — buy more at Gun & Ammo', 'warn', 1500); }
+      this.cooldown = 0.3;
+      return;
+    }
+    st.mag--;
+    this.cooldown = w.rate;
+    this.recoil = w.recoil || 0.4;
+    this.lastShotT = g.time;
+    p.yaw = g.cam.yaw;
+    const cam = g.cam.getAimRay(this._o);
+    const m = this.muzzle({});
+    // ray origin: point on the camera ray just ahead of the player's head
+    const hx = p.x, hy = p.y + 1.5, hz = p.z;
+    const t0 = Math.max(0.5, (hx - cam.ox) * cam.dx + (hy - cam.oy) * cam.dy + (hz - cam.oz) * cam.dz);
+    const ox = cam.ox + cam.dx * t0, oy = cam.oy + cam.dy * t0, oz = cam.oz + cam.dz * t0;
+    const moving = p.speedNow > 1 ? 1.6 : 1;
+    const spread = w.spread * (p.aiming ? 0.55 : 1.2) * moving * (p.crouch ? 0.7 : 1);
+    let anyHit = false;
+    for (let i = 0; i < w.pellets; i++) {
+      this._d.set(cam.dx + (Math.random() - 0.5) * spread * 2, cam.dy + (Math.random() - 0.5) * spread * 2, cam.dz + (Math.random() - 0.5) * spread * 2).normalize();
+      const r = this.hitscan(ox, oy, oz, this._d.x, this._d.y, this._d.z, w.range, w.damage, 'player');
+      if (r.hit) anyHit = true;
+      this.addTracer(m.x, m.y, m.z, r.px, r.py, r.pz);
+    }
+    // feedback
+    g.audio.gunshot(w.id, 0);
+    g.fx.emit(m.x, m.y, m.z, 0, 0.2, 0, 0.06, 0.5, 0.7, 0xffe28a, 0xffa030, 1, 0, 0, false);
+    g.fx.sparks(m.x, m.y, m.z, 2, 0xffd070);
+    g.cam.addShake(0.06 + (w.recoil || 0.4) * 0.1);
+    g.peds.notify('gunshot', p.x, p.z, 60, 'player');
+    g.police.reportCrime('gunfire', p.x, p.z);
+    g.traffic.panicNear?.(p.x, p.z);
+    if (anyHit) g.hud?.hitMarker();
+    g.hud?.updateWeapon();
+    if (st.mag === 0 && st.reserve > 0) this.startReload();
+  }
+
+  /**
+   * Generic hitscan. Damages peds / vehicles. Returns {hit, px,py,pz}.
+   * source: 'player' or 'cop' (cops shoot the player separately).
+   */
+  hitscan(ox, oy, oz, dx, dy, dz, range, damage, source) {
+    const g = this.game;
+    let tBest = range;
+    let victim = null, vehicleHit = null, head = false;
+    const wr = g.physics.raycast(ox, oy, oz, dx, dy, dz, range, RAY_SOLID, g.player.collider);
+    if (wr) {
+      tBest = wr.t;
+      if (wr.owner && wr.owner.isVehicle) vehicleHit = wr.owner;
+    }
+    for (const t of g.getTargets()) {
+      if (!t.alive) continue;
+      // ray vs vertical cylinder (xz circle) with y-range check
+      const cx = t.x - ox, cz = t.z - oz;
+      const a = dx * dx + dz * dz;
+      if (a < 1e-6) continue;
+      const b = cx * dx + cz * dz;
+      const tc = b / a;
+      if (tc < 0 || tc > tBest + 1) continue;
+      const px = cx - dx * tc, pz = cz - dz * tc;
+      const dist2 = px * px + pz * pz;
+      const R = 0.42;
+      if (dist2 > R * R) continue;
+      const th = Math.sqrt((R * R - dist2) / a);
+      const tHit = tc - th;
+      if (tHit < 0 || tHit > tBest) continue;
+      const y = oy + dy * tHit;
+      if (y < 0 || y > 1.9) continue;
+      tBest = tHit;
+      victim = t;
+      vehicleHit = null;
+      head = y > 1.5;
+    }
+    const px = ox + dx * tBest, py = oy + dy * tBest, pz = oz + dz * tBest;
+    if (victim) {
+      victim.damage(damage * (head ? 2.2 : 1), source, dx, dz);
+      g.fx.sparks(px, py, pz, 3, 0xff5a3a);
+      if (victim.role === 'civ' && victim.alive) g.peds.notify('attack', victim.x, victim.z, 20, source);
+      return { hit: true, px, py, pz };
+    }
+    if (vehicleHit) {
+      g.vehicles.lastImpactSource = source;
+      vehicleHit.damage(damage * 0.5, source);
+      g.fx.sparks(px, py, pz, 4, 0xffd070);
+      if (source === 'player') {
+        if (vehicleHit.role === 'police' || vehicleHit.typeId === 'police') g.police.reportCrime('shoot_cop_car', vehicleHit.x, vehicleHit.z);
+        else if (vehicleHit.driver === 'npc') g.police.reportCrime('shoot_vehicle', vehicleHit.x, vehicleHit.z);
+        if (vehicleHit.aiData && !vehicleHit.aiData.disabled) g.traffic.knock(vehicleHit, null);
+      }
+      return { hit: true, px, py, pz };
+    }
+    if (wr) g.fx.puff(px, py, pz, 0xbfb8a8, 2);
+    return { hit: false, px, py, pz };
+  }
+
+  addTracer(x0, y0, z0, x1, y1, z1) {
+    const i = this.tNext;
+    this.tNext = (this.tNext + 1) % MAX_TRACERS;
+    const o = i * 6;
+    this.tPos[o] = x0; this.tPos[o + 1] = y0; this.tPos[o + 2] = z0;
+    this.tPos[o + 3] = x1; this.tPos[o + 4] = y1; this.tPos[o + 5] = z1;
+    this.tLife[i] = 0.07;
+    this.tracers.geometry.attributes.position.needsUpdate = true;
+  }
+
+  dispose() {
+    this.tracers.geometry.dispose();
+    this.tracerMat.dispose();
+    this.game.scene.remove(this.tracers);
+  }
+}
+export const _da = dampAngle;

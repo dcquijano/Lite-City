@@ -1,0 +1,121 @@
+/* ===== HUD ===== */
+#hud { position: absolute; inset: 0; pointer-events: none; z-index: 20; font-family: var(--font); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.6); }
+#hud > * { position: absolute; }
+
+#hud-vignette { inset: 0; background: radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.42) 100%); }
+#hud.fx #hud-vignette { display: none; }
+#hud-damage { inset: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(170, 8, 20, 0.8) 100%); opacity: 0; transition: opacity 0.35s; }
+
+/* crosshair */
+#crosshair { left: 50%; top: 50%; width: 0; height: 0; opacity: 0; transition: opacity 0.12s; }
+#crosshair.on { opacity: 0.9; }
+#crosshair span { position: absolute; background: #f4f4f4; box-shadow: 0 0 2px #000, 0 0 1px #000; }
+#crosshair span:nth-child(1) { left: -0.5px; top: -11px; width: 1px; height: 6px; }
+#crosshair span:nth-child(2) { left: -0.5px; top: 5px; width: 1px; height: 6px; }
+#crosshair span:nth-child(3) { left: -11px; top: -0.5px; width: 6px; height: 1px; }
+#crosshair span:nth-child(4) { left: 5px; top: -0.5px; width: 6px; height: 1px; }
+#crosshair::after { content: ""; position: absolute; left: -1px; top: -1px; width: 2px; height: 2px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; }
+#crosshair.aim span { background: #ffe9a6; }
+#hitmarker { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; opacity: 0; transform: rotate(45deg); }
+#hitmarker::before, #hitmarker::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
+#hitmarker::before { left: 10px; top: 0; width: 2px; height: 22px; }
+#hitmarker::after { left: 0; top: 10px; width: 22px; height: 2px; }
+#hitmarker.show { animation: hm 0.25s ease-out; }
+@keyframes hm { 0% { opacity: 1; transform: rotate(45deg) scale(1.3); } 100% { opacity: 0; transform: rotate(45deg) scale(0.8); } }
+
+/* top-right: cash, stars, clock */
+#hud-topright { top: 20px; right: 28px; text-align: right; }
+#hud-cash { font-size: 34px; font-weight: 600; color: var(--money); letter-spacing: 1.5px; font-variant-numeric: tabular-nums;
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85), -1px -1px 0 rgba(0, 0, 0, 0.5), 0 0 12px rgba(0, 0, 0, 0.5); }
+#hud-cash .cur { margin-right: 2px; opacity: 0.9; }
+#hud-cash.pop { animation: pop 0.4s ease-out; }
+@keyframes pop { 0% { transform: scale(1.18); } 100% { transform: scale(1); } }
+#hud-stars { margin-top: 2px; font-size: 25px; letter-spacing: 3px; }
+#hud-stars b { color: rgba(15, 15, 18, 0.55); font-weight: 400; text-shadow: none; -webkit-text-stroke: 1px rgba(255, 255, 255, 0.55); }
+#hud-stars b.on { color: #f3f3f3; -webkit-text-stroke: 1px rgba(0, 0, 0, 0.6); text-shadow: 0 0 8px rgba(255, 255, 255, 0.5), 1px 1px 0 #000; }
+#hud-stars.flash b.on { animation: starflash 0.7s infinite; }
+@keyframes starflash { 0%, 49% { color: #5c92ff; text-shadow: 0 0 10px #5c92ff, 1px 1px 0 #000; } 50%, 100% { color: #ff4658; text-shadow: 0 0 10px #ff4658, 1px 1px 0 #000; } }
+#hud-clock { margin-top: 2px; font-size: 13px; color: #cfd3da; letter-spacing: 2px; display: flex; justify-content: flex-end; gap: 10px; opacity: 0.9; }
+
+/* minimap */
+#hud-minimap { left: 26px; bottom: 26px; width: 214px; }
+#minimap-frame { position: relative; width: 206px; height: 206px; border-radius: 50%; overflow: hidden; background: #12202e;
+  border: 3px solid rgba(8, 9, 11, 0.95);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 6px 20px rgba(0, 0, 0, 0.65), inset 0 0 26px rgba(0, 0, 0, 0.75); }
+#minimap-frame::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.06), transparent 55%), radial-gradient(circle, transparent 62%, rgba(0, 0, 0, 0.45) 100%); }
+#minimap { width: 100%; height: 100%; display: block; filter: saturate(0.82) contrast(1.05); }
+#minimap-n { position: absolute; top: 5px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; z-index: 2; letter-spacing: 0; }
+#hud-bars { margin-top: 9px; display: flex; flex-direction: column; gap: 3px; width: 206px; }
+.bar { position: relative; height: 7px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 1px; overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.bar i { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width 0.15s; }
+.bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 14px, rgba(0, 0, 0, 0.55) 14px 15px); pointer-events: none; }
+.bar.hp { height: 11px; } .bar.hp i { background: linear-gradient(#d95a62, #a62b35); }
+.bar.hp span { position: absolute; right: 5px; top: -3px; font-size: 11px; font-weight: 700; z-index: 2; }
+.bar.armor { height: 6px; } .bar.armor i { background: linear-gradient(#78a9dd, #3b6ea8); }
+.bar.stamina { height: 4px; } .bar.stamina i { background: linear-gradient(#e6d277, #b89a2e); }
+.bar.veh { height: 4px; margin-top: 4px; } .bar.veh i { background: linear-gradient(#9fd6a3, #4f9a58); }
+#hud-waypoint { position: absolute; left: 6px; top: -26px; font-size: 12px; background: rgba(8, 9, 11, 0.7); padding: 3px 11px; border-radius: 2px; color: #ff8c8c; font-weight: 600; letter-spacing: 1px; }
+
+/* objective */
+#hud-objective { top: 22px; left: 28px; width: 340px; padding: 8px 0 8px 14px; border-left: 2px solid rgba(255, 255, 255, 0.7); background: linear-gradient(90deg, rgba(8, 9, 11, 0.55), transparent); }
+#obj-title { font-size: 11px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); }
+#obj-lines div { font-size: 15px; font-weight: 400; margin-top: 3px; color: #f1f2f4; letter-spacing: 0.3px; }
+#obj-timer { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 3px; letter-spacing: 1px; }
+#obj-timer.warn { color: #ff6666; animation: pop 0.5s infinite; }
+
+/* weapon card */
+#hud-weapon { right: 28px; bottom: 28px; width: 190px; padding: 8px 12px 8px; text-align: right; background: linear-gradient(270deg, rgba(8, 9, 11, 0.6), transparent); border-right: 2px solid rgba(255, 255, 255, 0.65); }
+#weapon-icon { height: 44px; margin-left: auto; width: 110px; color: #f1f2f4; filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, 0.9)); }
+#weapon-icon svg { width: 100%; height: 100%; display: block; }
+#weapon-name { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #aab0ba; margin-top: 2px; }
+#weapon-ammo { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+#weapon-ammo small { font-size: 14px; color: #98a0ac; font-weight: 400; }
+#weapon-ammo.empty { color: #ff6666; }
+
+/* speedometer gauge */
+#hud-speedo { right: 24px; bottom: 120px; width: 190px; height: 218px; text-align: center; }
+#gauge { position: absolute; left: 0; top: 0; width: 190px; height: 190px; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6)); }
+#gauge .g-bg { fill: rgba(9, 10, 13, 0.78); }
+#gauge .g-rim { fill: none; stroke: rgba(255, 255, 255, 0.38); stroke-width: 1.5; }
+#gauge .g-tick { stroke: #aeb3bc; stroke-width: 1; }
+#gauge .g-tick.major { stroke: #f1f2f4; stroke-width: 2; }
+#gauge .g-tick.red { stroke: #e0525c; }
+#gauge .g-num { fill: #cfd3da; font: 600 10px var(--font); text-anchor: middle; text-shadow: none; }
+#gauge .g-needle { fill: #ff5a3c; filter: drop-shadow(0 0 2px rgba(255, 90, 60, 0.7)); }
+#gauge .g-hub { fill: #1b1d22; stroke: #7d828b; stroke-width: 2; }
+#speedo-read { position: absolute; left: 0; width: 190px; top: 112px; }
+#speed-val { font-size: 38px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+#speed-unit { font-size: 10px; letter-spacing: 3px; color: var(--accent); text-transform: uppercase; }
+#speed-veh { position: absolute; top: 172px; left: 0; width: 190px; font-size: 11px; color: #b4bac4; letter-spacing: 3px; text-transform: uppercase; }
+#hud-speedo .bar.veh { position: absolute; top: 192px; left: 25px; width: 140px; }
+#speed-radio { position: absolute; top: 202px; left: 0; width: 190px; font-size: 11px; color: var(--accent-2); }
+
+/* prompt, toasts, banner */
+#hud-prompt { left: 50%; bottom: 17%; transform: translateX(-50%); padding: 8px 22px; font-size: 15px; font-weight: 500; letter-spacing: 1px; background: rgba(8, 9, 11, 0.72); border-top: 1px solid rgba(255, 255, 255, 0.18); border-bottom: 1px solid rgba(255, 255, 255, 0.18); white-space: nowrap; }
+#hud-prompt kbd { margin-right: 9px; }
+#hud-toasts { top: 112px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; width: 60vw; }
+.toast { padding: 6px 20px; font-size: 15px; font-weight: 500; letter-spacing: 0.6px; background: linear-gradient(90deg, transparent, rgba(8, 9, 11, 0.72) 18%, rgba(8, 9, 11, 0.72) 82%, transparent); animation: toastin 0.25s ease-out; }
+.toast.good { color: #b6e6bc; } .toast.warn { color: #f2c487; } .toast.bad { color: #ff9a9a; } .toast.info { color: #e9ebef; }
+.toast.out { opacity: 0; transition: opacity 0.4s; transform: translateY(-6px); }
+@keyframes toastin { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+#hud-banner { left: 0; right: 0; top: 31%; text-align: center; animation: bannerin 0.4s ease-out; padding: 14px 0; background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.45), transparent); }
+#hud-banner h1 { margin: 0; font-size: clamp(34px, 5.4vw, 70px); font-weight: 600; letter-spacing: 8px; text-transform: uppercase; color: #e9c46a;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.8); }
+#hud-banner.good h1 { color: #e9c46a; } #hud-banner.info h1 { color: #f1f2f4; } #hud-banner.bad h1 { color: #c8333f; letter-spacing: 12px; }
+#hud-banner p { margin: 4px auto 0; max-width: 700px; font-size: 17px; font-weight: 400; letter-spacing: 1px; color: #dde0e5; }
+@keyframes bannerin { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: none; } }
+
+#hud-arrest { left: 50%; top: 58%; transform: translateX(-50%); text-align: center; font-weight: 600; letter-spacing: 3px; color: #9bbcf2; font-size: 13px; }
+#hud-arrest div { width: 240px; height: 6px; background: rgba(0, 0, 0, 0.65); border: 1px solid rgba(155, 188, 242, 0.7); margin: 0 auto 6px; }
+#hud-arrest i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4f84e8, #d5434f); }
+#hud-fps { top: 6px; left: 50%; transform: translateX(-50%); font: 700 12px monospace; background: rgba(0, 0, 0, 0.55); padding: 2px 8px; border-radius: 2px; color: #9fe0a8; }
+#hud-lock { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 10px 22px; background: rgba(8, 9, 11, 0.78); border: 1px solid rgba(255, 255, 255, 0.4); font-weight: 500; letter-spacing: 2px; text-transform: uppercase; font-size: 13px; pointer-events: none; }
+#hud-pickup-hint { left: 50%; bottom: 24%; transform: translateX(-50%); font-size: 14px; font-weight: 500; letter-spacing: 1px; color: #f0d58a; }
+
+@media (max-width: 900px) {
+  #hud-minimap { transform: scale(0.75); transform-origin: left bottom; }
+  #hud-cash { font-size: 26px; }
+  #hud-objective { width: 240px; }
+  #hud-speedo { transform: scale(0.8); transform-origin: right bottom; }
+}

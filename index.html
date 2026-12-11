@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="LITE CITY — a lightweight browser-based 3D open-world action game." />
+  <title>LITE CITY — Open World Action</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles/main.css" />
+  <link rel="stylesheet" href="/styles/menu.css" />
+  <link rel="stylesheet" href="/styles/hud.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" tabindex="0"></canvas>
+
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden">
+      <div id="hud-damage"></div>
+      <div id="hud-vignette"></div>
+      <div id="crosshair"><span></span><span></span><span></span><span></span><i id="hitmarker"></i></div>
+
+      <div id="hud-topright">
+        <div id="hud-cash"><span class="cur">$</span><span id="cash-val">0</span></div>
+        <div id="hud-stars" aria-label="Wanted level"><b>★</b><b>★</b><b>★</b><b>★</b><b>★</b></div>
+        <div id="hud-clock"><span id="clock-val">09:00</span><span id="weather-val">☀</span></div>
+      </div>
+
+      <div id="hud-minimap">
+        <div id="minimap-frame"><canvas id="minimap" width="400" height="400"></canvas><span id="minimap-n">N</span></div>
+        <div id="hud-bars">
+          <div class="bar hp"><i id="bar-hp"></i><span id="bar-hp-t">100</span></div>
+          <div class="bar armor"><i id="bar-armor"></i></div>
+          <div class="bar stamina"><i id="bar-stamina"></i></div>
+        </div>
+        <div id="hud-waypoint" class="hidden"></div>
+      </div>
+
+      <div id="hud-objective" class="hidden">
+        <div id="obj-title"></div>
+        <div id="obj-lines"></div>
+        <div id="obj-timer"></div>
+      </div>
+
+      <div id="hud-weapon">
+        <div id="weapon-icon"></div>
+        <div id="weapon-meta"><div id="weapon-name">Fists</div><div id="weapon-ammo">—</div></div>
+      </div>
+
+      <div id="hud-speedo" class="hidden">
+        <svg id="gauge" viewBox="0 0 200 200" aria-hidden="true">
+          <circle cx="100" cy="100" r="96" class="g-bg"/>
+          <circle cx="100" cy="100" r="96" class="g-rim"/>
+          <g id="gauge-ticks"></g>
+          <g id="gauge-needle"><polygon points="97,100 100,32 103,100" class="g-needle"/></g>
+          <circle cx="100" cy="100" r="9" class="g-hub"/>
+        </svg>
+        <div id="speedo-read"><div id="speed-val">0</div><div id="speed-unit">km/h</div></div>
+        <div id="speed-veh">Sedan</div>
+        <div class="bar veh"><i id="bar-veh"></i></div>
+        <div id="speed-radio"></div>
+      </div>
+
+      <div id="hud-prompt" class="hidden"></div>
+      <div id="hud-toasts"></div>
+      <div id="hud-banner" class="hidden"><h1 id="banner-title"></h1><p id="banner-sub"></p></div>
+      <div id="hud-arrest" class="hidden"><div><i id="arrest-fill"></i></div><span>BEING ARRESTED</span></div>
+      <div id="hud-fps" class="hidden">60 FPS</div>
+      <div id="hud-lock" class="hidden">Click to capture the mouse</div>
+      <div id="hud-pickup-hint" class="hidden"></div>
+    </div>
+
+    <!-- ================= LOADING ================= -->
+    <section id="screen-loading" class="screen">
+      <div class="loading-card">
+        <h1 class="logo">LITE<span>CITY</span></h1>
+        <div class="loading-bar"><i id="loading-fill"></i></div>
+        <p id="loading-text">Starting…</p>
+        <p class="tip" id="loading-tip"></p>
+      </div>
+    </section>
+
+    <!-- ================= MAIN MENU ================= -->
+    <section id="screen-main" class="screen hidden">
+      <div class="letterbox top"></div><div class="letterbox bottom"></div>
+      <div class="menu-shell">
+        <div class="menu-brand">
+          <h1 class="logo big">LITE<span>CITY</span></h1>
+          <p>A lightweight open-world action game</p>
+        </div>
+        <nav class="menu-list">
+          <button class="btn primary" id="btn-continue">Continue</button>
+          <button class="btn" id="btn-new">New Game</button>
+          <button class="btn" id="btn-main-settings">Settings</button>
+          <button class="btn" id="btn-main-controls">Controls</button>
+          <button class="btn danger small" id="btn-delete-save">Delete Save</button>
+        </nav>
+        <div class="menu-save" id="menu-save-info"></div>
+        <div class="menu-note" id="menu-note"></div>
+        <div class="menu-footer">Original assets · Three.js + Rapier · v1.0</div>
+      </div>
+    </section>
+
+    <!-- ================= PAUSE ================= -->
+    <section id="screen-pause" class="screen hidden">
+      <div class="panel narrow">
+        <h2>Paused</h2>
+        <div class="pause-stats" id="pause-stats"></div>
+        <div class="menu-list">
+          <button class="btn primary" id="btn-resume">Resume</button>
+          <button class="btn" id="btn-missions">Missions &amp; Progress</button>
+          <button class="btn" id="btn-restart-mission">Restart Mission</button>
+          <button class="btn" id="btn-abort-mission">Abort Mission</button>
+          <button class="btn" id="btn-save">Save Game</button>
+          <button class="btn" id="btn-pause-settings">Settings</button>
+          <button class="btn" id="btn-pause-controls">Controls</button>
+          <button class="btn danger" id="btn-quit">Quit to Main Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section id="screen-settings" class="screen hidden">
+      <div class="panel wide">
+        <h2>Settings</h2>
+        <div class="tabs" id="settings-tabs">
+          <button class="tab active" data-tab="gfx">Graphics</button>
+          <button class="tab" data-tab="audio">Audio</button>
+          <button class="tab" data-tab="game">Gameplay</button>
+        </div>
+        <div class="tab-body" id="tab-gfx">
+          <div class="row"><label>Quality preset</label>
+            <div class="seg" id="preset-seg">
+              <button data-preset="auto">Auto</button><button data-preset="low">Low</button><button data-preset="medium">Medium</button><button data-preset="high">High</button>
+            </div>
+          </div>
+          <div class="row"><label>Render distance <output data-out="drawDistance"></output></label>
+            <input type="range" min="90" max="420" step="10" data-setting="drawDistance" /></div>
+          <div class="row"><label>Resolution scale <output data-out="resScale"></output></label>
+            <input type="range" min="0.5" max="1" step="0.05" data-setting="resScale" /></div>
+          <div class="row"><label>Shadows</label>
+            <select data-setting="shadows" data-num="1"><option value="0">Off (contact blobs)</option><option value="1024">Shadow map</option><option value="2048">Cascaded (3 maps)</option></select></div>
+          <div class="row"><label>Bloom &amp; color grading</label><input type="checkbox" data-setting="postfx" /></div>
+          <div class="row"><label>Sky reflections (IBL)</label><input type="checkbox" data-setting="ibl" /></div>
+          <div class="row"><label>Anti-aliasing (MSAA, reload)</label><input type="checkbox" data-setting="antialias" /></div>
+          <div class="row"><label>Pedestrian density <output data-out="pedDensity"></output></label>
+            <input type="range" min="0" max="2" step="0.1" data-setting="pedDensity" /></div>
+          <div class="row"><label>Traffic density <output data-out="trafficDensity"></output></label>
+            <input type="range" min="0" max="2" step="0.1" data-setting="trafficDensity" /></div>
+          <div class="row"><label>Weather</label>
+            <select data-setting="weather"><option value="auto">Dynamic</option><option value="clear">Always clear</option><option value="rain">Always rain</option></select></div>
+          <div class="row"><label>Day length <output data-out="dayLength"></output></label>
+            <input type="range" min="2" max="30" step="1" data-setting="dayLength" /></div>
+          <div class="row"><label>Show FPS counter</label><input type="checkbox" data-setting="showFps" /></div>
+        </div>
+        <div class="tab-body hidden" id="tab-audio">
+          <div class="row"><label>Master volume <output data-out="master"></output></label><input type="range" min="0" max="1" step="0.05" data-setting="master" /></div>
+          <div class="row"><label>Effects <output data-out="sfx"></output></label><input type="range" min="0" max="1" step="0.05" data-setting="sfx" /></div>
+          <div class="row"><label>Radio / music <output data-out="music"></output></label><input type="range" min="0" max="1" step="0.05" data-setting="music" /></div>
+          <div class="row"><label>Ambience <output data-out="ambient"></output></label><input type="range" min="0" max="1" step="0.05" data-setting="ambient" /></div>
+        </div>
+        <div class="tab-body hidden" id="tab-game">
+          <div class="row"><label>Mouse sensitivity <output data-out="sensitivity"></output></label><input type="range" min="0.3" max="2.5" step="0.05" data-setting="sensitivity" /></div>
+          <div class="row"><label>Invert Y axis</label><input type="checkbox" data-setting="invertY" /></div>
+        </div>
+        <div class="panel-actions"><span id="settings-msg"></span><button class="btn primary" id="btn-settings-back">Back</button></div>
+      </div>
+    </section>
+
+    <!-- ================= CONTROLS ================= -->
+    <section id="screen-controls" class="screen hidden">
+      <div class="panel wide">
+        <h2>Controls</h2>
+        <div class="keys-grid">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move / drive</span></div>
+          <div><kbd>Mouse</kbd><span>Look (arrow keys also rotate the camera)</span></div>
+          <div><kbd>Shift</kbd><span>Sprint</span></div>
+          <div><kbd>Space</kbd><span>Jump / handbrake</span></div>
+          <div><kbd>C</kbd><span>Crouch</span></div>
+          <div><kbd>Alt</kbd><span>Walk slowly</span></div>
+          <div><kbd>F</kbd><span>Enter / exit vehicle</span></div>
+          <div><kbd>E</kbd><span>Interact (shops, missions)</span></div>
+          <div><kbd>Left Mouse</kbd><span>Attack / shoot</span></div>
+          <div><kbd>Right Mouse</kbd><span>Aim</span></div>
+          <div><kbd>R</kbd><span>Reload</span></div>
+          <div><kbd>Tab</kbd><span>Weapon selection (or <kbd>1</kbd>–<kbd>5</kbd>, mouse wheel)</span></div>
+          <div><kbd>H</kbd><span>Vehicle horn</span></div>
+          <div><kbd>Q</kbd><span>Radio on / next station</span></div>
+          <div><kbd>M</kbd><span>World map (click to set a waypoint)</span></div>
+          <div><kbd>Esc</kbd><span>Pause menu</span></div>
+        </div>
+        <div class="panel-actions"><button class="btn primary" id="btn-controls-back">Back</button></div>
+      </div>
+    </section>
+
+    <!-- ================= MISSIONS LIST ================= -->
+    <section id="screen-missions" class="screen hidden">
+      <div class="panel wide">
+        <h2>Missions &amp; Progress</h2>
+        <div id="mission-list"></div>
+        <div id="progress-extra"></div>
+        <div class="panel-actions"><button class="btn primary" id="btn-missions-back">Back</button></div>
+      </div>
+    </section>
+
+    <!-- ================= SHOP ================= -->
+    <section id="screen-shop" class="screen hidden">
+      <div class="panel shop">
+        <div class="shop-head">
+          <div><h2 id="shop-title">Shop</h2><p id="shop-sub"></p></div>
+          <div class="shop-cash"><span>Cash</span><b id="shop-cash">$0</b></div>
+        </div>
+        <div class="tabs" id="shop-tabs"></div>
+        <div id="shop-items" class="shop-items"></div>
+        <div class="panel-actions"><span id="shop-msg"></span><button class="btn primary" id="btn-shop-close">Leave</button></div>
+      </div>
+    </section>
+
+    <!-- ================= WEAPONS ================= -->
+    <section id="screen-weapons" class="screen hidden transparent">
+      <div class="weapon-wheel">
+        <h3>Select weapon</h3>
+        <div id="weapon-list"></div>
+        <p>Click a weapon, press <kbd>1</kbd>–<kbd>5</kbd>, or press <kbd>Tab</kbd> to close</p>
+      </div>
+    </section>
+
+    <!-- ================= MAP ================= -->
+    <section id="screen-map" class="screen hidden">
+      <div class="panel map-panel">
+        <div class="map-head"><h2>Los Lite — World Map</h2><span>Click to place a waypoint · Click it again to remove · <kbd>M</kbd> to close</span></div>
+        <canvas id="worldmap" width="900" height="900"></canvas>
+        <div id="map-legend"></div>
+      </div>
+    </section>
+
+    <!-- ================= GAME OVER ================= -->
+    <section id="screen-gameover" class="screen hidden">
+      <div class="gameover-card">
+        <h1 id="go-title">WASTED</h1>
+        <p id="go-sub"></p>
+        <div class="menu-list">
+          <button class="btn primary" id="btn-go-respawn">Respawn</button>
+          <button class="btn" id="btn-go-load">Load Last Save</button>
+          <button class="btn" id="btn-go-menu">Main Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= MISSION FAILED ================= -->
+    <section id="screen-missionfail" class="screen hidden">
+      <div class="gameover-card fail">
+        <h1>MISSION FAILED</h1>
+        <p id="mf-reason"></p>
+        <div class="menu-list">
+          <button class="btn primary" id="btn-mf-retry">Retry Mission</button>
+          <button class="btn" id="btn-mf-quit">Continue Free Roam</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CONFIRM ================= -->
+    <section id="screen-confirm" class="screen hidden">
+      <div class="panel narrow">
+        <h2 id="confirm-title">Are you sure?</h2>
+        <p id="confirm-text"></p>
+        <div class="panel-actions"><button class="btn" id="btn-confirm-no">Cancel</button><button class="btn danger" id="btn-confirm-yes">Confirm</button></div>
+      </div>
+    </section>
+
+    <div id="fatal" class="hidden"></div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

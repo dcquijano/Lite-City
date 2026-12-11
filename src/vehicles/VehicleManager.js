@@ -1,0 +1,298 @@
+import { Vehicle } from './Vehicle.js';
+import { VEHICLE_TYPES } from './VehicleTypes.js';
+import { clamp, damp, pick, rand } from '../utils/math.js';
+import { Emitter } from '../core/Emitter.js';
+
+/** Owns every vehicle in the world and the player's enter/exit/driving logic. */
+export class VehicleManager extends Emitter {
+  constructor(game) {
+    super();
+    this.game = game;
+    this.list = [];
+    this.lastImpactSource = null;
+    this.steerIn = 0;
+    this.hornT = 0;
+    this.ownedRecords = [];
+  }
+
+  create(typeId, color, role = 'parked') {
+    const v = new Vehicle(this.game, typeId, color, role);
+    this.list.push(v);
+    return v;
+  }
+
+  remove(v) {
+    const i = this.list.indexOf(v);
+    if (i >= 0) this.list.splice(i, 1);
+    v.dispose();
+  }
+
+  /** Initial ambient vehicles (parked cars, police yard). */
+  spawnAmbient() {
+    const { layout } = this.game;
+    const S = layout.specials;
+    const types = ['sedan', 'sedan', 'pickup', 'sedan', 'sports', 'sedan', 'pickup'];
+    if (S.parking) {
+      const slots = [...S.parking.slots].sort(() => Math.random() - 0.5).slice(0, 9);
+      for (const s of slots) {
+        const t = pick(types);
+        const v = this.create(t, pick(VEHICLE_TYPES[t].colors), 'parked');
+        v.place(s.x, s.z, s.yaw + rand(-0.04, 0.04));
+        v.body.sleep();
+      }
+    }
+    if (S.police) {
+      for (const s of S.police.slots) {
+        const v = this.create('police', 0xffffff, 'parked');
+        v.place(s.x, s.z, s.yaw);
+        v.body.sleep();
+      }
+    }
+    // curb parked cars
+    const spots = [];
+    for (let k = 0; k < 10; k++) {
+      const i = Math.floor(rand(0, 6)), j = Math.floor(rand(0, 6));
+      const horizontal = Math.random() < 0.5;
+      const n = layout.node(i, j), n2 = horizontal ? layout.node(i + 1, j) : layout.node(i, j + 1);
+      if (!n || !n2 || n2.highway) continue;
+      const t = rand(0.35, 0.65);
+      const x = n.x + (n2.x - n.x) * t, z = n.z + (n2.z - n.z) * t;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      spots.push(horizontal ? { x, z: z + side * 5.9, yaw: side > 0 ? Math.PI / 2 : -Math.PI / 2 }
+        : { x: x + side * 5.9, z, yaw: side > 0 ? 0 : Math.PI });
+    }
+    for (const s of spots) {
+      const t = pick(types);
+      const v = this.create(t, pick(VEHICLE_TYPES[t].colors), 'parked');
+      v.place(s.x, s.z, s.yaw);
+      v.body.sleep();
+    }
+  }
+
+  // ---- owned vehicles ----------------------------------------------------------------
+  freeGarageSlot() {
+    const g = this.game.layout.specials.garage;
+    for (const s of g.slots) {
+      if (!this.list.some((v) => v.active && Math.hypot(v.x - s.x, v.z - s.z) < 3.2)) return s;
+    }
+    return g.slots[0];
+  }
+
+  spawnOwned(rec) {
+    if (rec.destroyed) return null;
+    const v = this.create(rec.type, rec.color, 'owned');
+    v.owned = rec;
+    v.health = clamp(rec.health ?? v.maxHealth, 1, v.maxHealth);
+    v.applyDamageTint();
+    let x = rec.x, z = rec.z, yaw = rec.yaw;
+    if (x == null) {
+      const s = this.freeGarageSlot();
+      x = s.x; z = s.z; yaw = s.yaw;
+    }
+    v.place(x, z, yaw);
+    v.body.sleep();
+    rec.live = v;
+    return v;
+  }
+
+  /** Persist current positions into owned records (call before saving). */
+  syncOwnedRecords() {
+    for (const r of this.game.economy.vehicles) {
+      const v = r.live;
+      if (v && v.active && !v.wrecked) {
+        r.x = v.x; r.z = v.z; r.yaw = v.yaw; r.health = v.health;
+      }
+    }
+  }
+
+  // ---- enter / exit ----------------------------------------------------------------------
+  nearestEnterable(maxDist = 3.2) {
+    const p = this.game.player;
+    let best = null, bd = maxDist;
+    for (const v of this.list) {
+      if (!v.active || v.wrecked) continue;
+      const d = v.distTo(p.x, p.z);
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best;
+  }
+
+  enter(v) {
+    const g = this.game;
+    const p = g.player;
+    if (!v || p.inVehicle || !p.alive) return false;
+    if (v.driver === 'npc' || v.driver === 'cop') {
+      const wasCop = v.driver === 'cop';
+      g.peds.ejectDriver(v, wasCop);
+      g.police.reportCrime(wasCop ? 'carjack_cop' : 'carjack', v.x, v.z);
+    }
+    v.driver = 'player';
+    if (v.kinematic) v.setKinematic(false);
+    v.body.wakeUp();
+    v.controls.throttle = v.controls.brake = v.controls.steer = 0;
+    v.controls.handbrake = false;
+    if (v.role === 'traffic' || v.pooled) v.stolen = true;
+    v.aiData = null;
+    this.steerIn = 0;
+    p.enterVehicle(v);
+    g.cam.snap = true;
+    g.audio.doorClose();
+    g.audio.startEngine(v.type.engine);
+    g.events.emit('enterVehicle', v);
+    g.mission?.onEnterVehicle?.(v);
+    return true;
+  }
+
+  _exitSpot(v) {
+    const g = this.game;
+    const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    const hw = v.type.size[0] / 2 + 0.9, hl = v.type.size[1] / 2 + 0.9;
+    const cands = [[cy * hw, -sy * hw], [-cy * hw, sy * hw], [-sy * hl, -cy * hl], [sy * hl, cy * hl]];
+    for (const [ox, oz] of cands) {
+      const x = v.x + ox, z = v.z + oz;
+      if (g.layout.insideBuilding(x, z, 0.5)) continue;
+      if (Math.abs(x) > 295 || Math.abs(z) > 295) continue;
+      if (!g.physics.lineOfSight(v.x, 1.0, v.z, x, 1.0, z)) continue;
+      return { x, z };
+    }
+    return { x: v.x, z: v.z };
+  }
+
+  exit() {
+    const g = this.game;
+    const p = g.player;
+    const v = p.inVehicle;
+    if (!v) return false;
+    const spd = Math.abs(v.speed);
+    const spot = this._exitSpot(v);
+    v.driver = null;
+    v.controls.throttle = v.controls.brake = v.controls.steer = 0;
+    v.controls.handbrake = spd > 3;
+    p.exitVehicle(spot.x, spot.z, v.yaw);
+    g.audio.stopEngine();
+    g.audio.doorClose();
+    if (spd > 14) p.takeDamage((spd - 14) * 1.5, 'jump');
+    g.cam.snap = true;
+    g.events.emit('exitVehicle', v);
+    g.mission?.onExitVehicle?.(v);
+    return true;
+  }
+
+  ejectPlayer(v, hard) {
+    const g = this.game;
+    const p = g.player;
+    if (!p.inVehicle) return;
+    const spot = this._exitSpot(v);
+    v.driver = null;
+    p.exitVehicle(spot.x, spot.z, v.yaw);
+    g.audio.stopEngine();
+    if (hard) p.takeDamage(25 + Math.abs(v.speed) * 0.5, 'explosion');
+    g.events.emit('exitVehicle', v);
+  }
+
+  // ---- per-step hooks ---------------------------------------------------------------------
+  fixedPre(dt) {
+    for (const v of this.list) v.prePhysics(dt);
+  }
+  fixedPost(dt) {
+    for (const v of this.list) v.postPhysics(dt);
+  }
+
+  // ---- frame update -----------------------------------------------------------------------
+  update(dt) {
+    const g = this.game;
+    const p = g.player;
+    const inp = g.input;
+    const pv = p.inVehicle;
+
+    if (pv && g.canControl) {
+      const c = pv.controls;
+      const W = inp.isDown('KeyW'), S = inp.isDown('KeyS');
+      const A = inp.isDown('KeyA'), D = inp.isDown('KeyD');
+      c.throttle = W ? 1 : 0;
+      c.brake = S ? 1 : 0;
+      c.handbrake = inp.isDown('Space');
+      const target = (D ? 1 : 0) - (A ? 1 : 0);
+      const sp = Math.abs(pv.speed);
+      const lim = 1 - clamp(sp / pv.type.maxSpeed, 0, 1) * 0.55;
+      const rate = target === 0 ? 7 : 5.5;
+      this.steerIn = damp(this.steerIn, target * lim, rate, dt);
+      c.steer = this.steerIn;
+      // horn
+      if (inp.isDown('KeyH')) {
+        if (!this.hornOn) { this.hornOn = true; g.audio.hornStart(pv.typeId === 'police' ? 1.2 : pv.typeId === 'motorcycle' ? 1.6 : 1); }
+        g.police.onPlayerHonk?.(pv);
+      } else if (this.hornOn) {
+        this.hornOn = false;
+        g.audio.hornStop();
+      }
+      g.audio.updateEngine(clamp(sp / pv.type.maxSpeed, 0, 1.1), c.throttle, c.handbrake);
+    } else if (pv) {
+      pv.controls.throttle = 0; pv.controls.brake = 1;
+    }
+    if (!pv && this.hornOn) { this.hornOn = false; g.audio.hornStop(); }
+
+    const cam = g.camera.position;
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const v = this.list[i];
+      v.update(dt, cam);
+      if (v.wrecked && v.wreckTimer <= 0 && v.driver === null) this.retire(v, cam);
+    }
+    // keep owned vehicle health in sync
+    if (pv && pv.owned) pv.owned.health = pv.health;
+
+    // run-over of the on-foot player
+    if (!pv && p.alive) {
+      for (const v of this.list) {
+        if (!v.active || v.wrecked || v.driver === null || v.driver === 'player') continue;
+        if (Math.abs(v.speed) < 3.5) continue;
+        if (v.distTo(p.x, p.z) < 0.55) {
+          p.takeDamage(Math.min(45, Math.abs(v.speed) * 2.4), 'vehicle');
+          const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+          p.vx = sy * Math.abs(v.speed) * 0.6; p.vz = cy * Math.abs(v.speed) * 0.6;
+          g.audio.thud();
+          g.cam.addShake(0.5);
+        }
+      }
+    }
+  }
+
+  retire(v, camPos) {
+    const dx = v.x - camPos.x, dz = v.z - camPos.z;
+    if (dx * dx + dz * dz < 40 * 40 && v.wreckTimer > -20) return; // wait until out of sight
+    if (v.pooled) {
+      v.setActive(false);
+      v.stolen = false;
+      v.wrecked = false;
+      v.resetState();
+      v.body.setLinearDamping(0.2);
+    } else if (v.owned) {
+      v.setActive(false);
+      this.remove(v);
+    } else {
+      this.remove(v);
+    }
+  }
+
+  vehiclesNear(x, z, r) {
+    const out = [];
+    const r2 = r * r;
+    for (const v of this.list) {
+      if (!v.active) continue;
+      const dx = v.x - x, dz = v.z - z;
+      if (dx * dx + dz * dz < r2) out.push(v);
+    }
+    return out;
+  }
+
+  nearestVehicle(x, z, maxD = 30, filter = null) {
+    let best = null, bd = maxD * maxD;
+    for (const v of this.list) {
+      if (!v.active || (filter && !filter(v))) continue;
+      const dx = v.x - x, dz = v.z - z;
+      const d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best;
+  }
+}

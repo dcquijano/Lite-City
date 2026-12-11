@@ -1,0 +1,566 @@
+import { Pedestrian, randomOutfit } from '../ai/Pedestrian.js';
+import { fmtMoney, clamp } from '../utils/math.js';
+
+const rp = (b, edge, f) => {
+  const i = 2.6;
+  if (edge === 'N') return { x: b.x0 + i + f * (b.w - 2 * i), z: b.z0 + i };
+  if (edge === 'S') return { x: b.x0 + i + f * (b.w - 2 * i), z: b.z1 - i };
+  if (edge === 'W') return { x: b.x0 + i, z: b.z0 + i + f * (b.d - 2 * i) };
+  return { x: b.x1 - i, z: b.z0 + i + f * (b.d - 2 * i) };
+};
+
+export function buildMissionDefs(layout) {
+  const L = layout, S = L.specials;
+  const n = (i, j) => L.node(i, j);
+  const garage = S.garage;
+  const raceNodes = [[5, 1], [4, 1], [3, 1], [2, 1], [1, 1], [1, 2], [1, 3], [2, 3], [3, 3], [3, 4], [3, 5], [4, 5], [5, 5], [5, 4], [5, 3], [5, 2], [5, 1]];
+  const sprint = [[-110, 228], [-70, 236], [-30, 226], [0, 252], [0, 289], [34, 228], [80, 236], [130, 226]];
+  const b22 = L.block(2, 2);
+  return [
+    {
+      id: 'package', name: 'Package Run', type: 'delivery', reward: 900, icon: 'P', difficulty: 1,
+      brief: 'Grab the parcel downtown and rush it to the boardwalk before the client loses patience.',
+      start: { x: garage.marker.x + 9, z: garage.marker.z + 0.5 },
+      pickup: rp(L.block(3, 0), 'S', 0.5), drop: { x: -35, z: 221 }, limit: 170,
+    },
+    {
+      id: 'taxi', name: 'Downtown Taxi', type: 'taxi', reward: 1100, icon: 'T', difficulty: 2, needsVehicle: false,
+      brief: 'Pick up fares in any vehicle and get them to their destination quickly — and smoothly.',
+      start: rp(b22, 'N', 0.12),
+      legs: [
+        { pickup: rp(b22, 'N', 0.4), drop: { x: -136.5, z: 35 }, limit: 80, label: 'St. Marina Hospital' },
+        { pickup: { x: -138, z: 38 }, drop: { x: -35, z: 206.5 }, limit: 95, label: 'the Boardwalk' },
+      ],
+    },
+    {
+      id: 'race', name: 'Midnight Circuit', type: 'race', reward: 1500, icon: 'R', difficulty: 3, needsVehicle: true,
+      brief: 'Beat the clock through 17 checkpoints around the city grid. Bring something fast.',
+      start: rp(L.block(5, 0), 'S', 0.3),
+      points: raceNodes.map(([i, j]) => ({ x: n(i, j).x, z: n(i, j).z })), limit: 82,
+    },
+    {
+      id: 'collect', name: 'Grand Collection', type: 'collect', reward: 2400, icon: 'V', difficulty: 3,
+      brief: 'A client wants three specific cars delivered to the Dockside Garage. The owners will call the cops.',
+      start: { x: S.gas.lot.x0 + 5, z: S.gas.lot.z1 - 5 },
+      targets: [
+        { type: 'sports', color: 0xf1c40f, at: { x: n(1, 4).x + 35, z: n(1, 4).z + 5.9, yaw: Math.PI / 2 } },
+        { type: 'pickup', color: 0x1f618d, at: { x: n(4, 4).x + 5.9, z: n(4, 4).z + 35, yaw: 0 } },
+        { type: 'sedan', color: 0xe67e22, at: { x: n(3, 0).x + 35, z: n(3, 0).z - 5.9, yaw: -Math.PI / 2 } },
+      ],
+      zone: { x: garage.marker.x + 6, z: garage.marker.z + 13, r: 12 },
+    },
+    {
+      id: 'escape', name: 'Hot Pursuit', type: 'escape', reward: 2000, icon: '!', difficulty: 4,
+      brief: 'The getaway car is waiting. The police are already on your tail — lose them.',
+      start: { x: 60, z: 221 }, car: { x: 92, z: 221.5, yaw: -Math.PI / 2 }, limit: 300,
+    },
+    {
+      id: 'dash', name: 'Beach Dash', type: 'checkpoints', reward: 750, icon: 'D', difficulty: 2,
+      brief: 'Sprint along the waterfront and out to the end of the pier. Every second counts.',
+      start: { x: -150, z: 221 }, points: sprint.map(([x, z]) => ({ x, z })), limit: 58, radius: 3.6,
+    },
+  ];
+}
+
+class Base {
+  constructor(sys, def) {
+    this.sys = sys;
+    this.game = sys.game;
+    this.def = def;
+    this.markers = [];
+    this.t = 0;
+    this.timer = null;
+  }
+  marker(x, z, color = 0x3ca8ff, radius = 4, height = 30, opacity = 0.28) {
+    const m = this.game.markers.create({ x, z, color, radius, height, opacity });
+    this.markers.push(m);
+    return m;
+  }
+  removeMarker(m) {
+    if (!m) return;
+    m.remove();
+    const i = this.markers.indexOf(m);
+    if (i >= 0) this.markers.splice(i, 1);
+  }
+  near(x, z, r) {
+    const p = this.game.player;
+    return Math.hypot(p.x - x, p.z - z) < r;
+  }
+  start() {}
+  update() {}
+  objective() { return { title: this.def.name, lines: [], timer: this.timer }; }
+  blips() { return []; }
+  cleanup() {
+    for (const m of this.markers) m.remove();
+    this.markers = [];
+  }
+  complete(bonus = 0, detail = '') { this.sys.complete(this, bonus, detail); }
+  fail(reason) { this.sys.fail(this, reason); }
+  onPlayerDown() { this.fail('You were taken out of the action'); }
+}
+
+class Delivery extends Base {
+  start() {
+    this.stage = 0;
+    this.left = this.def.limit;
+    this.m = this.marker(this.def.pickup.x, this.def.pickup.z, 0x35e37a, 3.2);
+  }
+  update(dt) {
+    const d = this.def;
+    if (this.stage === 0) {
+      if (this.near(d.pickup.x, d.pickup.z, 3.6)) {
+        this.stage = 1;
+        this.removeMarker(this.m);
+        this.m = this.marker(d.drop.x, d.drop.z, 0xff4b4b, 4);
+        this.game.audio.pickup();
+        this.game.hud.toast('Package collected — deliver it fast!', 'good', 2500);
+      }
+    } else {
+      this.left -= dt;
+      this.timer = this.left;
+      if (this.left <= 0) return this.fail('The client got tired of waiting');
+      if (this.near(d.drop.x, d.drop.z, 4.5)) this.complete(Math.floor(this.left) * 2, `${Math.floor(this.left)}s left`);
+    }
+  }
+  objective() {
+    return {
+      title: this.def.name,
+      lines: [this.stage === 0 ? 'Pick up the package' : 'Deliver the package to the boardwalk'],
+      timer: this.stage ? this.left : null,
+    };
+  }
+  blips() {
+    const t = this.stage === 0 ? this.def.pickup : this.def.drop;
+    return [{ x: t.x, z: t.z, color: this.stage ? '#ff4b4b' : '#35e37a', label: 'Objective', pulse: true }];
+  }
+}
+
+class Taxi extends Base {
+  start() {
+    this.leg = 0;
+    this.earned = 0;
+    this.offT = 0;
+    this.ped = new Pedestrian(this.game, 'npc', randomOutfit());
+    this.setupLeg();
+    this.crashes = 0;
+    this.onImpact = (v, dv) => { if (this.stage === 1 && v === this.game.player.inVehicle && dv > 6) { this.crashes++; this.game.hud.toast('Your passenger is not impressed…', 'warn', 1500); } };
+    this.game.events.on('vehicleImpact', this.onImpact);
+  }
+  setupLeg() {
+    const l = this.def.legs[this.leg];
+    this.stage = 0;
+    this.m = this.marker(l.pickup.x, l.pickup.z, 0xffd23c, 4.2);
+    this.ped.spawn(l.pickup.x + 1.2, l.pickup.z, 0);
+    this.ped.speed = 0;
+    this.left = l.limit;
+    this.timer = null;
+  }
+  update(dt) {
+    const g = this.game, p = g.player, l = this.def.legs[this.leg];
+    this.ped.animate(dt, g.camera.position, 1e9);
+    if (this.stage === 0) {
+      this.ped.faceTo(p.x, p.z, 6, dt);
+      const v = p.inVehicle;
+      if (v && v.typeId !== 'motorcycle' && this.near(l.pickup.x, l.pickup.z, 8) && Math.abs(v.speed) < 3) {
+        this.stage = 1;
+        this.ped.despawn();
+        this.removeMarker(this.m);
+        this.m = this.marker(l.drop.x, l.drop.z, 0xff4b4b, 4.5);
+        g.audio.doorClose();
+        g.hud.toast(`Passenger aboard — take them to ${l.label}`, 'good', 2600);
+        this.offT = 0;
+      } else if (this.near(l.pickup.x, l.pickup.z, 8) && !v) {
+        g.hud.hint('Get in a car (not a motorcycle) to pick up your fare', 800);
+      }
+    } else {
+      this.left -= dt;
+      this.timer = this.left;
+      if (!p.inVehicle) {
+        this.offT += dt;
+        if (this.offT > 15) return this.fail('You abandoned your passenger');
+      } else this.offT = 0;
+      if (this.left <= 0) return this.fail('The passenger got out in a huff');
+      const v = p.inVehicle;
+      if (v && v.wrecked) return this.fail('Your passenger didn\'t survive that');
+      if (v && this.near(l.drop.x, l.drop.z, 8) && Math.abs(v.speed) < 4) {
+        const fare = 350 + Math.floor(this.left) * 5 - this.crashes * 60;
+        const pay = Math.max(120, fare);
+        this.earned += pay;
+        g.audio.cash();
+        g.hud.toast(`Fare paid: ${fmtMoney(pay)}`, 'good', 2000);
+        this.removeMarker(this.m);
+        this.leg++;
+        if (this.leg >= this.def.legs.length) this.complete(this.earned, `Fares earned: ${fmtMoney(this.earned)}`);
+        else this.setupLeg();
+      }
+    }
+  }
+  objective() {
+    const l = this.def.legs[this.leg];
+    return {
+      title: `${this.def.name}  (${this.leg + 1}/${this.def.legs.length})`,
+      lines: [this.stage === 0 ? 'Drive to the passenger in a car' : `Take the passenger to ${l.label}`],
+      timer: this.stage ? this.left : null,
+    };
+  }
+  blips() {
+    const l = this.def.legs[this.leg];
+    const t = this.stage === 0 ? l.pickup : l.drop;
+    return [{ x: t.x, z: t.z, color: this.stage ? '#ff4b4b' : '#ffd23c', label: 'Fare', pulse: true }];
+  }
+  cleanup() {
+    super.cleanup();
+    this.game.events.off('vehicleImpact', this.onImpact);
+    this.ped.despawn();
+    this.ped.model.group.removeFromParent();
+    this.ped.model.dispose();
+  }
+}
+
+class Checkpoints extends Base {
+  start() {
+    this.i = 0;
+    this.countdown = this.def.type === 'race' ? 3.2 : 0;
+    this.left = this.def.limit;
+    this.radius = this.def.radius || 10;
+    this.drawMarkers();
+    this.offT = 0;
+    this.go = this.countdown <= 0;
+    if (this.countdown > 0) this.game.audio.checkpoint();
+  }
+  drawMarkers() {
+    for (const m of this.markers) m.remove();
+    this.markers = [];
+    const pts = this.def.points;
+    const last = this.i === pts.length - 1;
+    this.marker(pts[this.i].x, pts[this.i].z, last ? 0xffffff : 0x3ca8ff, this.radius, 28, 0.3);
+    if (this.i + 1 < pts.length) this.marker(pts[this.i + 1].x, pts[this.i + 1].z, 0x9fd4ff, this.radius * 0.7, 14, 0.12);
+  }
+  update(dt) {
+    const g = this.game, p = g.player, pts = this.def.points;
+    if (this.countdown > 0) {
+      const before = Math.ceil(this.countdown);
+      this.countdown -= dt;
+      const after = Math.ceil(this.countdown);
+      if (after !== before && after > 0) { g.audio.checkpoint(); g.hud.banner(String(after), '', 'info', 700); }
+      if (this.countdown <= 0) { this.go = true; g.hud.banner('GO!', '', 'good', 900); g.audio.pickup(); }
+      return;
+    }
+    this.left -= dt;
+    this.timer = this.left;
+    if (this.left <= 0) return this.fail('Out of time');
+    if (this.def.type === 'race') {
+      if (!p.inVehicle) {
+        this.offT += dt;
+        g.hud.hint('Get back in your vehicle!', 500);
+        if (this.offT > 12) return this.fail('You abandoned the race');
+      } else this.offT = 0;
+    }
+    const c = pts[this.i];
+    if (this.near(c.x, c.z, this.radius + (this.def.type === 'race' ? 0 : 0.5))) {
+      this.i++;
+      g.audio.checkpoint();
+      if (this.i >= pts.length) {
+        this.complete(Math.floor(this.left) * (this.def.type === 'race' ? 25 : 12), `Finished with ${Math.floor(this.left)}s to spare`);
+      } else {
+        this.drawMarkers();
+        if (this.def.type === 'race') this.left += 0; // no time extension
+      }
+    }
+  }
+  objective() {
+    const pts = this.def.points;
+    return {
+      title: this.def.name,
+      lines: [this.countdown > 0 ? 'Get ready…' : `Checkpoint ${Math.min(this.i + 1, pts.length)}/${pts.length}`],
+      timer: this.countdown > 0 ? null : this.left,
+    };
+  }
+  blips() {
+    const pts = this.def.points;
+    const c = pts[Math.min(this.i, pts.length - 1)];
+    const out = [{ x: c.x, z: c.z, color: '#3ca8ff', label: 'Checkpoint', pulse: true }];
+    if (this.i + 1 < pts.length) out.push({ x: pts[this.i + 1].x, z: pts[this.i + 1].z, color: '#9fd4ff', label: '', small: true });
+    return out;
+  }
+}
+
+class Collect extends Base {
+  start() {
+    const g = this.game, d = this.def;
+    this.items = d.targets.map((t) => {
+      const v = g.vehicles.create(t.type, t.color, 'mission');
+      v.mission = true;
+      v.place(t.at.x, t.at.z, t.at.yaw);
+      v.body.sleep();
+      const m = this.marker(t.at.x, t.at.z, 0xff9f1c, 2.2, 14, 0.25);
+      return { v, m, done: false, stolen: false, spec: t };
+    });
+    this.zone = this.marker(d.zone.x, d.zone.z, 0x35e37a, d.zone.r, 24, 0.12);
+    this.zone.group.visible = false;
+    this.zone.hidden = true;
+    this.count = 0;
+    this.releaseT = [];
+  }
+  update(dt) {
+    const g = this.game, p = g.player, d = this.def;
+    let carrying = null;
+    for (const it of this.items) {
+      if (it.done) continue;
+      const v = it.v;
+      if (v.wrecked || !v.active) return this.fail('A target vehicle was destroyed');
+      it.m.setPos(v.x, v.z);
+      it.m.group.position.y = 0;
+      if (p.inVehicle === v) {
+        carrying = it;
+        if (!it.stolen) {
+          it.stolen = true;
+          g.police.setWanted(Math.max(g.police.wanted, 2));
+          g.police.lastKnown.x = p.x; g.police.lastKnown.z = p.z;
+          g.hud.toast('The owner called the police! Take it to the garage.', 'warn', 3000);
+        }
+      }
+      if (it.stolen && !p.inVehicle && !it.done) { /* player left it – keep tracking */ }
+      const inZone = Math.hypot(v.x - d.zone.x, v.z - d.zone.z) < d.zone.r;
+      if (inZone && it.stolen && Math.abs(v.speed) < 3.5) {
+        it.done = true;
+        this.count++;
+        g.economy.add(300, 'collection');
+        g.audio.cash();
+        g.hud.toast(`Vehicle secured (${this.count}/${this.items.length})  +$300`, 'good', 2500);
+        if (p.inVehicle === v) g.vehicles.exit();
+        this.removeMarker(it.m);
+        this.releaseT.push({ v, t: 1.4 });
+      }
+    }
+    // delayed removal of delivered cars
+    for (let i = this.releaseT.length - 1; i >= 0; i--) {
+      const r = this.releaseT[i];
+      r.t -= dt;
+      if (r.t <= 0) {
+        if (r.v.driver === null) g.vehicles.remove(r.v);
+        this.releaseT.splice(i, 1);
+      }
+    }
+    this.zone.hidden = !carrying;
+    this.zone.group.visible = !!carrying;
+    if (this.count >= this.items.length) this.complete(0, `${this.count} vehicles delivered`);
+  }
+  objective() {
+    const carrying = this.items.some((i) => !i.done && this.game.player.inVehicle === i.v);
+    return {
+      title: this.def.name,
+      lines: [carrying ? 'Deliver the vehicle to the garage yard' : 'Steal the marked vehicles', `Delivered ${this.count}/${this.items.length}`],
+      timer: null,
+    };
+  }
+  blips() {
+    const out = [];
+    for (const it of this.items) if (!it.done) out.push({ x: it.v.x, z: it.v.z, color: '#ff9f1c', label: 'Target', pulse: true });
+    if (!this.zone.hidden) out.push({ x: this.def.zone.x, z: this.def.zone.z, color: '#35e37a', label: 'Garage', pulse: true });
+    return out;
+  }
+  cleanup() {
+    super.cleanup();
+    const g = this.game;
+    for (const it of this.items) {
+      it.v.mission = false;
+      if (it.done) continue;
+      if (g.player.inVehicle === it.v) continue;
+      it.v.role = 'parked';
+    }
+    for (const r of this.releaseT) if (r.v.driver === null) g.vehicles.remove(r.v);
+    this.releaseT = [];
+  }
+}
+
+class Escape extends Base {
+  start() {
+    const g = this.game, d = this.def;
+    this.car = g.vehicles.create('sports', 0x2c3e50, 'mission');
+    this.car.mission = true;
+    this.car.place(d.car.x, d.car.z, d.car.yaw);
+    this.car.body.sleep();
+    this.m = this.marker(d.car.x, d.car.z, 0x3ca8ff, 3, 20);
+    this.left = d.limit;
+    this.engaged = false;
+    g.police.reset();
+    g.police.setWanted(3);
+    g.police.lastKnown.x = g.player.x; g.police.lastKnown.z = g.player.z;
+    g.police.graceT = 0;
+  }
+  update(dt) {
+    const g = this.game, p = g.player;
+    this.left -= dt;
+    this.timer = this.left;
+    if (this.left <= 0) return this.fail('The police have you cornered');
+    if (this.m && !this.car.wrecked) this.m.setPos(this.car.x, this.car.z);
+    if (p.inVehicle === this.car) { if (this.m) { this.removeMarker(this.m); this.m = null; } }
+    if (g.police.wanted >= 3) this.engaged = true;
+    if (this.engaged && g.police.wanted === 0 && this.t > 3) return this.complete(Math.floor(this.left) * 5, 'You lost the cops!');
+    this.t += dt;
+    if (g.police.wanted === 0 && !this.engaged) g.police.setWanted(3);
+  }
+  objective() {
+    const inCar = this.game.player.inVehicle === this.car;
+    return {
+      title: this.def.name,
+      lines: [inCar || this.game.player.inVehicle ? `Lose the police (wanted ${this.game.police.wanted}★)` : 'Get in the getaway car!'],
+      timer: this.left,
+    };
+  }
+  blips() {
+    return this.m ? [{ x: this.car.x, z: this.car.z, color: '#3ca8ff', label: 'Getaway car', pulse: true }] : [];
+  }
+  cleanup() {
+    super.cleanup();
+    this.car.mission = false;
+    if (this.game.player.inVehicle !== this.car) this.car.role = 'parked';
+  }
+}
+
+const TYPES = { delivery: Delivery, taxi: Taxi, race: Checkpoints, checkpoints: Checkpoints, collect: Collect, escape: Escape };
+
+/** Mission registry, lifecycle (start / complete / fail / restart) and progress. */
+export class MissionSystem {
+  constructor(game) {
+    this.game = game;
+    this.defs = buildMissionDefs(game.layout);
+    this.active = null;
+    this.last = null;
+    this.progress = {};
+    this.startMarkers = [];
+  }
+
+  init() {
+    for (const d of this.defs) {
+      const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22 });
+      this.startMarkers.push({ def: d, marker: m });
+    }
+  }
+
+  def(id) { return this.defs.find((d) => d.id === id); }
+  prog(id) { return this.progress[id] || { completed: false, best: null, count: 0 }; }
+
+  canStart(def) {
+    const g = this.game;
+    if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
+    if (def.needsVehicle && !g.player.inVehicle) return { ok: false, msg: 'You need a vehicle for this mission' };
+    return { ok: true };
+  }
+
+  start(id) {
+    const def = this.def(id);
+    const c = this.canStart(def);
+    const g = this.game;
+    if (!c.ok) { g.hud.toast(c.msg, 'warn', 2200); g.audio.error(); return false; }
+    this.last = def;
+    const M = TYPES[def.type];
+    this.active = new M(this, def);
+    this.setStartMarkersVisible(false);
+    this.active.start();
+    g.hud.banner(def.name, def.brief, 'info', 3800);
+    g.audio.checkpoint();
+    g.events.emit('missionStart', def);
+    return true;
+  }
+
+  setStartMarkersVisible(v) {
+    for (const s of this.startMarkers) s.marker.hidden = !v;
+  }
+
+  restart() {
+    const def = this.last;
+    if (!def) return;
+    if (this.active) this.abort(true);
+    // teleport player to mission start if they are far away
+    const g = this.game;
+    if (g.state === 'paused') g.resume();
+    this.start(def.id);
+  }
+
+  abort(silent = false) {
+    if (!this.active) return;
+    this.active.cleanup();
+    this.active = null;
+    this.setStartMarkersVisible(true);
+    this.game.hud.setObjective(null);
+    if (!silent) this.game.hud.toast('Mission aborted', 'warn', 1800);
+  }
+
+  complete(m, bonus = 0, detail = '') {
+    const g = this.game, d = m.def;
+    const pr = this.prog(d.id);
+    const first = !pr.completed;
+    const base = Math.round(d.reward * (first ? 1 : 0.6));
+    const total = base + bonus;
+    pr.completed = true;
+    pr.count = (pr.count || 0) + 1;
+    const t = m.def.limit ? m.def.limit - (m.left ?? 0) : null;
+    if (t != null && (pr.best == null || t < pr.best)) pr.best = Math.round(t * 10) / 10;
+    this.progress[d.id] = pr;
+    g.economy.add(total, 'mission');
+    g.economy.stats.missionsDone++;
+    g.audio.missionComplete();
+    g.hud.banner('MISSION PASSED', `${d.name} — ${fmtMoney(total)}${detail ? '  ·  ' + detail : ''}`, 'good', 5000);
+    m.cleanup();
+    this.active = null;
+    this.setStartMarkersVisible(true);
+    g.hud.setObjective(null);
+    if (d.type === 'escape') g.police.setWanted(0);
+    g.events.emit('missionComplete', d);
+    g.saveGame(true);
+  }
+
+  fail(m, reason) {
+    const g = this.game;
+    g.audio.missionFail();
+    m.cleanup();
+    this.active = null;
+    this.setStartMarkersVisible(true);
+    g.hud.setObjective(null);
+    g.ui.showMissionFail(m.def, reason);
+    g.events.emit('missionFail', m.def);
+  }
+
+  update(dt) {
+    const g = this.game;
+    if (!this.active) {
+      this.checkStartInteract();
+      return;
+    }
+    this.active.update(dt);
+    if (this.active) g.hud.setObjective(this.active.objective());
+  }
+
+  checkStartInteract() { /* handled by Game interaction system */ }
+
+  /** Returns the start-marker definition near the player (for E prompt). */
+  nearbyStart() {
+    const p = this.game.player;
+    for (const s of this.startMarkers) {
+      const d = Math.hypot(s.def.start.x - p.x, s.def.start.z - p.z);
+      if (d < 3.6) return s.def;
+    }
+    return null;
+  }
+
+  getBlips() {
+    if (this.active) return this.active.blips();
+    return this.defs.map((d) => ({ x: d.start.x, z: d.start.z, color: '#ffd23c', label: d.name, icon: d.icon, kind: 'mission' }));
+  }
+
+  onPlayerDown() {
+    if (this.active) this.active.onPlayerDown();
+  }
+  onEnterVehicle() {}
+  onExitVehicle() {}
+
+  toJSON() {
+    return this.progress;
+  }
+  fromJSON(d) {
+    this.progress = d || {};
+  }
+}
+export const _clamp = clamp;

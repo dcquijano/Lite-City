@@ -1,0 +1,251 @@
+import * as THREE from 'three';
+import { CharacterModel, DEFAULT_OUTFIT } from './CharacterModel.js';
+import { clamp, damp, dampAngle, angleDiff } from '../utils/math.js';
+import { CG_CHAR } from '../physics/PhysicsWorld.js';
+
+const RADIUS = 0.35;
+const HALF = 0.5;
+const CENTER_Y = RADIUS + HALF; // body centre above feet
+
+export const MAX_HEALTH = 100;
+export const MAX_STAMINA = 100;
+
+/** On-foot player: kinematic capsule controller + procedural animation. */
+export class Player {
+  constructor(game) {
+    this.game = game;
+    this.model = new CharacterModel(game.assets, { ...DEFAULT_OUTFIT });
+    game.scene.add(this.model.group);
+    const { body, collider, ctl } = game.physics.createCharacter(0, CENTER_Y + 0.05, 0, RADIUS, HALF);
+    this.body = body;
+    this.collider = collider;
+    this.ctl = ctl;
+    game.physics.owners.set(collider.handle, this);
+    this.isPlayer = true;
+
+    this.x = 0; this.y = 0; this.z = 0;
+    this.yaw = 0;
+    this.vy = 0;
+    this.vx = 0; this.vz = 0;
+    this.health = MAX_HEALTH;
+    this.armor = 0;
+    this.stamina = MAX_STAMINA;
+    this.exhausted = false;
+    this.alive = true;
+    this.crouch = false;
+    this.sprinting = false;
+    this.grounded = true;
+    this.aiming = false;
+    this.inVehicle = null;
+    this.speedNow = 0;
+    this.lastDamageT = -99;
+    this.stepAcc = 0;
+    this.energyBuff = 0;
+    this.anim = { attack: -1, attackKind: 'punch', recoil: 0 };
+    this.deathT = 0;
+    this.sidewalkY = 0;
+  }
+
+  get pos() {
+    return { x: this.x, y: this.y, z: this.z };
+  }
+
+  teleport(x, z, yaw = this.yaw, y = 0) {
+    this.x = x; this.z = z; this.y = y; this.yaw = yaw;
+    this.vy = 0;
+    this.sidewalkY = this.game.layout.groundY(x, z);
+    this.body.setTranslation({ x, y: y + CENTER_Y + 0.05, z }, true);
+    this.game.physics.world.propagateModifiedBodyPositionsToColliders?.();
+    this.model.group.position.set(x, y + this.sidewalkY, z);
+    this.model.group.rotation.y = yaw;
+  }
+
+  revive() {
+    this.alive = true;
+    this.health = MAX_HEALTH;
+    this.stamina = MAX_STAMINA;
+    this.deathT = 0;
+    this.exhausted = false;
+    this.model.group.rotation.x = 0;
+  }
+
+  takeDamage(amount, source = null) {
+    if (!this.alive || amount <= 0) return;
+    const g = this.game;
+    if (g.state === 'cutscene') return;
+    this.lastDamageT = g.time;
+    let a = amount;
+    if (this.armor > 0) {
+      const absorbed = Math.min(this.armor, a * 0.7);
+      this.armor -= absorbed;
+      a -= absorbed;
+    }
+    this.health -= a;
+    g.hud?.flashDamage(Math.min(1, amount / 25));
+    g.audio.hurt();
+    if (this.health <= 0) {
+      this.health = 0;
+      this.die(source);
+    }
+  }
+
+  heal(n) {
+    this.health = clamp(this.health + n, 0, MAX_HEALTH);
+  }
+
+  die(source) {
+    if (!this.alive) return;
+    this.alive = false;
+    if (this.inVehicle) this.game.vehicles.ejectPlayer(this.inVehicle, true);
+    this.game.onPlayerDied(source);
+  }
+
+  setVisible(v) {
+    this.model.group.visible = v;
+  }
+
+  /** Per-frame update while on foot. */
+  update(dt, ctl) {
+    const g = this.game;
+    const m = this.model;
+    if (!this.alive) {
+      this.deathT += dt;
+      m.update(dt, { dead: true });
+      m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
+      return;
+    }
+    // ---- intent --------------------------------------------------------------
+    let ix = 0, iz = 0;
+    if (ctl) {
+      ix = (ctl.right ? 1 : 0) - (ctl.left ? 1 : 0);
+      iz = (ctl.fwd ? 1 : 0) - (ctl.back ? 1 : 0);
+    }
+    const hasMove = ix !== 0 || iz !== 0;
+    const camYaw = g.cam.yaw;
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    const rx = -fz, rz = fx;
+    let dx = fx * iz + rx * ix, dz = fz * iz + rz * ix;
+    const dl = Math.hypot(dx, dz);
+    if (dl > 0) { dx /= dl; dz /= dl; }
+
+    if (ctl?.crouchToggle) this.crouch = !this.crouch;
+    this.aiming = !!ctl?.aim && !this.inVehicle && g.combat.currentWeapon.type === 'ranged';
+    const wantSprint = ctl?.sprint && hasMove && !this.crouch && !this.exhausted && !this.aiming;
+    this.sprinting = !!wantSprint && this.stamina > 0;
+    let speed = 5.2;
+    if (ctl?.walk) speed = 2.4;
+    if (this.crouch) speed = 2.2;
+    if (this.aiming) speed = Math.min(speed, 3.2);
+    if (this.sprinting) speed = 8.6;
+    if (this.energyBuff > 0) { speed *= 1.18; this.energyBuff -= dt; }
+    if (g.layout.inWater(this.x, this.z)) speed *= 0.55;
+    if (!hasMove) speed = 0;
+
+    // stamina
+    if (this.sprinting) {
+      this.stamina -= 20 * dt;
+      if (this.stamina <= 0) { this.stamina = 0; this.exhausted = true; }
+    } else {
+      this.stamina = Math.min(MAX_STAMINA, this.stamina + (hasMove ? 12 : 22) * dt);
+      if (this.exhausted && this.stamina > 25) this.exhausted = false;
+    }
+
+    // accelerate towards target velocity
+    const accel = this.grounded ? 22 : 6;
+    this.vx = damp(this.vx, dx * speed, accel * 0.5, dt);
+    this.vz = damp(this.vz, dz * speed, accel * 0.5, dt);
+
+    // jump
+    if (ctl?.jump && this.grounded && this.stamina >= 8 && !this.crouch) {
+      this.vy = 8.0;
+      this.stamina -= 8;
+      this.grounded = false;
+      g.audio.jump();
+    }
+    this.vy -= 24 * dt;
+    if (this.vy < -40) this.vy = -40;
+
+    // collide & move
+    const desired = { x: this.vx * dt, y: this.vy * dt, z: this.vz * dt };
+    this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR);
+    const mv = this.ctl.computedMovement();
+    this.grounded = this.ctl.computedGrounded();
+    if (this.grounded && this.vy < 0) this.vy = 0;
+    if (mv.y > desired.y + 0.0001 && this.vy > 0 && mv.y < desired.y * 0.5) this.vy = 0; // head bump
+    const t = this.body.translation();
+    const nx = t.x + mv.x, ny = t.y + mv.y, nz = t.z + mv.z;
+    this.body.setTranslation({ x: nx, y: ny, z: nz }, true);
+    g.physics.world.propagateModifiedBodyPositionsToColliders?.();
+    this.x = nx; this.z = nz; this.y = Math.max(0, ny - CENTER_Y - 0.05);
+    this.speedNow = Math.hypot(mv.x, mv.z) / Math.max(dt, 0.0001);
+
+    // facing
+    const firing = this.anim.attack >= 0 || this.aiming || ctl?.fire;
+    if (firing) this.yaw = dampAngle(this.yaw, camYaw, 18, dt);
+    else if (dl > 0 && this.speedNow > 0.4) this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 12, dt);
+
+    // footsteps
+    this.stepAcc += this.speedNow * dt;
+    const stride = this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
+    if (this.stepAcc > stride && this.grounded) {
+      this.stepAcc = 0;
+      g.audio.footstep(this.sprinting ? 1 : 0.6);
+    }
+
+    // regen health slowly
+    if (g.time - this.lastDamageT > 12 && this.health < 35) this.health = Math.min(35, this.health + 1.0 * dt);
+
+    // visual (align smoothly with real sidewalk curb height, boardwalk, piers, and lots)
+    const onSide = g.layout.groundY(this.x, this.z);
+    this.sidewalkY = damp(this.sidewalkY, onSide, 20, dt);
+    m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
+    m.group.rotation.y = this.yaw;
+    const ranged = g.combat.currentWeapon.type === 'ranged';
+    m.update(dt, {
+      speed: this.speedNow, air: !this.grounded, crouch: this.crouch, aim: this.aiming || (ranged && this.anim.attack >= 0),
+      sprint: this.sprinting, attack: this.anim.attack, attackKind: this.anim.attackKind, recoil: this.anim.recoil,
+    });
+    void angleDiff;
+  }
+
+  enterVehicle(v) {
+    this.inVehicle = v;
+    this.body.setEnabled(false);
+    this.crouch = false;
+    this.aiming = false;
+    if (v.typeId === 'motorcycle') {
+      this.model.group.visible = true;
+      this.model.group.position.set(0, 0, -0.25);
+      this.model.group.rotation.set(0, 0, 0);
+      v.tilt.add(this.model.group);
+      this.model.group.position.y = 0.05;
+      this.model.setWeapon('none');
+    } else {
+      this.model.group.visible = false;
+    }
+  }
+
+  exitVehicle(x, z, yaw) {
+    const v = this.inVehicle;
+    this.inVehicle = null;
+    this.game.scene.add(this.model.group);
+    this.model.group.visible = true;
+    this.model.group.rotation.set(0, yaw, 0);
+    this.body.setEnabled(true);
+    this.vx = this.vz = 0;
+    this.teleport(x, z, yaw, 0);
+    void v;
+  }
+
+  /** While driving, the player follows the car (for AI targeting, minimap…). */
+  followVehicle(dt) {
+    const v = this.inVehicle;
+    if (!v) return;
+    this.x = v.x; this.z = v.z; this.y = 0;
+    this.speedNow = Math.abs(v.speed);
+    if (v.typeId === 'motorcycle') {
+      this.model.update(dt, { ride: true, speed: 0 });
+    }
+    this.stamina = Math.min(MAX_STAMINA, this.stamina + 20 * dt);
+  }
+}

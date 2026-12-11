@@ -1,0 +1,303 @@
+import { Vehicle } from '../vehicles/Vehicle.js';
+import { TRAFFIC_TYPES, VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
+import { DIRS } from '../world/CityLayout.js';
+import { settings } from '../core/Settings.js';
+import { clamp, dist2, pick, rand, angleDiff, wrapAngle } from '../utils/math.js';
+import * as THREE from 'three';
+
+const POOL = 22;
+const SPAWN_MIN = 70, SPAWN_MAX = 150, DESPAWN = 190;
+const STOP_BACK = 6.9;
+const _frustum = new THREE.Frustum();
+const _pv = new THREE.Matrix4();
+const _sph = new THREE.Sphere();
+const _v3 = new THREE.Vector3();
+
+/** Lane-following traffic that obeys traffic lights and avoids obstacles. */
+export class TrafficManager {
+  constructor(game) {
+    this.game = game;
+    this.pool = [];
+    this.maintainT = 0;
+    this.honkT = 0;
+  }
+
+  init() {
+    for (let i = 0; i < POOL; i++) {
+      const t = pick(TRAFFIC_TYPES);
+      const v = new Vehicle(this.game, t, pick(VEHICLE_TYPES[t].colors), 'traffic');
+      v.pooled = true;
+      v.setKinematic(true);
+      v.setActive(false);
+      this.game.vehicles.list.push(v);
+      this.pool.push(v);
+    }
+  }
+
+  get targetCount() {
+    return Math.round(10 * settings.get('trafficDensity') * settings.preset.maxTraffic);
+  }
+
+  inView(x, z) {
+    const cam = this.game.camera;
+    _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_pv);
+    _sph.set(_v3.set(x, 1, z), 4);
+    return _frustum.intersectsSphere(_sph);
+  }
+
+  isAiDriven(v) {
+    return v.role === 'traffic' && v.kinematic && v.aiData && !v.aiData.disabled && v.driver === 'npc';
+  }
+
+  /** Put a pooled vehicle on a lane segment. */
+  spawn(v, initial = false) {
+    const g = this.game, lay = g.layout;
+    const px = g.player.x, pz = g.player.z;
+    for (let tries = 0; tries < 16; tries++) {
+      const n = pick(lay.nodes);
+      const d = Math.floor(Math.random() * 4);
+      const m = lay.neighbor(n, d);
+      if (!m) continue;
+      const A = lay.exitPoint(n, d), B = lay.entryPoint(m, d);
+      const t = rand(0.1, 0.85);
+      const x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t;
+      const d2 = dist2(x, z, px, pz);
+      if (d2 < SPAWN_MIN * SPAWN_MIN * (initial ? 0.25 : 1) || d2 > SPAWN_MAX * SPAWN_MAX) continue;
+      if (!initial && this.inView(x, z)) continue;
+      // lane free?
+      let blocked = false;
+      for (const o of g.vehicles.list) {
+        if (o !== v && o.active && dist2(o.x, o.z, x, z) < 100) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      v.setActive(true);
+      v.resetState();
+      v.setKinematic(true);
+      v.driver = 'npc';
+      v.stolen = false;
+      v.place(x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
+      const hw = n.highway && d % 2 === 1;
+      v.aiData = {
+        mode: 'lane', node: m, d, path: null, pi: 0, disabled: false, disabledT: 0,
+        cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
+        panic: 0, blockedT: 0, ghost: 0, honkCd: rand(0, 4),
+      };
+      v.speed = v.aiData.cruise * 0.7;
+      return true;
+    }
+    return false;
+  }
+
+  update(dt) {
+    const g = this.game;
+    const px = g.player.x, pz = g.player.z;
+    this.maintainT -= dt;
+    if (this.maintainT <= 0) {
+      this.maintainT = 0.5;
+      let active = 0;
+      for (const v of this.pool) {
+        if (!v.active) continue;
+        // recycle stolen/disabled vehicles when abandoned
+        if (v.stolen && v.driver === null && dist2(v.x, v.z, px, pz) > 130 * 130 && !this.inView(v.x, v.z)) {
+          this.recycle(v);
+          continue;
+        }
+        if (v.stolen) continue;
+        const d2 = dist2(v.x, v.z, px, pz);
+        if (d2 > DESPAWN * DESPAWN || (d2 > 110 * 110 && !this.inView(v.x, v.z) && v.aiData?.disabled && v.driver === null)) {
+          if (!this.inView(v.x, v.z) || d2 > (DESPAWN + 80) ** 2) { this.recycle(v); continue; }
+        }
+        active++;
+      }
+      if (active < this.targetCount) {
+        const free = this.pool.find((v) => !v.active);
+        if (free) this.spawn(free);
+      } else if (active > this.targetCount + 2) {
+        let w = null, wd = 0;
+        for (const v of this.pool) {
+          if (!v.active || v.stolen || v.driver === 'player') continue;
+          const d2 = dist2(v.x, v.z, px, pz);
+          if (d2 > wd && !this.inView(v.x, v.z)) { wd = d2; w = v; }
+        }
+        if (w) this.recycle(w);
+      }
+    }
+    for (const v of this.pool) {
+      if (!v.active || !v.aiData) continue;
+      if (this.isAiDriven(v)) this._think(v, dt);
+      else if (v.aiData.disabled) this._disabled(v, dt);
+    }
+  }
+
+  recycle(v) {
+    if (v.driver === 'player') return;
+    v.setActive(false);
+    v.stolen = false;
+    v.aiData = null;
+    v.setKinematic(true);
+    v.resetState();
+    v.body.setLinearDamping(0.2);
+  }
+
+  fixedStep(dt) {
+    for (const v of this.pool) {
+      if (v.active && v.kinematic) v.kinematicStep(dt);
+    }
+  }
+
+  /** Player or police rammed us: become a dynamic wreck-able vehicle. */
+  knock(v, other) {
+    if (!v.aiData || v.aiData.disabled) return;
+    v.aiData.disabled = true;
+    v.aiData.disabledT = 0;
+    v.setKinematic(false);
+    v.controls.throttle = 0; v.controls.brake = 0.4; v.controls.steer = 0;
+    const g = this.game;
+    g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1);
+    if (other && other.driver === 'player') g.police.reportCrime('hit_vehicle', v.x, v.z);
+  }
+
+  _disabled(v, dt) {
+    const a = v.aiData;
+    a.disabledT += dt;
+    if (v.driver === 'npc' && a.disabledT > 3.2) {
+      // driver bails out
+      const g = this.game;
+      const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+      g.peds.spawnFleeing(v.x + cy * 1.7, v.z - sy * 1.7, g.player.x, g.player.z);
+      v.driver = null;
+    }
+  }
+
+  _lightState(lay, node, d, time) {
+    return lay.lightState(node, d % 2, time);
+  }
+
+  _think(v, dt) {
+    const g = this.game, lay = g.layout;
+    const a = v.aiData;
+    const time = g.worldTime;
+    const T = v.type;
+    a.honkCd -= dt;
+    if (a.panic > 0) a.panic -= dt;
+    if (a.ghost > 0) a.ghost -= dt;
+
+    // collision with dynamic bodies -> knocked
+    for (const o of g.vehicles.list) {
+      if (o === v || !o.active || o.kinematic || o.wrecked) continue;
+      const dx = o.x - v.x, dz = o.z - v.z;
+      if (dx * dx + dz * dz > 64) continue;
+      const rel = Math.hypot(o.vx - v.vx, o.vz - v.vz);
+      if (v.distTo(o.x, o.z) < o.type.size[1] * 0.5 + 0.7 && (rel > 2.2 || Math.abs(o.speed) > 3)) {
+        this.knock(v, o);
+        return;
+      }
+    }
+
+    // --- steering target and light/obstacle limits -----------------------------------------
+    const [dx, dz] = DIRS[a.d];
+    let tx, tz;
+    let limit = a.cruise * (a.panic > 0 ? 1.35 : 1);
+    if (a.mode === 'lane') {
+      const B = lay.entryPoint(a.node, a.d);
+      const along = (B.x - v.x) * dx + (B.z - v.z) * dz;
+      if (a.d % 2 === 0) { tx = v.x + dx * 10; tz = B.z; } else { tx = B.x; tz = v.z + dz * 10; }
+      // traffic light stop
+      const stopDist = along - STOP_BACK;
+      const st = this._lightState(lay, a.node, a.d, time);
+      if (st !== 0 && stopDist > -1.0) {
+        const sp = Math.abs(v.speed);
+        const canClear = st === 1 && stopDist < (sp * sp) / (2 * 5.5) * 0.9;
+        if (!canClear) limit = Math.min(limit, Math.sqrt(2 * 5 * Math.max(0, stopDist - 0.2)) );
+      }
+      if (along <= 0.4) {
+        // enter the intersection
+        const n = a.node;
+        const opts = [];
+        for (let k = 0; k < 4; k++) {
+          if (k === (a.d + 2) % 4) continue;
+          if (!lay.neighbor(n, k)) continue;
+          opts.push({ k, w: k === a.d ? 0.55 : 0.225 });
+        }
+        let r = Math.random() * opts.reduce((s, o) => s + o.w, 0);
+        let pick_ = opts[0];
+        for (const o of opts) { r -= o.w; if (r <= 0) { pick_ = o; break; } }
+        a.dout = pick_.k;
+        a.path = lay.turnPath(n, a.d, a.dout, 5);
+        a.pi = 1;
+        a.mode = 'turn';
+      }
+    }
+    if (a.mode === 'turn') {
+      const p = a.path[a.pi];
+      tx = p.x; tz = p.z;
+      if (a.d !== a.dout) limit = Math.min(limit, 7);
+      if (Math.hypot(tx - v.x, tz - v.z) < 2.4) {
+        a.pi++;
+        if (a.pi >= a.path.length) {
+          a.node = lay.neighbor(a.node, a.dout);
+          a.d = a.dout;
+          a.mode = 'lane';
+          a.path = null;
+          if (!a.node) { this.recycle(v); return; }
+          const [ndx, ndz] = DIRS[a.d];
+          tx = v.x + ndx * 10; tz = v.z + ndz * 10;
+          const B = lay.entryPoint(a.node, a.d);
+          if (a.d % 2 === 0) tz = B.z; else tx = B.x;
+        }
+      }
+    }
+
+    // --- obstacle avoidance -----------------------------------------------------------------------
+    const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    let gap = Infinity, blocker = null;
+    const halfW = T.size[0] / 2, halfL = T.size[1] / 2;
+    if (a.ghost <= 0) {
+      for (const o of g.vehicles.list) {
+        if (o === v || !o.active) continue;
+        const ox = o.x - v.x, oz = o.z - v.z;
+        if (ox * ox + oz * oz > 900) continue;
+        const f = ox * sy + oz * cy, r = -ox * cy + oz * sy;
+        if (f <= 0 || f > 32) continue;
+        const ohw = o.type.size[0] / 2;
+        // oncoming/crossing cars matter only if they are laterally close
+        if (Math.abs(r) < halfW + ohw + 0.15) {
+          const gp = f - halfL - o.type.size[1] / 2;
+          if (gp < gap) { gap = gp; blocker = o; }
+        }
+      }
+      const checkPed = (px, pz) => {
+        const ox = px - v.x, oz = pz - v.z;
+        const f = ox * sy + oz * cy, r = -ox * cy + oz * sy;
+        if (f > 0 && f < 14 && Math.abs(r) < halfW + 0.7) {
+          const gp = f - halfL - 0.3;
+          if (gp < gap) { gap = gp; blocker = null; }
+        }
+      };
+      for (const p of g.peds.pool) if (p.active && p.alive) checkPed(p.x, p.z);
+      if (!g.player.inVehicle) checkPed(g.player.x, g.player.z);
+    }
+    if (gap < Infinity) limit = Math.min(limit, Math.sqrt(2 * 7 * Math.max(0, gap - 3.2)));
+
+    // stuck logic
+    if (Math.abs(v.speed) < 0.4 && limit < 0.5) {
+      a.blockedT += dt;
+      if (a.blockedT > 3 && blocker && blocker.driver === 'player' && a.honkCd <= 0) {
+        a.honkCd = 3.5;
+        g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1);
+      }
+      if (a.blockedT > 14) { a.ghost = 6; a.blockedT = 0; }
+    } else a.blockedT = Math.max(0, a.blockedT - dt);
+
+    // --- speed & steering ---------------------------------------------------------------------------------
+    const acc = limit > v.speed ? 3.6 : 11;
+    v.speed += clamp(limit - v.speed, -acc * dt, acc * dt);
+    if (v.speed < 0.02 && limit < 0.05) v.speed = 0;
+    const want = Math.atan2(tx - v.x, tz - v.z);
+    const diff = angleDiff(v.yaw, want);
+    const rate = clamp(Math.abs(v.speed) * 0.35, 0.3, 2.6);
+    v.yaw = wrapAngle(v.yaw + clamp(diff, -rate * dt, rate * dt));
+    v.controls.steer = clamp(diff * 1.5, -1, 1);
+  }
+}

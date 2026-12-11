@@ -1,1 +1,126 @@
-# Lite-City
+# LITE CITY — a lightweight browser open-world action game
+
+A fully playable, GTA-inspired (but 100 % original) 3D open-world prototype that runs in the browser — including on low-spec
+machines without a dedicated GPU. Built with **Three.js**, **Rapier.js** (physics), **Vite**, plain JavaScript, `LocalStorage`
+and the **Web Audio API**. There is no backend and no external asset download: every model, texture and sound is generated
+procedurally at runtime.
+
+## Quick start
+
+```bash
+npm install
+npm run dev        # development server  -> http://localhost:5173
+npm run build      # production bundle   -> dist/
+npm run preview    # serve the production build locally
+```
+
+Requirements: Node.js 18+ and a browser with WebGL (Chrome, Edge, Firefox, Safari). The production build is a static
+site (`base: './'`), so the `dist/` folder can be uploaded to any static host (GitHub Pages, Netlify, S3, itch.io, …).
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W A S D` | Move / drive |
+| Mouse (or arrow keys) | Camera |
+| `Shift` | Sprint (uses stamina) |
+| `Space` | Jump · handbrake in a vehicle |
+| `C` / `Alt` | Crouch / walk slowly |
+| `F` | Enter / exit vehicle (hijack NPC cars) |
+| `E` | Interact — shops and mission starts |
+| `Left Mouse` / `Right Mouse` | Attack / aim |
+| `R` | Reload |
+| `Tab` (or `1`-`5`, mouse wheel) | Weapon selection |
+| `H` | Horn |
+| `Q` | Radio on / next station / off |
+| `M` | World map (click to set a waypoint) |
+| `Esc` | Pause menu |
+
+The browser releases the mouse when you press `Esc`, which opens the pause menu. Click the game (or press *Resume*)
+to capture the mouse again. If pointer lock is unavailable the game falls back to free-look mouse movement and the
+arrow keys always rotate the camera.
+
+## What is in the game
+
+* **City** – 6 × 6 block procedural city across five distinct districts (**Midtown** downtown, **Oakwood** residential,
+  **Eastside Industrial**, **Bayside Harbor** waterfront, and **Eastway** highway), encircled by distant coastal hills and
+  background skyline. Features PBR asphalt roads with macro-variation, lane arrows, crosswalks, manholes, and 14 cm granite
+  curbs; modular buildings (plinth bases, recessed normal-mapped windows with per-window randomized night lighting, belt
+  courses, parapets, cornices, balconies, AC units, rooftop HVAC/water towers, storefronts with awnings and a shared sign
+  atlas); instanced street furniture (hydrants, bins, benches, bus stops, signs, barriers, fences, dumpsters, containers,
+  billboards, power lines) plus a small pool of real night streetlights; alpha-tested wind-swaying trees, palms, bushes,
+  and near-player grass tufts; and a waterfront with boardwalk, twin piers, lighthouse, moored bobbing boats, wet sand,
+  and dual-normal-map Fresnel/foam ocean water.
+* **Player** – walk, run, sprint, jump, crouch, stamina, health & armor, procedural animation, third-person camera with
+  collision, aim mode, vehicle entry/exit.
+* **Vehicles** – sedan, sports car, police cruiser, pickup truck and motorcycle. Arcade physics on top of Rapier rigid
+  bodies: acceleration, braking, reverse, steering, handbrake drifting, collision damage, smoke/fire/explosions,
+  speedometer, horn, engine sound, headlights, radio.
+* **AI** – pedestrians walk sidewalks, wait for lights and cross; they flee from gunfire/explosions/traffic, some fight back.
+  Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
+  is spawned/despawned around the player and pooled.
+* **Combat** – fists, bat, pistol, SMG and shotgun with ammo, reloading, spread, recoil and hit-scan damage.
+* **Wanted system** – 5 stars. Witnessed crimes raise your level; police investigate, pursue, deploy more cars and SWAT
+  officers at higher levels. Break line-of-sight long enough and the stars drop. Getting arrested or killed respawns you
+  at the police station / hospital with a fee.
+* **Missions** – Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
+  collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
+  challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.
+* **Economy** – cash, mission rewards, vehicles (buy/repair/sell/recover), healing, armor, weapons, ammunition and
+  clothing customisation. Progress is saved to `localStorage` (autosave every 45 s, on shops/missions, and manually from
+  the pause menu).
+* **Environment** – day/night cycle with procedural sky gradient dome, dynamic sun & moon, stars, clouds, horizon-matched fog, PMREM sky image-based lighting (`IBL`), streetlights, lit windows, vehicle headlights, dynamic rain with wet-weather grip, and procedural ambience (birds, crickets, rain, city hum, sirens).
+
+## Performance design
+
+* Procedural city merged into one geometry per city block (frustum + distance culled); trees are instanced per block,
+  streetlights/traffic-light lamps/glow pools are instanced globally.
+* Shared materials, tiny power-of-two canvas textures with mip-maps (no big texture downloads), vertex-coloured low-poly
+  characters and vehicles (≈6 draw calls each), cached ref-counted vehicle geometry that is disposed when unused.
+* **Colour & shading** – linear lighting with `SRGBColorSpace` output, `ACESFilmicToneMapping` with time-of-day exposure adaptation, PBR `MeshStandardMaterial` surfaces, and clearcoat `MeshPhysicalMaterial` car paint on High.
+* **Tiered shadows & post-FX** – contact blob shadows (`Low`), texel-snapped `1024×1024` directional shadow map (`Medium`), and 3-cascade `CSM` (`High`). Post-processing (`UnrealBloomPass`, time-of-day colour grading, vignette, `OutputPass`, and optional 4× MSAA) runs only on `High`.
+* **Quality tiers & Auto benchmark** – on first launch (`settings.fresh`), a ~3 s frame-time benchmark picks `Low`, `Medium`, or `High` automatically (or re-run via *Auto* in Settings). A frame-time EMA dynamic-resolution governor adjusts internal render scale (`55%–100%`) when frame time drifts past the tier target.
+
+| Tier | Res scale | Draw dist | Shadows | IBL | Post-FX | Ped / Traffic mult | Particles |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Low** | 70% | 140 m | Off (contact blobs) | Off | Off | 70% / 70% | 40% |
+| **Medium** | 90% | 220 m | `1024` shadow map | On | Off | 100% / 100% | 70% |
+| **High** | 100% | 340 m | 3-cascade `CSM` | On | Bloom + Grade | 100% / 100% | 100% |
+
+## Project structure
+
+```
+src/
+  main.js              entry point
+  core/                Game loop, input, settings, assets (procedural textures/materials), particles
+  physics/             Rapier world wrapper (fixed step, rays, character controller)
+  world/               city layout + builder, landmarks, environment, markers, pickups
+  player/              character model/animation, on-foot controller, third-person camera
+  vehicles/            vehicle types/models, arcade vehicle physics, manager (enter/exit)
+  ai/                  pedestrians (sidewalk rings, crossing, reactions) and lane traffic
+  combat/              weapons + melee/hit-scan combat
+  police/              wanted level, police cars, foot officers
+  missions/            mission definitions and runtime
+  economy/             wallet, inventory, shops, clothing, save system
+  audio/               Web Audio synth: sfx, engine, ambience, radio
+  ui/                  HUD, minimap/world map, menus, shop UI
+  utils/               math, geometry builder, pools, dispose helpers
+styles/                main.css, menu.css, hud.css
+public/assets/         models/ textures/ sounds/ (reserved for optional external assets)
+```
+
+### About assets
+
+Everything is generated in code, so `public/assets/*` is intentionally empty. If you want to extend the game with
+compressed textures (KTX2/Basis), glTF models or audio samples, drop them there and load them asynchronously from
+`core/Assets.js` — the asset pipeline is already asynchronous with a progress bar.
+
+## Debugging
+
+The running game is exposed as `window.__game` (e.g. `__game.player`, `__game.police.setWanted(3)`,
+`__game.economy.add(5000)`, `__game.env.setTime(22)` — which also schedules an immediate IBL refresh while exposure adapts). The FPS / frame-time readout (`FPS · ms · %`) can be toggled in *Settings → Graphics*.
+
+## Legal
+
+All assets, names and code are original. This project is not affiliated with or derived from Rockstar Games or any of its
+properties.

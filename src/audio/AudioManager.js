@@ -308,28 +308,63 @@ export class AudioManager {
 
   // ---- ambience ---------------------------------------------------------------------------------------
   /** Called every frame with environment state. */
-  updateAmbient(dt, { rain, night, trafficNear, speed }) {
+  updateAmbient(dt, { rain, storm = 0, night, trafficNear, speed, wanted = 0 }) {
     if (!this.ok) return;
     const t = this.ctx.currentTime;
-    this.rainGain.gain.setTargetAtTime(rain * 0.22, t, 0.5);
+    this.rainGain.gain.setTargetAtTime(rain * (0.2 + storm * 0.14), t, 0.5);
     this.trafficGain.gain.setTargetAtTime(clamp(trafficNear, 0, 1) * 0.18, t, 0.3);
     this.cityGain.gain.setTargetAtTime(0.09 + 0.06 * (1 - night), t, 1);
     this.ambT -= dt;
     if (this.ambT <= 0) {
-      this.ambT = 0.5 + Math.random() * 2.5;
+      this.ambT = 0.8 + Math.random() * 2.8;
       if (rain < 0.3) {
         if (night < 0.5) {
-          // birdsong
+          // birdsong / waterfront gulls
           const f = 2200 + Math.random() * 1800;
           for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) {
             this._tone(f, 0.08, { type: 'sine', gain: 0.025, f1: f * (0.8 + Math.random() * 0.6), delay: i * 0.11, dest: this.amb });
           }
         } else {
           for (let i = 0; i < 4; i++) this._tone(4300, 0.05, { type: 'sine', gain: 0.012, delay: i * 0.09, dest: this.amb });
+          // Occasional distant ambient city siren across town at night (when not actively chased)
+          if (wanted === 0 && Math.random() < 0.16) this.distantSiren();
         }
       }
     }
     void speed;
+  }
+
+  /** Synthesized distant rolling thunder delayed after lightning. */
+  thunder(dist = 400) {
+    if (!this.ok) return;
+    const att = clamp(1 - dist / 1200, 0.22, 1);
+    // Sharp initial crack (stronger when close)
+    if (att > 0.55) {
+      this._noise(0.32, { type: 'bandpass', f0: 520, f1: 120, q: 0.7, gain: 0.34 * att, dest: this.amb });
+    }
+    // Deep rolling sub-bass rumble layers
+    this._noise(2.4, { type: 'lowpass', f0: 145, f1: 52, gain: 0.42 * att, dest: this.amb });
+    this._noise(1.8, { type: 'lowpass', f0: 180, f1: 60, gain: 0.28 * att, delay: 0.55, dest: this.amb });
+    this._tone(58, 1.4, { type: 'sine', f1: 34, gain: 0.18 * att, dest: this.amb });
+  }
+
+  /** Faint far-off city police siren wail for night atmosphere. */
+  distantSiren() {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'triangle';
+    f.type = 'lowpass'; f.frequency.value = 1100;
+    o.frequency.setValueAtTime(520, t);
+    o.frequency.linearRampToValueAtTime(840, t + 0.9);
+    o.frequency.linearRampToValueAtTime(520, t + 1.8);
+    o.frequency.linearRampToValueAtTime(820, t + 2.7);
+    o.frequency.linearRampToValueAtTime(500, t + 3.6);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.022, t + 0.8);
+    g.gain.linearRampToValueAtTime(0.0001, t + 3.7);
+    o.connect(f); f.connect(g); g.connect(this.amb);
+    o.start(t); o.stop(t + 3.8);
   }
 
   /** dist < 0 => no siren. */

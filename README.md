@@ -74,7 +74,7 @@ arrow keys always rotate the camera.
 * **Economy** – cash, mission rewards, vehicles (buy/repair/sell/recover), healing, armor, weapons, ammunition and
   clothing customisation. Progress is saved to `localStorage` (autosave every 45 s, on shops/missions, and manually from
   the pause menu).
-* **Environment** – day/night cycle with procedural sky gradient dome, dynamic sun & moon, stars, clouds, horizon-matched fog, PMREM sky image-based lighting (`IBL`), streetlights, lit windows, vehicle headlights, dynamic rain with wet-weather grip, and procedural ambience (birds, crickets, rain, city hum, sirens).
+* **Environment & Ambient Life** – smooth day/night cycle with golden hour, blue hour, and night colour grading; procedural sky gradient dome, dynamic sun & moon, stars, clouds, horizon-matched fog, PMREM sky image-based lighting (`IBL`); 5 smooth weather states (**Clear**, **Overcast**, **Light Rain**, **Storm** with sky/world lightning flashes & distance-delayed thunder, and **Fog**); instanced wind-slanted rain streaks and ground rain splashes; wet PBR road & sidewalk shaders with darkened albedo, lowered roughness, and noise-masked rippling puddles; night emissive neon storefront & landmark accents, volumetric additive streetlight cones, wet-road light pooling, lit windows, and vehicle headlights; plus ambient flocking birds, wind-rippling landmark flags, rising downtown/industrial steam vents, and distant night sirens.
 
 ## Performance design
 
@@ -123,7 +123,7 @@ compressed textures (KTX2/Basis), glTF models or audio samples, drop them there 
 ## Debugging
 
 The running game is exposed as `window.__game` (e.g. `__game.player`, `__game.police.setWanted(3)`,
-`__game.economy.add(5000)`, `__game.env.setTime(22)` — which also schedules an immediate IBL refresh while exposure adapts). The FPS / frame-time readout (`FPS · ms · %`) can be toggled in *Settings → Graphics*.
+`__game.economy.add(5000)`, `__game.env.setTime(18.5, true)`, `__game.env.setWeather('storm', true)`, `__game.env.triggerLightning()`). The FPS / frame-time readout (`FPS · ms · %`) can be toggled in *Settings → Graphics*.
 
 ## Legal
 

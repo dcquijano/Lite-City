@@ -119,6 +119,7 @@ export class Assets {
       uShoreZ: { value: 268 },
       uSkyCol: { value: new THREE.Color(0x9ac6ee) },
       uRainF: { value: 0 },
+      uWetF: { value: 0 },
     };
     this._disposables = [];
   }
@@ -614,6 +615,28 @@ export class Assets {
     ctx.fill();
     this.tex.beam = toTexture(c, { repeat: false, mip: false });
 
+    // ---- Volumetric streetlight cone gradient (top bright -> bottom feathered fade) ----
+    [c, ctx] = canvas(64, 128);
+    g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, 'rgba(255,232,175,0.68)');
+    g.addColorStop(0.28, 'rgba(255,222,155,0.28)');
+    g.addColorStop(0.75, 'rgba(255,212,140,0.06)');
+    g.addColorStop(1, 'rgba(255,210,140,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 128);
+    this.tex.lightCone = toTexture(c, { repeat: false, mip: false });
+
+    // ---- Rain splash ring sprite (64x64) ----
+    [c, ctx] = canvas(64, 64);
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.strokeStyle = 'rgba(215,232,250,0.88)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(32, 32, 22, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(215,232,250,0.38)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(32, 32, 12, 0, Math.PI * 2); ctx.stroke();
+    this.tex.splash = toTexture(c, { repeat: false, mip: false });
+
     // ---- Cracked car windshield texture (256x256) ----
     [c, ctx] = canvas(256, 256);
     ctx.fillStyle = '#141f2c';
@@ -707,20 +730,25 @@ export class Assets {
     m.vertexFlat = std({ vertexColors: true, flatShading: true, roughness: 0.9 });
     m.basic = new THREE.MeshBasicMaterial({ vertexColors: true });
 
-    // ---- Roads: PBR asphalt + large-scale world variation ----
+    // ---- Roads: PBR asphalt + macro variation + wet darkening + noise-mask puddles ----
     m.road = std({
       map: this.tex.asphalt, vertexColors: true,
       roughness: 1, roughnessMap: this.tex.asphaltRough,
       normalMap: this.tex.asphaltNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+      envMapIntensity: 1.45,
     });
     patchMaterial(m.road, 'asphaltMacro', (shader) => {
       shader.uniforms.uRainF = U.uRainF;
+      shader.uniforms.uWetF = U.uWetF;
+      shader.uniforms.uTime = U.uTime;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
           uniform float uRainF;
+          uniform float uWetF;
+          uniform float uTime;
           varying vec3 vRoadWPos;
           float roadN(vec2 p) {
             vec2 i = floor(p), f = fract(p);
@@ -730,13 +758,29 @@ export class Assets {
             float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
             float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }
+          float roadPuddle(vec2 xz) {
+            float n = roadN(xz * 0.13) * 0.65 + roadN(xz * 0.34 + 3.7) * 0.35;
+            return smoothstep(0.53, 0.69, n) * uWetF;
           }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float rn = roadN(vRoadWPos.xz * 0.045) * 0.65 + roadN(vRoadWPos.xz * 0.15) * 0.35;
-          diffuseColor.rgb *= mix(0.84, 1.12, rn) * mix(1.0, 0.68, uRainF);`)
+          float pud = roadPuddle(vRoadWPos.xz);
+          float wetDark = mix(1.0, 0.56, uWetF) * mix(1.0, 0.72, pud);
+          diffuseColor.rgb *= mix(0.84, 1.12, rn) * wetDark;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           float rn2 = roadN(vRoadWPos.xz * 0.08 + 7.3);
-          roughnessFactor = clamp(roughnessFactor + (rn2 - 0.5) * 0.14 - uRainF * 0.45, 0.16, 1.0);`);
+          float pudR = roadPuddle(vRoadWPos.xz);
+          float baseR = clamp(roughnessFactor + (rn2 - 0.5) * 0.14 - uWetF * 0.52, 0.22, 1.0);
+          roughnessFactor = mix(baseR, 0.045, pudR);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          float pudN = roadPuddle(vRoadWPos.xz);
+          if (pudN > 0.05) {
+            // Smooth mirror normal inside puddles + subtle animated raindrop ripples
+            vec3 flatN = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+            float rip = sin(length(fract(vRoadWPos.xz * 0.85) - 0.5) * 28.0 - uTime * 9.0) * 0.025 * uRainF;
+            normal = normalize(mix(normal, flatN + vec3(rip, 0.0, rip), pudN * 0.88));
+          }`);
     });
 
     m.paint = std({ vertexColors: true, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -751,6 +795,31 @@ export class Assets {
       map: this.tex.pavement, vertexColors: true,
       roughness: 1, roughnessMap: this.tex.pavementRough,
       normalMap: this.tex.pavementNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+      envMapIntensity: 1.25,
+    });
+    patchMaterial(m.pavement, 'pavementWet', (shader) => {
+      shader.uniforms.uWetF = U.uWetF;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vPavWPos;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPavWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform float uWetF;
+          varying vec3 vPavWPos;
+          float pavN(vec2 p) {
+            vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+            float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+            float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float pp = smoothstep(0.6, 0.78, pavN(vPavWPos.xz * 0.16)) * uWetF;
+          diffuseColor.rgb *= mix(1.0, 0.68, uWetF) * mix(1.0, 0.78, pp);`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          float ppR = smoothstep(0.6, 0.78, pavN(vPavWPos.xz * 0.16)) * uWetF;
+          roughnessFactor = mix(clamp(roughnessFactor - uWetF * 0.45, 0.28, 1.0), 0.06, ppR);`);
     });
     m.wood = std({ map: this.tex.wood, vertexColors: true, roughness: 0.85 });
     m.carGlass = new THREE.MeshStandardMaterial({
@@ -840,6 +909,56 @@ export class Assets {
     // ---- Power line material ----
     m.wire = new THREE.LineBasicMaterial({ color: 0x1e2126 });
 
+    // ---- Emissive neon tubes/signs (bloom cleanly on High, vibrant on Low/Medium) ----
+    m.neon = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+
+    // ---- Volumetric streetlight & headlight cones (soft Fresnel-faded additive shafts) ----
+    const makeConeMat = (hex) => new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide, fog: false,
+      uniforms: {
+        uColor: { value: new THREE.Color(hex) },
+        uOpacity: { value: 0 },
+        uMaxDist: { value: 110 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vView;
+        varying float vDist;
+        void main() {
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            vN = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+          #else
+            vN = normalize(normalMatrix * normal);
+          #endif
+          vView = -mv.xyz;
+          vDist = length(mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uMaxDist;
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vView;
+        varying float vDist;
+        void main() {
+          float fres = pow(abs(dot(normalize(vN), normalize(vView))), 1.15);
+          float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.45) * smoothstep(1.0, 0.88, vUv.y);
+          float distFade = 1.0 - smoothstep(uMaxDist * 0.45, uMaxDist, vDist);
+          float a = uOpacity * fres * axial * distFade;
+          if (a < 0.002) discard;
+          gl_FragColor = vec4(uColor, a);
+        }`,
+    });
+    m.lampCone = makeConeMat(0xffd48a);
+    m.headCone = makeConeMat(0xfff0cc);
+    m.headCone.uniforms.uMaxDist.value = 65;
+
     // ---- Emissive / additive sprites ----
     m.glow = new THREE.MeshBasicMaterial({
       map: this.tex.glow, color: 0xffd9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -871,6 +990,40 @@ export class Assets {
     this.geo.plane = new THREE.PlaneGeometry(1, 1);
     this.geo.plane.rotateX(-Math.PI / 2);
     this.geo.quad = new THREE.PlaneGeometry(1, 1);
+
+    // Volumetric forward headlight cones (single + twin merged, tip at origin -> +z slightly pitched down)
+    const mkCone = (r0, r1, len, dx = 0) => {
+      const g = new THREE.CylinderGeometry(r0, r1, len, 10, 1, true);
+      g.translate(0, -len * 0.5, 0);
+      g.rotateX(-Math.PI / 2 + 0.11);
+      if (dx) g.translate(dx, 0, 0);
+      return g;
+    };
+    this.geo.bikeCone = mkCone(0.09, 0.78, 5.8, 0);
+    // Merge left & right headlight cones into 1 draw call per car
+    const cL = mkCone(0.11, 0.88, 6.2, -0.60);
+    const cR = mkCone(0.11, 0.88, 6.2, 0.60);
+    const pL = cL.attributes.position.array, pR = cR.attributes.position.array;
+    const nL = cL.attributes.normal.array, nR = cR.attributes.normal.array;
+    const uL = cL.attributes.uv.array, uR = cR.attributes.uv.array;
+    const iL = cL.index.array, iR = cR.index.array;
+    const vCount = pL.length / 3;
+    const pos = new Float32Array(pL.length + pR.length);
+    pos.set(pL, 0); pos.set(pR, pL.length);
+    const nrm = new Float32Array(nL.length + nR.length);
+    nrm.set(nL, 0); nrm.set(nR, nL.length);
+    const uv = new Float32Array(uL.length + uR.length);
+    uv.set(uL, 0); uv.set(uR, uL.length);
+    const idx = new Uint16Array(iL.length + iR.length);
+    idx.set(iL, 0);
+    for (let k = 0; k < iR.length; k++) idx[iL.length + k] = iR[k] + vCount;
+    const hc = new THREE.BufferGeometry();
+    hc.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    hc.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    hc.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    hc.setIndex(new THREE.BufferAttribute(idx, 1));
+    cL.dispose(); cR.dispose();
+    this.geo.headCone = hc;
   }
 
   dispose() {

@@ -93,22 +93,32 @@ export class RenderPipeline {
     this.composer.setSize(window.innerWidth, window.innerHeight);
   }
 
-  /** Time-of-day driven grade and bloom strength. */
+  /** Time-of-day and weather driven colour grading, vignette, and bloom strength. */
   updateGrade() {
     if (!this.composer) return;
     const env = this.game.env;
-    const e = env.sunElev;
-    const gold = Math.exp(-Math.pow((e - 0.04) / 0.16, 2)); // golden / blue hour weight
-    const night = env.nightF;
-    const rain = env.rainF;
+    const gold = env.goldF || 0;
+    const blue = env.blueF || 0;
+    const night = env.nightF || 0;
+    const ov = env.overcastF || 0;
+    const rain = env.rainF || 0;
+    const storm = env.stormF || 0;
+    const fog = env.fogF || 0;
+    const flash = env.lightningF || 0;
+
     const tint = this.grade.uniforms.uTint.value;
-    // warm at golden hour, cool at night, slightly desaturated in rain
-    tint.set(1 + 0.07 * gold - 0.10 * night, 1 - 0.01 * gold - 0.02 * night, 1 - 0.09 * gold + 0.12 * night);
-    this.grade.uniforms.uSat.value = (1.06 + 0.08 * gold - 0.18 * night) * (1 - 0.22 * rain);
-    this.grade.uniforms.uContrast.value = 1.05 + 0.04 * (1 - night);
-    this.grade.uniforms.uVig.value = 0.3 + 0.25 * night;
-    this.bloom.strength = 0.12 + 0.16 * env.lampF + 0.08 * gold;
-    void smoothstep; void clamp;
+    // Golden hour warmth, blue hour indigo, night cool cast, stormy slate, and lightning lift
+    const r = 1 + 0.10 * gold - 0.08 * blue - 0.09 * night - 0.04 * storm + 0.06 * flash;
+    const g = 1 + 0.01 * gold - 0.02 * blue - 0.02 * night - 0.02 * storm + 0.08 * flash;
+    const b = 1 - 0.11 * gold + 0.13 * blue + 0.11 * night + 0.05 * storm + 0.03 * fog + 0.12 * flash;
+    tint.set(r, g, b);
+
+    const sat = (1.06 + 0.11 * gold - 0.06 * blue - 0.17 * night) * (1 - 0.12 * ov - 0.16 * rain - 0.14 * fog);
+    this.grade.uniforms.uSat.value = clamp(sat, 0.58, 1.24);
+    this.grade.uniforms.uContrast.value = 1.05 + 0.04 * (1 - night) + 0.03 * blue - 0.08 * fog + 0.04 * storm;
+    this.grade.uniforms.uVig.value = clamp(0.28 + 0.24 * night + 0.10 * storm + 0.06 * blue - 0.18 * flash, 0.15, 0.62);
+    this.bloom.strength = 0.12 + 0.20 * env.lampF + 0.10 * gold + 0.05 * blue + 0.22 * flash;
+    void smoothstep;
   }
 
   render(dt) {

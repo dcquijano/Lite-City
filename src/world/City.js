@@ -73,7 +73,7 @@ export class City {
     const { layout } = this;
     const ctxG = {
       D: new GeoBuilder(), F: new GeoBuilder(), P: new GeoBuilder(), A: new GeoBuilder(), G: new GeoBuilder(),
-      W: new GeoBuilder(), S: new GeoBuilder(), signs: [],
+      W: new GeoBuilder(), S: new GeoBuilder(), N: new GeoBuilder(), signs: [],
       col: (x, y, z, hx, hy, hz) => this.physics.addStaticBox(x, y, z, hx, hy, hz, null, true),
     };
 
@@ -308,7 +308,7 @@ export class City {
     const { assets } = this;
     const F = new GeoBuilder();
     const D = new GeoBuilder();
-    const ctxB = { D, S: ctxG.S };
+    const ctxB = { D, S: ctxG.S, N: ctxG.N };
     for (const bd of b.buildings) {
       const opt = { facade: true, uo: bd.uo, top: bd.roof };
       if (bd.gable) {
@@ -487,7 +487,7 @@ export class City {
     hb.box(1.72, 6.95, 0, 0.64, 0.08, 0.28, 0xffffff, { bottom: true });
     const headGeo = hb.build();
 
-    const poles = [], glows = [];
+    const poles = [], glows = [], cones = [];
     for (const l of layout.lamps) {
       const th = Math.atan2(-l.dz, l.dx);
       const sy = l.highway ? 1.25 : 1.0;
@@ -498,12 +498,24 @@ export class City {
       _o.scale.set(l.highway ? 16 : 13, 1, l.highway ? 16 : 13);
       _o.updateMatrix();
       glows.push(_o.matrix.clone());
+      // Volumetric light cone suspended directly under the lamp head
+      const ch = l.highway ? 8.3 : 6.7;
+      _o.position.set(l.x + l.dx * 1.72, gy + ch * 0.52, l.z + l.dz * 1.72);
+      _o.rotation.set(0, 0, 0);
+      _o.scale.set(l.highway ? 1.2 : 1, ch, l.highway ? 1.2 : 1);
+      _o.updateMatrix();
+      cones.push(_o.matrix.clone());
     }
     const poleMesh = instanced(poleGeo, M.vertex, poles);
     const headMesh = instanced(headGeo, M.lampHead, poles);
     const glowMesh = instanced(assets.geo.plane, M.glow, glows);
-    for (const m of [poleMesh, headMesh, glowMesh]) if (m) this.root.add(m);
+    const coneGeo = new THREE.CylinderGeometry(0.28, 3.3, 1, 9, 1, true);
+    const coneMesh = instanced(coneGeo, M.lampCone, cones);
+    for (const m of [poleMesh, headMesh, glowMesh, coneMesh]) if (m) this.root.add(m);
     if (glowMesh) glowMesh.renderOrder = 2;
+    if (coneMesh) { coneMesh.renderOrder = 3; coneMesh.visible = false; }
+    this.lampConeMesh = coneMesh;
+    this.glowMesh = glowMesh;
 
     const addProp = (geo, mats, cols = null) => {
       const m = instanced(geo, M.vertex, mats, cols);
@@ -843,6 +855,8 @@ export class City {
     this._mesh(ctx.W, M.wood, 'wood', { receive: true });
     this._mesh(ctx.D, M.vertex, 'specials', { cast: true, receive: true });
     this._mesh(ctx.S, M.signAtlas, 'signAtlas', {});
+    this.neonMesh = this._mesh(ctx.N, M.neon, 'neon', {});
+    if (this.neonMesh) this.neonMesh.visible = false;
 
     // Landmark signs
     for (const s of ctx.signs) {
@@ -892,16 +906,31 @@ export class City {
       if (vis && c.dec) c.dec.visible = d2 < detailDist2;
     }
 
-    // Shared world shader uniforms (wind sway, water scrolling, rain wetness)
+    // Shared world shader uniforms (wind sway, water scrolling, rain wetness, puddles)
     const U = this.assets.uniforms;
     const env = this.game.env;
     U.uTime.value = time;
     if (env) {
-      U.uWind.value = 0.8 + env.rainF * 1.4;
+      U.uWind.value = 0.8 + env.rainF * 1.4 + (env.stormF || 0) * 1.2;
       U.uLampF.value = env.lampF;
       U.uRainF.value = env.rainF;
+      U.uWetF.value = env.wetF ?? env.rainF;
       if (this.scene.fog) U.uSkyCol.value.copy(this.scene.fog.color);
       this.assets.mat.signAtlas.emissiveIntensity = 0.14 + env.lampF * 0.72;
+      if (this.neonMesh) {
+        const showNeon = env.lampF > 0.12;
+        this.neonMesh.visible = showNeon;
+        if (showNeon) this.assets.mat.neon.color.setScalar(0.55 + env.lampF * 1.45);
+      }
+      if (this.lampConeMesh) {
+        const darkF = 1 - env.dayF * 0.85;
+        const coneAlpha = env.lampF * darkF * (0.34 + (env.fogF || 0) * 0.16 + env.rainF * 0.16);
+        const showCone = coneAlpha > 0.03 && settings.get('quality') !== 'low';
+        this.lampConeMesh.visible = showCone;
+        if (showCone) {
+          this.assets.mat.lampCone.uniforms.uOpacity.value = THREE.MathUtils.clamp(coneAlpha, 0, 0.52);
+        }
+      }
     }
 
     // Gentle boat bobbing on ocean waves (only when near waterfront)

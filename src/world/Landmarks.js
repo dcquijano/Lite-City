@@ -63,7 +63,7 @@ function addHvac(D, x, y, z, w, d) {
 }
 
 export function decorateBuilding(ctx, b) {
-  const { D, S } = ctx;
+  const { D, S, N } = ctx;
   const top = b.h + b.y0;
   const baseY = b.y0 === 0 ? CURB_H : b.y0;
   const fz = b.z + b.d / 2;
@@ -103,6 +103,28 @@ export function decorateBuilding(ctx, b) {
         const signW = Math.min(sw * 0.68, 6.2), signH = 1.15;
         D.box(b.x, baseY + 3.25, fz + 0.14, signW + 0.22, signH + 0.18, 0.2, 0x242830);
         addAtlasQuad(S, b.x, baseY + 3.25 + signH / 2 + 0.09, fz + 0.26, signW, signH, 0, b.signIdx);
+        // Emissive neon storefront tube accents + vertical street marquee (visible from every avenue direction)
+        if (N && (b.district === 'downtown' || b.district === 'harbor')) {
+          const neonCols = [0x38e4ff, 0xff54a8, 0xffca48, 0x4cff9e, 0xff7040];
+          const nc = neonCols[b.signIdx % neonCols.length];
+          const nc2 = neonCols[(b.signIdx + 2) % neonCols.length];
+          N.box(b.x, baseY + 3.16, fz + 0.30, signW + 0.3, 0.13, 0.08, nc);
+          N.box(b.x, baseY + 3.25 + signH + 0.20, fz + 0.30, signW + 0.3, 0.13, 0.08, nc);
+          // Side & north street-facing cornice neon accents so avenues glow from every angle
+          N.box(b.x, baseY + 3.35, bz - 0.16, Math.min(b.w * 0.55, 7.5), 0.14, 0.09, nc2);
+          N.box(b.x - b.w / 2 - 0.16, baseY + 3.35, b.z, 0.09, 0.14, Math.min(b.d * 0.45, 7.0), nc);
+          if (b.h >= 6.4) {
+            // Projecting vertical neon blade signs on both side-street faces
+            for (const sgn of [-1, 1]) {
+              const bx = b.x + sgn * (b.w / 2 + 0.24);
+              D.box(bx, baseY + 3.5, b.z, 0.26, 3.8, 0.68, 0x20242c);
+              N.box(bx + 0.15, baseY + 3.6, b.z, 0.08, 3.5, 0.14, sgn > 0 ? nc : nc2);
+              N.box(bx - 0.15, baseY + 3.6, b.z, 0.08, 3.5, 0.14, sgn > 0 ? nc : nc2);
+              N.box(bx, baseY + 3.6, b.z + 0.36, 0.14, 3.5, 0.08, sgn > 0 ? nc : nc2);
+              N.box(bx, baseY + 3.6, b.z - 0.36, 0.14, 3.5, 0.08, sgn > 0 ? nc : nc2);
+            }
+          }
+        }
       } else if (b.y0 === 0 && b.kind !== 'tower') {
         door(D, b.x, fz, 2.4, 2.55, 1, 0x222d38, baseY);
         D.box(b.x, baseY + 2.65, fz + 0.65, 3.6, 0.2, 1.3, 0x4b515a); // entry canopy
@@ -213,7 +235,7 @@ export function decorateBuilding(ctx, b) {
 }
 
 export function decorateSpecials(ctx, layout) {
-  const { D, P, A, G, F } = ctx;
+  const { D, P, A, G, F, N } = ctx;
   const S = layout.specials;
 
   // ---- garage ------------------------------------------------------------
@@ -258,6 +280,11 @@ export function decorateSpecials(ctx, layout) {
     door(D, b.x, fz, 4, 2.9, 1, 0x7fb4c9, CURB_H);
     D.box(b.x, b.h, b.z, b.w + 0.5, 0.5, b.d + 0.5, 0xd24a4a);
     sign(ctx, '+ HOSPITAL', b.x, 8.5, fz + 0.3, 12, 2.8, 0, '#ffffff', '#d11f1f', '#d11f1f');
+    if (N) {
+      // Glowing red hospital beacon cross on upper facade
+      N.box(b.x, 14.2, fz + 0.15, 0.65, 3.0, 0.12, 0xff2828);
+      N.box(b.x, 15.38, fz + 0.15, 3.0, 0.65, 0.12, 0xff2828);
+    }
     h.helipad = { x: w2.x, z: w2.z, y: w2.h };
     D.box(w2.x, w2.h, w2.z, 9, 0.12, 9, 0x3b3f46);
     D.box(w2.x - 2, w2.h + 0.12, w2.z, 1, 0.05, 5, 0xffffff);
@@ -274,6 +301,10 @@ export function decorateSpecials(ctx, layout) {
     D.box(c.x, c.h, c.z, c.w, 0.6, c.d, 0xe8e8e8);
     D.box(c.x, c.h + 0.1, c.z - c.d / 2, c.w, 0.6, 0.3, 0xd33030);
     D.box(c.x, c.h + 0.1, c.z + c.d / 2, c.w, 0.6, 0.3, 0xd33030);
+    if (N) {
+      N.box(c.x, c.h + 0.05, c.z + c.d / 2 + 0.18, c.w - 0.6, 0.12, 0.08, 0xff4538);
+      N.box(c.x, c.h + 0.05, c.z - c.d / 2 - 0.18, c.w - 0.6, 0.12, 0.08, 0xff4538);
+    }
     for (const [dx, dz] of [[-8, -4], [8, -4], [-8, 4], [8, 4]]) {
       D.box(c.x + dx, 0.085, c.z + dz, 0.5, c.h, 0.5, 0xcfcfcf);
       ctx.col(c.x + dx, c.h / 2, c.z + dz, 0.3, c.h / 2, 0.3);
@@ -306,6 +337,11 @@ export function decorateSpecials(ctx, layout) {
     D.box(b.x, b.h, b.z, b.w + 0.4, 0.5, b.d + 0.4, col);
     sign(ctx, key === 'clothes' ? 'URBAN THREADS' : 'GUN & AMMO', b.x, 5.1, fz + 0.3, 12, 2.2,
       0, key === 'clothes' ? '#3a0f27' : '#1f2a12', '#ffffff', key === 'clothes' ? '#ff5fb0' : '#a9d34a');
+    if (N) {
+      const nc = key === 'clothes' ? 0xff4ea8 : 0xa6e038;
+      N.box(b.x, 6.26, fz + 0.32, 12.2, 0.1, 0.08, nc);
+      N.box(b.x, 3.92, fz + 0.32, 12.2, 0.1, 0.08, nc);
+    }
   }
 
   // ---- parking lot -------------------------------------------------------

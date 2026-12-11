@@ -164,6 +164,14 @@ export class Vehicle {
     this.beam.visible = false;
     this.beam.renderOrder = 2;
     this.group.add(this.beam);
+
+    // Subtle volumetric forward headlight cones at night / rain / fog (Medium & High)
+    const coneGeo = typeId === 'motorcycle' ? game.assets.geo.bikeCone : game.assets.geo.headCone;
+    this.headCone = new THREE.Mesh(coneGeo, M.headCone);
+    this.headCone.position.set(0, typeId === 'pickup' ? 0.82 : typeId === 'motorcycle' ? 0.80 : 0.62, T.size[1] * 0.51);
+    this.headCone.visible = false;
+    this.headCone.renderOrder = 3;
+    this.tilt.add(this.headCone);
     game.scene.add(this.group);
 
     // Physics
@@ -542,6 +550,9 @@ export class Vehicle {
     this.lightsOn = lit;
     const realSpotOnPlayer = this.driver === 'player' && settings.get('quality') !== 'low';
     this.beam.visible = lit && !realSpotOnPlayer && d2 < 90 * 90;
+    if (this.headCone) {
+      this.headCone.visible = lit && settings.get('quality') !== 'low' && (this.driver === 'player' || d2 < 55 * 55);
+    }
 
     if (this.siren && !this.wrecked) {
       const ph = Math.floor(g.time * 7.5) % 2;

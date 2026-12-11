@@ -91,6 +91,18 @@ export class Particles {
     this.emit(x, y, z, vx + (Math.random() - 0.5) * 0.35, 0.35 + Math.random() * 0.3, vz + (Math.random() - 0.5) * 0.35,
       0.45 + Math.random() * 0.25, 0.16, 0.62, 0x7b7f86, 0xa5aab0, 0.24, 0.2, 1.6);
   }
+  steam(x, y, z, wind = 0.6, intensity = 1) {
+    this.emit(
+      x + (Math.random() - 0.5) * 0.28, y, z + (Math.random() - 0.5) * 0.28,
+      wind * (0.45 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.3,
+      1.15 + Math.random() * 0.65,
+      (Math.random() - 0.5) * 0.35,
+      1.7 + Math.random() * 1.1,
+      0.34, 1.85 + intensity * 0.55,
+      0xdce4ec, 0xb8c4d0,
+      Math.min(0.42, 0.24 * intensity), 0.15, 0.55,
+    );
+  }
   waterSplash(x, y, z, intensity = 1) {
     const n = Math.max(2, Math.round(5 * intensity));
     for (let k = 0; k < n; k++) {

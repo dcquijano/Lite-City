@@ -10,6 +10,7 @@ import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { CityLayout } from '../world/CityLayout.js';
 import { City } from '../world/City.js';
 import { Environment } from '../world/Environment.js';
+import { AmbientLife } from '../world/AmbientLife.js';
 import { ShadowRig } from '../world/ShadowRig.js';
 import { MarkerManager } from '../world/Markers.js';
 import { PickupManager } from '../world/Pickups.js';
@@ -113,6 +114,7 @@ export class Game {
     this.pipeline = new RenderPipeline(this);
     this.fx = new Particles(this.scene);
     this.effects = new WorldEffects(this);
+    this.ambient = new AmbientLife(this);
     this.markers = new MarkerManager(this);
     this.pickups = new PickupManager(this);
     this.cam = new ThirdPersonCamera(this, this.camera);
@@ -828,6 +830,7 @@ export class Game {
     const focus = st === 'menu' ? { x: 0, z: 20 } : player;
     this.env.update(dt, this.camera, focus);
     this.city.update(dt, this.camera.position, this.time);
+    this.ambient.update(dt, this.camera.position, this.time);
 
     // --- audio ambience
     if (st === 'playing' || st === 'menu' || st === 'dead') {
@@ -837,7 +840,10 @@ export class Game {
         const d = Math.hypot(v.x - this.camera.position.x, v.z - this.camera.position.z);
         trafficNear = Math.max(trafficNear, clamp(1 - d / 60, 0, 1) * clamp(Math.abs(v.speed) / 10, 0.3, 1));
       }
-      this.audio.updateAmbient(dt, { rain: this.env.rainF, night: this.env.nightF, trafficNear, speed: 0 });
+      this.audio.updateAmbient(dt, {
+        rain: this.env.rainF, storm: this.env.stormF, night: this.env.nightF,
+        trafficNear, speed: 0, wanted: this.police.wanted,
+      });
       this.audio.updateSiren(st === 'menu' ? -1 : this.police.sirenDist);
     }
 

@@ -1,24 +1,39 @@
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep, damp, rand } from '../utils/math.js';
+import { clamp, lerp, smoothstep, damp, rand, pick } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
 
 const C = (h) => new THREE.Color(h);
 const _c1 = new THREE.Color(), _c2 = new THREE.Color(), _c3 = new THREE.Color(), _c4 = new THREE.Color();
+const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler();
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
- * Sky palette keyframes by sun elevation (sin of solar altitude).
- * zen = zenith, mid = mid-sky, hor = horizon (also used as fog colour so
- * distant geometry fades into exactly the sky colour).
+ * Sky palette keyframes by sun elevation (sin of solar altitude):
+ * deep night -> blue hour -> golden hour -> morning -> midday.
  */
 const SKY_KEYS = [
-  { e: -0.3, zen: C(0x01030a), mid: C(0x040814), hor: C(0x0a1222), sun: C(0xffffff), expo: 1.9 },
-  { e: -0.1, zen: C(0x0a1636), mid: C(0x1b2d52), hor: C(0x34456a), sun: C(0xff9a60), expo: 1.45 },
-  { e: 0.03, zen: C(0x28487c), mid: C(0x7488ae), hor: C(0xf0a15a), sun: C(0xffa760), expo: 1.05 },
-  { e: 0.16, zen: C(0x2b5fb0), mid: C(0x7aa8dc), hor: C(0xd6d9d2), sun: C(0xffd9a8), expo: 0.9 },
-  { e: 0.45, zen: C(0x2461b9), mid: C(0x6aa2e0), hor: C(0xbad6f0), sun: C(0xfff1dc), expo: 0.8 },
+  { e: -0.35, zen: C(0x01030a), mid: C(0x040814), hor: C(0x0a1324), sun: C(0xffffff), expo: 1.88 },
+  { e: -0.14, zen: C(0x061028), mid: C(0x122246), hor: C(0x28395e), sun: C(0xff8e54), expo: 1.56 },
+  { e: -0.05, zen: C(0x132752), mid: C(0x2c4678), hor: C(0x6e688c), sun: C(0xff9658), expo: 1.28 }, // blue hour
+  { e: 0.035, zen: C(0x284a82), mid: C(0x7c8cb2), hor: C(0xf59d52), sun: C(0xffa458), expo: 1.04 }, // golden hour
+  { e: 0.16, zen: C(0x2b60b2), mid: C(0x7aa9de), hor: C(0xd9dcd4), sun: C(0xffdbb0), expo: 0.90 },
+  { e: 0.45, zen: C(0x2461b9), mid: C(0x6aa2e0), hor: C(0xbad6f0), sun: C(0xfff1dc), expo: 0.80 },
   { e: 1.0, zen: C(0x1f58b0), mid: C(0x649cdc), hor: C(0xb2d0ee), sun: C(0xfff4e6), expo: 0.76 },
 ];
-const OVERCAST = { zen: C(0x59616d), mid: C(0x8a929c), hor: C(0xaab1ba) };
+
+/** Five smooth weather profiles. */
+export const WEATHER_STATES = {
+  clear:    { overcast: 0.0,  rain: 0.0,  storm: 0.0, fog: 0.0 },
+  overcast: { overcast: 0.82, rain: 0.0,  storm: 0.0, fog: 0.16 },
+  rain:     { overcast: 0.88, rain: 0.58, storm: 0.0, fog: 0.28 },
+  storm:    { overcast: 1.0,  rain: 1.0,  storm: 1.0, fog: 0.42 },
+  fog:      { overcast: 0.65, rain: 0.0,  storm: 0.0, fog: 1.0 },
+};
+const WEATHER_POOL = ['clear', 'clear', 'clear', 'overcast', 'overcast', 'rain', 'fog', 'storm'];
+
+const OVERCAST = { zen: C(0x525a66), mid: C(0x828a94), hor: C(0xa4acb6) };
+const STORM_SKY = { zen: C(0x242a34), mid: C(0x3f4754), hor: C(0x5b6470) };
+const FOG_SKY = { zen: C(0x8e9ca8), mid: C(0xb2bec8), hor: C(0xc8d2da) };
 const GROUND = C(0x2e3326);
 
 const SKY_VERT = /* glsl */ `
@@ -29,7 +44,7 @@ void main(){
 }`;
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uZen; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uGround;
-uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uGlow;
+uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uGlow; uniform float uFlash;
 varying vec3 vDir;
 void main(){
   vec3 d = normalize(vDir);
@@ -45,35 +60,51 @@ void main(){
   float s = max(dot(d, uSunDir), 0.0);
   float glow = pow(s, 5.0) * 0.20 + pow(s, 48.0) * 0.45 + pow(s, 1400.0) * 14.0;
   col += uSunCol * glow * uGlow * (h > -0.02 ? 1.0 : 0.0);
+  // Storm lightning sky flash
+  col += vec3(0.72, 0.84, 1.05) * uFlash * (0.45 + 0.55 * smoothstep(0.0, 0.55, h));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+
+/** Instanced tapered rain streak shader (camera-wrapped volume, zero CPU per-frame cost). */
 const RAIN_VERT = /* glsl */ `
-uniform vec3 uCam; uniform float uTime; attribute float aTail;
+attribute vec3 aOffset;
+attribute float aSpeed;
+uniform vec3 uCam;
+uniform float uTime;
+uniform float uWind;
+varying float vUvY;
 void main(){
-  vec3 p = position;
-  p.y = mod(p.y - uTime * 24.0, 30.0);
-  p.x += uTime * 2.5;
-  vec3 base = uCam + vec3(-30.0, -14.0, -30.0);
+  vUvY = uv.y;
+  vec3 p = aOffset;
+  float fall = uTime * (22.0 + aSpeed * 9.0);
+  p.y = mod(p.y - fall, 28.0);
+  p.x += uTime * (2.0 + uWind * 2.4);
+  vec3 base = uCam + vec3(-26.0, -10.0, -26.0);
   vec3 w;
-  w.x = base.x + mod(p.x - base.x, 60.0);
-  w.z = base.z + mod(p.z - base.z, 60.0);
+  w.x = base.x + mod(p.x - base.x, 52.0);
+  w.z = base.z + mod(p.z - base.z, 52.0);
   w.y = base.y + p.y;
-  w.y += aTail * 0.8; w.x -= aTail * 0.14;
-  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  // Billboard horizontally around camera & slant with wind
+  vec2 toCam = normalize(uCam.xz - w.xz + vec2(0.0001));
+  vec3 right = vec3(-toCam.y, 0.0, toCam.x);
+  float slant = 0.12 + uWind * 0.14;
+  vec3 local = right * (position.x * 0.022) + vec3(-slant, 1.0, -slant * 0.35) * (position.y * (0.72 + aSpeed * 0.45));
+  gl_Position = projectionMatrix * viewMatrix * vec4(w + local, 1.0);
 }`;
 const RAIN_FRAG = /* glsl */ `
 uniform float uOpacity;
+varying float vUvY;
 void main(){
-  gl_FragColor = vec4(0.78, 0.84, 0.95, 0.38 * uOpacity);
+  float taper = smoothstep(0.0, 0.25, vUvY) * smoothstep(1.0, 0.35, vUvY);
+  gl_FragColor = vec4(0.8, 0.86, 0.96, 0.44 * uOpacity * taper);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
 const lerpColor = (out, a, b, t) => out.copy(a).lerp(b, t);
 
-/** Piece-wise sample of the sky keyframes at sun elevation e. */
 function sampleSky(e, out) {
   let i = 0;
   while (i < SKY_KEYS.length - 2 && e > SKY_KEYS[i + 1].e) i++;
@@ -88,10 +119,13 @@ function sampleSky(e, out) {
 }
 const _sky = { zen: new THREE.Color(), mid: new THREE.Color(), hor: new THREE.Color(), sun: new THREE.Color(), expo: 1 };
 
+const MAX_RAIN = 1400;
+const MAX_SPLASH = 110;
+
 /**
- * Day/night cycle, procedural sky dome, image-based lighting (PMREM),
- * exposure, fog, clouds, stars and rain. Lighting for the sun/moon is
- * delegated to ShadowRig (single map / cascades / blob shadows).
+ * Day/night cycle (golden hour, blue hour, night), 5 smooth weather states
+ * (clear, overcast, light rain, storm with lightning & delayed thunder, fog),
+ * instanced rain streaks & ground splashes, PMREM IBL, clouds, stars, and wetness.
  */
 export class Environment {
   constructor(game) {
@@ -101,9 +135,24 @@ export class Environment {
     this.nightF = 0;
     this.lampF = 0;
     this.dayF = 1;
+    this.goldF = 0;
+    this.blueF = 0;
+
+    // Weather state & smooth transition weights
+    this.weatherState = 'clear';
+    this.overcastF = 0;
     this.rainF = 0;
+    this.stormF = 0;
+    this.fogF = 0;
+    this.wetF = 0; // lags rain so roads dry slowly after rain stops
     this.rainTarget = 0;
-    this.weatherTimer = rand(60, 150);
+    this.weatherTimer = rand(60, 140);
+
+    // Storm lightning & delayed thunder
+    this.lightningF = 0;
+    this.lightningTimer = rand(5, 14);
+    this.thunderQueue = []; // { delay, dist }
+
     this.sunElev = 1;
     this.envTime = -99;
     this.envReal = 0;
@@ -119,13 +168,13 @@ export class Environment {
     this.scene.add(this.hemi, this.sun, this.sun.target);
     this.scene.fog = new THREE.Fog(0xbddcf5, 60, 220);
 
-    // sky dome
+    // Sky dome
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
         uZen: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
         uGround: { value: GROUND.clone() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-        uSunCol: { value: new THREE.Color() }, uGlow: { value: 1 },
+        uSunCol: { value: new THREE.Color() }, uGlow: { value: 1 }, uFlash: { value: 0 },
       },
     });
     this.skyGeo = new THREE.SphereGeometry(450, 24, 14);
@@ -134,14 +183,14 @@ export class Environment {
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
 
-    // PMREM environment (refreshed every few seconds of game time)
+    // PMREM environment scene
     this.envScene = new THREE.Scene();
     this.envSky = new THREE.Mesh(this.skyGeo, this.skyMat);
     this.envScene.add(this.envSky);
     this.pmrem = null;
 
-    // stars
-    const N = 520;
+    // Stars
+    const N = 560;
     const sp = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2;
@@ -157,79 +206,128 @@ export class Environment {
     this.stars.frustumCulled = false;
     this.scene.add(this.stars);
 
-    // moon
+    // Moon
     const glow = game.assets.tex.glow;
     this.moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xdfe8ff, fog: false, depthWrite: false, transparent: true }));
     this.moonSprite.scale.set(46, 46, 1);
     this.moonSprite.renderOrder = -9;
     this.scene.add(this.moonSprite);
 
-    // clouds
+    // Cloud layers
     this.clouds = [];
     this.cloudMat = new THREE.SpriteMaterial({ map: game.assets.tex.cloud, color: 0xffffff, fog: false, depthWrite: false, transparent: true, opacity: 0.85 });
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       const s = new THREE.Sprite(this.cloudMat);
-      const sz = rand(120, 230);
-      s.scale.set(sz, sz * 0.38, 1);
+      const sz = rand(120, 240);
+      s.scale.set(sz, sz * 0.36, 1);
       s.renderOrder = -8;
       this.scene.add(s);
-      this.clouds.push({ s, a: Math.random() * Math.PI * 2, r: rand(250, 420), h: rand(60, 150), v: rand(0.002, 0.006) });
+      this.clouds.push({ s, a: Math.random() * Math.PI * 2, r: rand(240, 420), h: rand(60, 155), v: rand(0.002, 0.006) });
     }
 
-    // rain streaks
-    const RN = 1500;
-    const rp = new Float32Array(RN * 2 * 3), rt = new Float32Array(RN * 2);
-    for (let i = 0; i < RN; i++) {
-      const x = Math.random() * 60, y = Math.random() * 30, z = Math.random() * 60;
-      for (let k = 0; k < 2; k++) {
-        rp[(i * 2 + k) * 3] = x; rp[(i * 2 + k) * 3 + 1] = y; rp[(i * 2 + k) * 3 + 2] = z;
-        rt[i * 2 + k] = k;
-      }
+    // Instanced camera-wrapped rain streaks (1 draw call)
+    const baseQuad = new THREE.PlaneGeometry(1, 1);
+    const rainGeo = new THREE.InstancedBufferGeometry();
+    rainGeo.index = baseQuad.index;
+    rainGeo.attributes.position = baseQuad.attributes.position;
+    rainGeo.attributes.uv = baseQuad.attributes.uv;
+    const offsets = new Float32Array(MAX_RAIN * 3);
+    const speeds = new Float32Array(MAX_RAIN);
+    for (let i = 0; i < MAX_RAIN; i++) {
+      offsets[i * 3] = Math.random() * 52;
+      offsets[i * 3 + 1] = Math.random() * 28;
+      offsets[i * 3 + 2] = Math.random() * 52;
+      speeds[i] = Math.random();
     }
-    const rg = new THREE.BufferGeometry();
-    rg.setAttribute('position', new THREE.BufferAttribute(rp, 3));
-    rg.setAttribute('aTail', new THREE.BufferAttribute(rt, 1));
+    rainGeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 3));
+    rainGeo.setAttribute('aSpeed', new THREE.InstancedBufferAttribute(speeds, 1));
+    rainGeo.instanceCount = MAX_RAIN;
+    this.rainGeo = rainGeo;
     this.rainMat = new THREE.ShaderMaterial({
-      vertexShader: RAIN_VERT, fragmentShader: RAIN_FRAG, transparent: true, depthWrite: false, fog: false,
-      uniforms: { uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uOpacity: { value: 0 } },
+      vertexShader: RAIN_VERT, fragmentShader: RAIN_FRAG, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
+      uniforms: { uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uWind: { value: 0.5 }, uOpacity: { value: 0 } },
     });
-    this.rain = new THREE.LineSegments(rg, this.rainMat);
+    this.rain = new THREE.Mesh(rainGeo, this.rainMat);
     this.rain.frustumCulled = false;
     this.rain.visible = false;
     this.rain.renderOrder = 5;
     this.scene.add(this.rain);
+
+    // Pooled instanced rain ground splashes (1 draw call, active on Medium/High during rain)
+    this.splashMat = new THREE.MeshBasicMaterial({
+      map: game.assets.tex.splash, transparent: true, opacity: 0.65, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    this.splashMesh = new THREE.InstancedMesh(game.assets.geo.plane, this.splashMat, MAX_SPLASH);
+    this.splashMesh.frustumCulled = false;
+    this.splashMesh.visible = false;
+    this.splashMesh.renderOrder = 3;
+    this.splashes = Array.from({ length: MAX_SPLASH }, () => ({ x: 0, y: 0, z: 0, life: 0, maxLife: 0.24 }));
+    this.splashNext = 0;
+    this.splashSpawnAcc = 0;
+    this.scene.add(this.splashMesh);
+
     this.rainClock = 0;
     this.exposure = 1;
   }
 
-  get hourOfDay() {
-    return this.time % 24;
-  }
-  get isNight() {
-    return this.nightF > 0.55;
-  }
+  get hourOfDay() { return this.time % 24; }
+  get isNight() { return this.nightF > 0.55; }
   get clockString() {
     const h = Math.floor(this.hourOfDay), m = Math.floor((this.hourOfDay % 1) * 60);
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
   }
-  setTime(h) {
-    this.time = h;
+
+  setTime(h, instant = false) {
+    this.time = ((h % 24) + 24) % 24;
     this.envTime = -99; // force IBL refresh
+    if (instant) {
+      const a = ((this.time - 6) / 12) * Math.PI;
+      const sky = sampleSky(Math.sin(a), _sky);
+      this.exposure = sky.expo;
+    }
   }
 
-  /** Called when graphics settings change. */
+  /** Set weather state directly: 'clear' | 'overcast' | 'rain' | 'storm' | 'fog' | 'auto'. */
+  setWeather(state, instant = false) {
+    if (state === 'auto') {
+      settings.set('weather', 'auto');
+      return;
+    }
+    if (!WEATHER_STATES[state]) return;
+    this.weatherState = state;
+    settings.set('weather', state);
+    if (instant) {
+      const tgt = WEATHER_STATES[state];
+      this.overcastF = tgt.overcast;
+      this.rainF = tgt.rain;
+      this.stormF = tgt.storm;
+      this.fogF = tgt.fog;
+      this.wetF = tgt.rain > 0 ? Math.max(0.75, tgt.rain) : 0;
+      this.envTime = -99;
+    }
+  }
+
+  triggerLightning() {
+    this.lightningF = 1.0;
+    const dist = rand(180, 950); // metres away -> sound delay dist / 343 s
+    this.thunderQueue.push({ delay: clamp(dist / 343, 0.35, 2.8), dist });
+  }
+
   applyQuality() {
     if (!settings.get('ibl')) {
       this.scene.environment = null;
       if (this.envRT) { this.envRT.dispose(); this.envRT = null; }
     } else this.envTime = -99;
+    const q = settings.get('quality');
+    this.rainGeo.instanceCount = q === 'high' ? MAX_RAIN : q === 'medium' ? 900 : 420;
   }
 
   _refreshEnv(force = false) {
     const g = this.game;
     if (!settings.get('ibl') || !g.renderer) return;
     const high = settings.get('quality') === 'high';
-    const step = high ? 0.12 : 0.3; // game hours between refreshes
+    const step = high ? 0.12 : 0.3;
     const stale = this.envTime < -50 || Math.abs(this.time - this.envTime) > step;
     const nowMs = performance.now();
     if (!force && (!stale || nowMs - this.envReal < 2500)) return;
@@ -242,26 +340,104 @@ export class Environment {
     this.envReal = nowMs;
   }
 
+  _updateSplashes(dt, cp) {
+    const q = settings.get('quality');
+    const limit = q === 'high' ? MAX_SPLASH : q === 'medium' ? 60 : 0;
+    if (limit === 0 || this.rainF < 0.08) {
+      this.splashMesh.visible = false;
+      return;
+    }
+    this.splashMesh.visible = true;
+    this.splashSpawnAcc += dt * (40 + this.rainF * 180) * (limit / MAX_SPLASH);
+    const lay = this.game.layout;
+    while (this.splashSpawnAcc >= 1) {
+      this.splashSpawnAcc -= 1;
+      const sx = cp.x + (Math.random() - 0.5) * 34;
+      const sz = cp.z + (Math.random() - 0.5) * 34;
+      if (lay.insideBuilding(sx, sz, 0.5)) continue;
+      const sp = this.splashes[this.splashNext];
+      this.splashNext = (this.splashNext + 1) % limit;
+      sp.x = sx;
+      sp.z = sz;
+      sp.y = lay.groundY(sx, sz) + 0.03;
+      sp.maxLife = 0.18 + Math.random() * 0.12;
+      sp.life = sp.maxLife;
+    }
+    this.splashMesh.count = limit;
+    for (let i = 0; i < limit; i++) {
+      const sp = this.splashes[i];
+      if (sp.life <= 0) {
+        this.splashMesh.setMatrixAt(i, _zero);
+        continue;
+      }
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        this.splashMesh.setMatrixAt(i, _zero);
+        continue;
+      }
+      const prog = 1 - sp.life / sp.maxLife;
+      const rad = 0.08 + prog * 0.34;
+      _p.set(sp.x, sp.y, sp.z);
+      _q.setFromEuler(_e.set(0, 0, 0));
+      _s.set(rad, 1, rad);
+      _m.compose(_p, _q, _s);
+      this.splashMesh.setMatrixAt(i, _m);
+    }
+    this.splashMesh.instanceMatrix.needsUpdate = true;
+    this.splashMat.opacity = 0.25 + this.rainF * 0.45;
+  }
+
   update(dt, camera, focus) {
     const game = this.game;
-    // advance clock
+    // 1. Advance clock
     this.time = (this.time + dt * (24 / (settings.get('dayLength') * 60))) % 24;
-    // weather
+
+    // 2. Smooth 5-state weather transitions
     const wmode = settings.get('weather');
-    if (wmode === 'clear') this.rainTarget = 0;
-    else if (wmode === 'rain') this.rainTarget = 1;
-    else {
+    if (WEATHER_STATES[wmode]) {
+      this.weatherState = wmode;
+    } else {
       this.weatherTimer -= dt;
       if (this.weatherTimer <= 0) {
-        this.rainTarget = this.rainTarget > 0 ? 0 : Math.random() < 0.35 ? 1 : 0;
-        this.weatherTimer = this.rainTarget ? rand(50, 130) : rand(90, 240);
+        this.weatherState = pick(WEATHER_POOL);
+        this.weatherTimer = this.weatherState === 'storm' ? rand(40, 85) : rand(65, 165);
       }
     }
-    this.rainF = damp(this.rainF, this.rainTarget, 0.35, dt);
-    if (Math.abs(this.rainF - this.rainTarget) < 0.01) this.rainF = this.rainTarget;
-    const rain = this.rainF;
+    const tgt = WEATHER_STATES[this.weatherState] || WEATHER_STATES.clear;
+    this.overcastF = damp(this.overcastF, tgt.overcast, 0.32, dt);
+    this.rainF = damp(this.rainF, tgt.rain, 0.35, dt);
+    this.stormF = damp(this.stormF, tgt.storm, 0.3, dt);
+    this.fogF = damp(this.fogF, tgt.fog, 0.28, dt);
+    this.rainTarget = tgt.rain;
 
-    // sun position
+    // Roads get wet quickly during rain and dry slowly when rain stops
+    const wetTarget = this.rainF > 0.05 ? clamp(this.rainF * 1.35, 0, 1) : 0;
+    this.wetF = damp(this.wetF, wetTarget, wetTarget > this.wetF ? 0.38 : 0.06, dt);
+    const rain = this.rainF, ov = this.overcastF, storm = this.stormF, fog = this.fogF;
+
+    // 3. Storm lightning & delayed thunder queue
+    if (storm > 0.45) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.triggerLightning();
+        this.lightningTimer = rand(5.5, 15.0);
+      }
+    }
+    if (this.lightningF > 0.002) {
+      this.lightningF = Math.max(0, this.lightningF - dt * 4.5);
+      // Secondary micro-flicker pulse
+      if (this.lightningF > 0.42 && this.lightningF < 0.56) this.lightningF += dt * 2.2;
+    } else this.lightningF = 0;
+
+    for (let i = this.thunderQueue.length - 1; i >= 0; i--) {
+      this.thunderQueue[i].delay -= dt;
+      if (this.thunderQueue[i].delay <= 0) {
+        const th = this.thunderQueue.splice(i, 1)[0];
+        game.audio?.thunder?.(th.dist);
+      }
+    }
+
+    // 4. Sun elevation, golden hour, blue hour, night & dusk lamp curve
     const a = ((this.time - 6) / 12) * Math.PI;
     const e = Math.sin(a);
     this.sunElev = e;
@@ -271,90 +447,122 @@ export class Environment {
     const nightW = 1 - smoothstep(-0.18, 0.02, e);
     this.dayF = dayW;
     this.nightF = nightW;
-    // lamps, windows and headlights ease on through dusk
-    const dusk = 1 - smoothstep(-0.13, 0.12, e);
-    this.lampF = clamp(Math.max(dusk, rain * 0.6 * (1 - dayW * 0.4)), 0, 1);
+    this.goldF = Math.exp(-Math.pow((e - 0.04) / 0.13, 2)) * (1 - ov * 0.75);
+    this.blueF = Math.exp(-Math.pow((e + 0.065) / 0.085, 2)) * (1 - storm * 0.5);
+    // Gradual dusk activation for windows, streetlights, neon, and headlights
+    const dusk = 1 - smoothstep(-0.14, 0.14, e);
+    this.lampF = clamp(Math.max(dusk, storm * 0.68 * (1 - dayW * 0.45), rain * 0.35 * (1 - dayW * 0.5)), 0, 1);
 
-    // overcast blend
-    const ov = rain * 0.8;
-    const zen = _c1.copy(sky.zen).lerp(_c3.copy(OVERCAST.zen).multiplyScalar(0.25 + 0.75 * clamp(dayW + 0.25, 0, 1)), ov);
-    const mid = _c2.copy(sky.mid).lerp(_c3.copy(OVERCAST.mid).multiplyScalar(0.2 + 0.8 * clamp(dayW + 0.2, 0, 1)), ov);
-    const hor = _c4.copy(sky.hor).lerp(_c3.copy(OVERCAST.hor).multiplyScalar(0.18 + 0.82 * clamp(dayW + 0.15, 0, 1)), ov);
+    // 5. Weather sky blending (overcast -> storm -> fog) with realistic dark rainy nights
+    const dayLum = lerp(0.055, 1.0, smoothstep(-0.14, 0.25, e));
+    const zen = _c1.copy(sky.zen).lerp(_c3.copy(OVERCAST.zen).multiplyScalar(dayLum), ov * 0.82);
+    const mid = _c2.copy(sky.mid).lerp(_c3.copy(OVERCAST.mid).multiplyScalar(dayLum), ov * 0.82);
+    const hor = _c4.copy(sky.hor).lerp(_c3.copy(OVERCAST.hor).multiplyScalar(dayLum), ov * 0.82);
+    if (storm > 0.02) {
+      zen.lerp(_c3.copy(STORM_SKY.zen).multiplyScalar(dayLum), storm * 0.78);
+      mid.lerp(_c3.copy(STORM_SKY.mid).multiplyScalar(dayLum), storm * 0.75);
+      hor.lerp(_c3.copy(STORM_SKY.hor).multiplyScalar(dayLum), storm * 0.72);
+    }
+    if (fog > 0.02) {
+      const fogLum = lerp(0.065, 1.0, smoothstep(-0.14, 0.22, e));
+      zen.lerp(_c3.copy(FOG_SKY.zen).multiplyScalar(fogLum), fog * 0.72);
+      mid.lerp(_c3.copy(FOG_SKY.mid).multiplyScalar(fogLum), fog * 0.78);
+      hor.lerp(_c3.copy(FOG_SKY.hor).multiplyScalar(fogLum), fog * 0.88);
+    }
+
     const U = this.skyMat.uniforms;
     U.uZen.value.copy(zen); U.uMid.value.copy(mid); U.uHor.value.copy(hor);
     U.uGround.value.copy(GROUND).multiplyScalar(0.12 + 0.88 * clamp(dayW + 0.1, 0, 1));
     U.uSunDir.value.copy(sunDir);
     U.uSunCol.value.copy(sky.sun);
-    U.uGlow.value = e > -0.05 ? (1 - rain * 0.95) : 0;
+    U.uGlow.value = e > -0.05 ? clamp(1 - ov * 0.92 - fog * 0.85, 0, 1) : 0;
+    U.uFlash.value = this.lightningF;
 
-    // fog matches the horizon colour exactly
+    // Fog synced to horizon + thick mist compression in fog/storm
     this.scene.fog.color.copy(hor);
-    if (game.renderer) game.renderer.setClearColor(hor);
-    const far = settings.get('drawDistance') * lerp(1.0, 0.55, rain) * 1.05;
-    this.scene.fog.far = far;
-    this.scene.fog.near = far * lerp(0.3, 0.06, rain);
+    if (this.lightningF > 0.01) this.scene.fog.color.lerp(_c3.setHex(0xbcd6ff), this.lightningF * 0.45);
+    if (game.renderer) game.renderer.setClearColor(this.scene.fog.color);
+    const farScale = lerp(1.0, 0.56, rain) * lerp(1.0, 0.42, fog);
+    const far = settings.get('drawDistance') * farScale * 1.05;
+    this.scene.fog.far = Math.max(58, far);
+    this.scene.fog.near = this.scene.fog.far * lerp(0.3, 0.04, Math.max(rain, fog));
 
-    // exposure follows time of day (eyes adapt)
-    this.exposure = damp(this.exposure, sky.expo * lerp(1, 1.12, rain), 3, dt);
+    // Exposure adaptation
+    const expoTgt = sky.expo * lerp(1, 1.15, ov) * lerp(1, 1.08, storm) * (1 + this.lightningF * 0.35);
+    this.exposure = damp(this.exposure, expoTgt, 3.2, dt);
     if (game.renderer) game.renderer.toneMappingExposure = this.exposure;
 
-    // sun / moon light
+    // 6. Sun / moon / lightning directional lighting
     let ldir, lint;
     const lcol = this.lightColor;
     if (e > 0) {
       ldir = this.lightDir.copy(sunDir);
-      lint = 3.4 * smoothstep(0, 0.28, e) * (1 - rain * 0.7);
+      lint = 3.4 * smoothstep(0, 0.28, e) * (1 - ov * 0.65) * (1 - fog * 0.45);
       lcol.copy(sky.sun);
     } else {
       ldir = this.lightDir.set(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize();
-      lint = 0.55 * smoothstep(0, -0.25, e) * (1 - rain * 0.4);
+      lint = 0.55 * smoothstep(0, -0.25, e) * (1 - ov * 0.45);
       lcol.setHex(0x8aa2e8);
+    }
+    if (this.lightningF > 0.05) {
+      lint += this.lightningF * 3.8;
+      lcol.lerp(_c3.setHex(0xd4e6ff), clamp(this.lightningF, 0, 1));
     }
     this.lightIntensity = lint;
 
-    // ambient: hemisphere fill (less when IBL supplies skylight)
+    // Ambient hemisphere + sky IBL intensity
     const ibl = !!this.scene.environment;
     const hemiDay = clamp(dayW + smoothstep(-0.1, 0.1, e) * 0.5, 0, 1);
-    this.hemi.intensity = (ibl ? lerp(0.28, 0.32, hemiDay) : lerp(0.75, 1.15, hemiDay)) * lerp(1, 0.9, rain);
-    this.hemi.color.copy(zen).lerp(_c3.setHex(0xffffff), 0.35 * hemiDay).multiplyScalar(1.0);
-    this.hemi.groundColor.copy(GROUND).multiplyScalar(0.5 + 0.7 * hemiDay);
-    this.scene.environmentIntensity = lerp(0.55, 1.0, hemiDay) * lerp(1, 0.8, rain);
+    this.hemi.intensity = (ibl ? lerp(0.36, 0.38, hemiDay) : lerp(0.82, 1.15, hemiDay)) * lerp(1, 0.88, storm) + this.lightningF * 1.4;
+    this.hemi.color.copy(zen).lerp(_c3.setHex(0xffffff), 0.35 * hemiDay + 0.14 * this.blueF);
+    this.hemi.groundColor.copy(GROUND).multiplyScalar(0.55 + 0.65 * hemiDay);
+    this.scene.environmentIntensity = lerp(0.65, 1.0, hemiDay) * lerp(1, 0.85, storm) + this.wetF * 0.28;
     this.scene.environmentRotation?.set(0, 0, 0);
 
     game.shadowRig.update(ldir, lint, lcol, focus, camera);
 
-    // sky objects follow the camera
+    // 7. Sky objects (stars, moon, clouds)
     const cp = camera.position;
     this.sky.position.copy(cp);
     this.stars.position.copy(cp);
-    this.starMat.opacity = clamp(nightW * (1 - rain), 0, 1);
+    this.starMat.opacity = clamp(nightW * (1 - ov) * (1 - fog * 0.8), 0, 1);
     this.moonSprite.position.set(cp.x - sunDir.x * 400, cp.y - sunDir.y * 400, cp.z - sunDir.z * 400);
-    this.moonSprite.material.opacity = clamp(smoothstep(0.05, -0.15, e), 0, 1) * (1 - rain);
-    const cl = lerp(0.14, 1, hemiDay);
-    this.cloudMat.color.setRGB(cl, cl, cl * 1.02).lerp(_c3.copy(OVERCAST.mid), rain * 0.8);
-    // warm the underside of clouds at dawn/dusk
-    if (e < 0.25 && e > -0.12) this.cloudMat.color.lerp(_c3.copy(sky.hor), 0.35);
-    this.cloudMat.opacity = 0.55 + 0.4 * rain;
+    this.moonSprite.material.opacity = clamp(smoothstep(0.05, -0.15, e), 0, 1) * (1 - ov * 0.85) * (1 - fog * 0.75);
+    const cl = lerp(0.11, 1, hemiDay);
+    this.cloudMat.color.setRGB(cl, cl, cl * 1.04)
+      .lerp(_c3.copy(OVERCAST.mid).multiplyScalar(dayLum), ov * 0.80)
+      .lerp(_c3.copy(STORM_SKY.zen).multiplyScalar(dayLum), storm * 0.55);
+    if (e < 0.25 && e > -0.12 && ov < 0.6) this.cloudMat.color.lerp(_c3.copy(sky.hor), 0.38);
+    if (this.lightningF > 0.05) this.cloudMat.color.lerp(_c3.setHex(0xe8f2ff), this.lightningF * 0.65);
+    this.cloudMat.opacity = clamp(0.52 + ov * 0.42 + storm * 0.06, 0, 0.96);
+    const cloudSpeed = 1 + storm * 2.2;
     for (const c of this.clouds) {
-      c.a += c.v * dt;
+      c.a += c.v * cloudSpeed * dt;
       c.s.position.set(cp.x + Math.cos(c.a) * c.r, c.h, cp.z + Math.sin(c.a) * c.r);
     }
 
-    // rain
+    // 8. Instanced rain streaks & ground splashes
     this.rain.visible = rain > 0.03;
     if (this.rain.visible) {
       this.rainClock += dt;
       this.rainMat.uniforms.uTime.value = this.rainClock;
       this.rainMat.uniforms.uCam.value.copy(cp);
-      this.rainMat.uniforms.uOpacity.value = rain * settings.preset.particles;
+      this.rainMat.uniforms.uWind.value = 0.45 + storm * 1.35;
+      this.rainMat.uniforms.uOpacity.value = clamp(rain * (0.65 + 0.5 * settings.preset.particles), 0, 1);
     }
+    this._updateSplashes(dt, cp);
 
-    // emissive things
+    // 9. Night emissives & wet-road light pooling boost
     const M = game.assets.mat;
     M.building.emissiveIntensity = clamp(this.lampF * 1.35, 0, 1.35);
-    M.glow.opacity = this.lampF * 0.5;
-    M.lampHead.color.copy(M.lampHead.userData.base).multiplyScalar(0.35 + 1.6 * this.lampF);
-    M.beam.opacity = this.lampF * 0.55;
+    // Streetlight pools spread & brighten over wet rain-slicked asphalt!
+    M.glow.opacity = clamp(this.lampF * (0.48 + this.wetF * 0.34), 0, 0.85);
+    M.lampHead.color.copy(M.lampHead.userData.base).multiplyScalar(0.35 + 1.65 * this.lampF);
+    M.beam.opacity = clamp(this.lampF * (0.48 + this.wetF * 0.22 + fog * 0.20), 0, 0.85);
+    if (M.headCone) {
+      const darkF = 1 - dayW * 0.85;
+      M.headCone.uniforms.uOpacity.value = clamp(this.lampF * darkF * (0.34 + rain * 0.16 + fog * 0.22), 0, 0.56);
+    }
 
     this._refreshEnv();
   }
@@ -364,5 +572,8 @@ export class Environment {
     this.pmrem?.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
+    this.rainGeo.dispose();
+    this.rainMat.dispose();
+    this.splashMat.dispose();
   }
 }

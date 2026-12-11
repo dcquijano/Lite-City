@@ -207,7 +207,11 @@ export class HUD {
     e.stamina.style.width = `${clamp(p.stamina, 0, 100)}%`;
     e.stamina.style.opacity = p.exhausted ? 0.5 : 1;
     e.clock.textContent = g.env.clockString;
-    e.weather.textContent = g.env.rainF > 0.4 ? '🌧' : g.env.isNight ? '🌙' : '☀';
+    e.weather.textContent = g.env.stormF > 0.35 ? '⛈'
+      : g.env.rainF > 0.25 ? '🌧'
+        : g.env.fogF > 0.45 ? '🌫'
+          : g.env.overcastF > 0.45 ? '☁'
+            : g.env.isNight ? '🌙' : '☀';
 
     // speedometer
     const v = p.inVehicle;

@@ -5,7 +5,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { settings } from './Settings.js';
-import { clamp, smoothstep } from '../utils/math.js';
+import { clamp } from '../utils/math.js';
+import { WetReflections } from './WetReflections.js';
 
 /** Colour grading + vignette, applied in linear HDR space before tone mapping. */
 const GradeShader = {
@@ -30,7 +31,7 @@ const GradeShader = {
       col = mix(vec3(l), col, uSat);
       col = (col - 0.18) * uContrast + 0.18;
       vec2 q = vUv - 0.5;
-      float v = smoothstep(0.95, 0.22, length(q * vec2(1.0, 0.92)) * 1.28);
+      float v = 1.0 - smoothstep(0.22, 0.95, length(q * vec2(1.0, 0.92)) * 1.28);
       col *= mix(1.0, v, uVig);
       gl_FragColor = vec4(max(col, 0.0), c.a);
     }`,
@@ -44,6 +45,7 @@ const GradeShader = {
 export class RenderPipeline {
   constructor(game) {
     this.game = game;
+    this.reflections = new WetReflections(game);
     game.renderer.info.autoReset = false;
     this.composer = null;
     this.bloom = null;
@@ -131,12 +133,12 @@ export class RenderPipeline {
     this.grade.uniforms.uContrast.value = 1.05 + 0.04 * (1 - night) + 0.03 * blue - 0.08 * fog + 0.04 * storm;
     this.grade.uniforms.uVig.value = clamp(0.28 + 0.24 * night + 0.10 * storm + 0.06 * blue - 0.18 * flash, 0.15, 0.62);
     this.bloom.strength = 0.12 + 0.20 * env.lampF + 0.10 * gold + 0.05 * blue + 0.22 * flash;
-    void smoothstep;
   }
 
   render(dt) {
     const g = this.game;
     g.renderer.info.reset();
+    this.reflections.update(settings.get('quality') === 'high');
     if (this.composer) {
       this.updateGrade();
       this.composer.render(dt);

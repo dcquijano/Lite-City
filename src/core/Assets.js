@@ -120,6 +120,9 @@ export class Assets {
       uSkyCol: { value: new THREE.Color(0x9ac6ee) },
       uRainF: { value: 0 },
       uWetF: { value: 0 },
+      uRoadReflection: { value: null },
+      uRoadProjection: { value: new THREE.Matrix4() },
+      uMirrorMix: { value: 0 },
     };
     this._disposables = [];
   }
@@ -502,12 +505,12 @@ export class Assets {
       const frac = 1 - Math.abs((y - 120) / 135);
       const len = Math.max(18, frac * 116);
       for (const s of [-1, 1]) {
-        const shade = 148 + Math.floor((1 - y / 256) * 58 + rng() * 18);
-        ctx.fillStyle = `rgb(${Math.floor(shade * 0.56)},${shade},${Math.floor(shade * 0.36)})`;
+        const shade = 82 + Math.floor((1 - y / 256) * 44 + rng() * 24);
+        ctx.fillStyle = `rgb(${Math.floor(shade * 0.38)},${shade},${Math.floor(shade * 0.52)})`;
         ctx.beginPath();
         ctx.moveTo(128, y);
         ctx.quadraticCurveTo(128 + s * len * 0.55, y - 14, 128 + s * len, y - 6 + rng() * 8);
-        ctx.quadraticCurveTo(128 + s * len * 0.5, y - 3, 128, y + 6);
+        ctx.quadraticCurveTo(128 + s * len * 0.5, y + 1, 128, y + 9);
         ctx.fill();
       }
     }
@@ -591,18 +594,6 @@ export class Assets {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
     this.tex.glow = toTexture(c, { repeat: false, mip: false });
-
-    // ---- Cloud puff sprite ----
-    [c, ctx] = canvas(128, 64);
-    for (let i = 0; i < 9; i++) {
-      const x = 22 + Math.random() * 84, y = 28 + Math.random() * 14, r = 12 + Math.random() * 14;
-      g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(255,255,255,0.8)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 64);
-    }
-    this.tex.cloud = toTexture(c, { repeat: false, mip: false });
 
     // ---- Headlight cone sprite ----
     [c, ctx] = canvas(64, 64);
@@ -716,13 +707,30 @@ export class Assets {
         .replace('#include <emissivemap_fragment>', `
           #ifdef USE_EMISSIVEMAP
             vec4 emissiveColor = texture2D(emissiveMap, vEmissiveMapUv);
-            vec3 winCell = floor(vec3(vBldWPos.x * 0.25, vBldWPos.y / 3.2, vBldWPos.z * 0.25));
+            // Use the same bay grid as the painted facade, including its U offset.
+            vec2 bay = vEmissiveMapUv * vec2(4.0, 2.0);
+            vec3 wallN = transformDirectionByInverseViewMatrix(nonPerturbedNormal, viewMatrix);
+            float street = abs(wallN.x) > 0.5 ? vBldWPos.x : vBldWPos.z;
+            vec3 winCell = vec3(floor(bay), floor(street + 0.5));
             float h = bldHash(winCell);
-            float hBld = bldHash(floor(vec3(vBldWPos.x * 0.055, 1.0, vBldWPos.z * 0.055)));
+            float hBld = bldHash(vec3(floor(street + 0.5), 1.0, sign(wallN.x + wallN.z)));
             float litThresh = mix(0.28, 0.58, hBld);
             float on = step(h, litThresh) * smoothstep(h * 0.85, h * 0.85 + 0.22, uLampF);
             vec3 tint = mix(vec3(1.0, 0.9, 0.72), vec3(0.84, 0.94, 1.05), step(0.76, fract(h * 19.3)));
-            totalEmissiveRadiance *= emissiveColor.rgb * tint * on;
+            // Offset a virtual rear wall behind the glass. Frames remain fixed
+            // while the ceiling, window reveals and pools of light move in perspective.
+            vec3 eye = normalize(cameraPosition - vBldWPos);
+            float cosine = max(0.12, abs(dot(eye, wallN)));
+            vec2 pane = (fract(bay) - vec2(0.1875, 0.211)) / vec2(0.625, 0.617);
+            vec2 ray = vec2(abs(wallN.x) > 0.5 ? eye.z : eye.x, eye.y);
+            vec2 rear = pane - ray * (0.20 / cosine);
+            vec2 gap = min(rear, 1.0 - rear);
+            float back = smoothstep(-0.025, 0.02, min(gap.x, gap.y));
+            float lamp = max(0.0, 1.0 - length((rear - vec2(0.24 + h, 0.68)) * vec2(1.5, 2.2)));
+            float room = mix(0.34, 0.67 + lamp * 0.95, back);
+            float curtain = smoothstep(fract(h * 13.7) * 0.22, 0.25, min(pane.x, 1.0 - pane.x));
+            totalEmissiveRadiance *= emissiveColor.rgb * tint * on * room * mix(0.38, 1.0, curtain);
+            diffuseColor.rgb *= mix(1.0, 0.70 + room * 0.38, emissiveColor.r);
           #endif`);
     });
 
@@ -738,6 +746,9 @@ export class Assets {
       envMapIntensity: 1.45,
     });
     patchMaterial(m.road, 'asphaltMacro', (shader) => {
+      shader.uniforms.uRoadReflection = U.uRoadReflection;
+      shader.uniforms.uRoadProjection = U.uRoadProjection;
+      shader.uniforms.uMirrorMix = U.uMirrorMix;
       shader.uniforms.uRainF = U.uRainF;
       shader.uniforms.uWetF = U.uWetF;
       shader.uniforms.uTime = U.uTime;
@@ -750,6 +761,9 @@ export class Assets {
           uniform float uWetF;
           uniform float uTime;
           varying vec3 vRoadWPos;
+          uniform sampler2D uRoadReflection;
+          uniform mat4 uRoadProjection;
+          uniform float uMirrorMix;
           float roadN(vec2 p) {
             vec2 i = floor(p), f = fract(p);
             f = f * f * (3.0 - 2.0 * f);
@@ -780,7 +794,21 @@ export class Assets {
             vec3 flatN = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
             float rip = sin(length(fract(vRoadWPos.xz * 0.85) - 0.5) * 28.0 - uTime * 9.0) * 0.025 * uRainF;
             normal = normalize(mix(normal, flatN + vec3(rip, 0.0, rip), pudN * 0.88));
-          }`);
+          }`)
+        .replace('#include <opaque_fragment>', `
+          if (uMirrorMix > 0.0) {
+            vec4 projected = uRoadProjection * vec4(vRoadWPos, 1.0);
+            vec2 coord = projected.xy / max(0.001, projected.w) * 0.5 + 0.5;
+            vec2 edge = min(coord, 1.0 - coord);
+            float weight = smoothstep(0.0, 0.035, min(edge.x, edge.y));
+            vec3 ray = normalize(cameraPosition - vRoadWPos);
+            float fresnel = pow(1.0 - clamp(ray.y, 0.0, 1.0), 3.0);
+            vec3 worldN = transformDirectionByInverseViewMatrix(normal, viewMatrix);
+            vec3 reflection = texture2D(uRoadReflection, coord + worldN.xz * 0.023).rgb;
+            float film = mix(0.055 * uWetF, 0.47, pud) * (0.32 + fresnel);
+            outgoingLight = mix(outgoingLight, reflection, weight * uMirrorMix * film);
+          }
+          #include <opaque_fragment>`);
     });
 
     m.paint = std({ vertexColors: true, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -965,6 +993,10 @@ export class Assets {
     });
     m.lampHead = new THREE.MeshBasicMaterial({ color: 0xfff2c8 });
     m.lampHead.userData.base = new THREE.Color(0xfff2c8);
+    m.brakePool = new THREE.MeshBasicMaterial({
+      map: this.tex.glow, color: 0xff2519, transparent: true, opacity: 0.3,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
     m.beam = new THREE.MeshBasicMaterial({
       map: this.tex.beam, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     });
@@ -979,8 +1011,11 @@ export class Assets {
   /** Car paint: standard PBR, upgraded to clear-coated physical material on High. */
   makeBodyMaterial(physical = false) {
     const o = { vertexColors: true, roughness: 0.42, metalness: 0.32, envMapIntensity: 1.25 };
-    if (physical) return new THREE.MeshPhysicalMaterial({ ...o, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.08 });
-    return new THREE.MeshStandardMaterial(o);
+    const paint = physical
+      ? new THREE.MeshPhysicalMaterial({ ...o, roughness: 0.31, clearcoat: 0.88, clearcoatRoughness: 0.08 })
+      : new THREE.MeshStandardMaterial(o);
+    paint.userData.carPaint = true;
+    return paint;
   }
 
   _geometry() {

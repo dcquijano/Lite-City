@@ -8,7 +8,7 @@ const _right = new THREE.Vector3(), _up = new THREE.Vector3(), _tgt = new THREE.
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
-/** Soft dark "contact" blobs under characters and vehicles (Low tier). */
+/** Soft contact shadows under characters and vehicles on every tier. */
 class BlobShadows {
   constructor(game, max = 120) {
     const c = document.createElement('canvas');
@@ -90,13 +90,12 @@ export class ShadowRig {
   /** (Re)build the rig for the current shadow setting. */
   apply() {
     const g = this.game, r = g.renderer, sun = g.env.sun;
-    const size = settings.get('shadows');
+    const size = r ? settings.get('shadows') : 0;
     const mode = size >= 2048 ? 'csm' : size > 0 ? 'single' : 'off';
-    r.shadowMap.enabled = mode !== 'off';
-    r.shadowMap.type = THREE.PCFShadowMap;
+    if (r) r.shadowMap.enabled = mode !== 'off';
     if (mode !== this.mode) this._teardown();
     this.mode = mode;
-    this.blobs.mesh.visible = mode === 'off';
+    this.blobs.mesh.visible = true;
 
     if (mode === 'single') {
       sun.visible = true;
@@ -186,22 +185,27 @@ export class ShadowRig {
       sun.position.copy(_tgt).addScaledVector(ldir, 140);
       sun.target.updateMatrixWorld();
     }
-    if (this.mode === 'off') this._updateBlobs(intensity);
+    this._updateBlobs(intensity);
   }
 
   _updateBlobs(intensity) {
     const g = this.game, b = this.blobs, L = g.layout;
-    b.mat.opacity = 0.18 + 0.5 * clamp(intensity / 3, 0, 1);
+    // A short-range contact core keeps tires and feet grounded even in diffuse light.
+    b.mat.opacity = this.mode === 'off' ? 0.62 + 0.23 * clamp(intensity / 3, 0, 1) : 0.48;
     b.begin();
     const cam = g.camera.position;
     const lim = 60 * 60;
     const p = g.player;
     if (p.alive && !p.inVehicle && g.state !== 'menu') b.add(p.x, p.z, 1.0, 1.0, p.yaw, L.groundY(p.x, p.z) + 0.03);
+    if (g.state === 'menu' && g.opening) {
+      const car = g.opening.car;
+      b.add(car.x, car.z, 3.3, 6.7, car.yaw, L.groundY(car.x, car.z) + 0.031);
+    }
     for (const v of g.vehicles.list) {
-      if (!v.active) continue;
+      if (!v.active || !v.group.visible) continue;
       const dx = v.x - cam.x, dz = v.z - cam.z;
       if (dx * dx + dz * dz > lim) continue;
-      b.add(v.x, v.z, v.type.size[0] * 1.35, v.type.size[1] * 1.2, v.yaw, L.groundY(v.x, v.z) + 0.03);
+      b.add(v.x, v.z, v.type.size[0] * 1.68, v.type.size[1] * 1.42, v.yaw, L.groundY(v.x, v.z) + 0.03);
     }
     const lim2 = 40 * 40;
     for (const q of g.peds.pool) {

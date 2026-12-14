@@ -103,6 +103,12 @@ export class Particles {
       Math.min(0.42, 0.24 * intensity), 0.15, 0.55,
     );
   }
+  spray(x, y, z, vx, vz, wet) {
+    const speed = Math.min(1, Math.hypot(vx, vz) / 26);
+    this.emit(x, y, z, vx * 0.12, 0.6 + 1.4 * speed, vz * 0.12, 0.32 + 0.28 * speed,
+      0.16, 0.55 + speed, 0xbad7e8, 0xe7f5ff, (0.12 + 0.25 * speed) * wet, 1.6, 1.3);
+  }
+
   waterSplash(x, y, z, intensity = 1) {
     const n = Math.max(2, Math.round(5 * intensity));
     for (let k = 0; k < n; k++) {

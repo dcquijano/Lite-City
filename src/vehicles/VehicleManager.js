@@ -207,6 +207,8 @@ export class VehicleManager extends Emitter {
 
   // ---- per-step hooks ---------------------------------------------------------------------
   applyQuality() {
+    for (const v of this.list) v.applyQuality();
+    this.game.opening?.car.applyQuality();
     const enabled = settings.get('quality') !== 'low';
     for (const light of this.headSpots) {
       light.visible = enabled;
@@ -224,7 +226,7 @@ export class VehicleManager extends Emitter {
   }
 
   // ---- frame update -----------------------------------------------------------------------
-  update(dt) {
+  sampleControls(dt) {
     const g = this.game;
     const p = g.player;
     const inp = g.input;
@@ -254,9 +256,14 @@ export class VehicleManager extends Emitter {
       g.audio.updateEngine(clamp(sp / pv.type.maxSpeed, 0, 1.1), c.throttle, c.handbrake,
         pv.gear, clamp(Math.abs(pv.latSpeed) / 6.5, 0, 1), g.layout.surfaceAt(pv.x, pv.z));
     } else if (pv) {
-      pv.controls.throttle = 0; pv.controls.brake = 1;
+      pv.controls.throttle = 0; pv.controls.brake = 0;
+      pv.controls.handbrake = true; pv.controls.steer = this.steerIn = 0;
     }
-    if (!pv && this.hornOn) { this.hornOn = false; g.audio.hornStop(); }
+    if ((!pv || !g.canControl) && this.hornOn) { this.hornOn = false; g.audio.hornStop(); }
+  }
+
+  update(dt) {
+    const g = this.game, p = g.player, pv = p.inVehicle;
 
     const cam = g.camera.position;
     let nearestSiren = null, sirenD2 = 75 * 75;
@@ -303,7 +310,7 @@ export class VehicleManager extends Emitter {
     if (pv && pv.owned) pv.owned.health = pv.health;
 
     // run-over of the on-foot player
-    if (!pv && p.alive) {
+    if (!pv && p.alive && g.state === 'playing') {
       for (const v of this.list) {
         if (!v.active || v.wrecked || v.driver === null || v.driver === 'player') continue;
         if (Math.abs(v.speed) < 3.5) continue;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
-import { clamp, lerp, damp } from '../utils/math.js';
+import { integrateDrive } from './RoadDynamics.js';
+import { clamp, damp } from '../utils/math.js';
 import { G_PROP, G_VEHICLE, RAPIER } from '../physics/PhysicsWorld.js';
 import { settings } from '../core/Settings.js';
 
@@ -15,7 +16,7 @@ function getShared() {
       headOn: new THREE.MeshBasicMaterial({ color: 0xfff8dc }),
       headOff: new THREE.MeshBasicMaterial({ color: 0x62666e }),
       tailDim: new THREE.MeshBasicMaterial({ color: 0x991616 }),
-      tailBrake: new THREE.MeshBasicMaterial({ color: 0xff2424 }),
+      tailBrake: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2424).multiplyScalar(2.5) }),
       tailOff: new THREE.MeshBasicMaterial({ color: 0x4a1414 }),
       revOn: new THREE.MeshBasicMaterial({ color: 0xf4f8ff }),
       indOn: new THREE.MeshBasicMaterial({ color: 0xffa818 }),
@@ -57,6 +58,7 @@ export class Vehicle {
     this.latSpeed = 0;
     this.yawRate = 0;
     this.steerVis = 0;
+    this.driveStep = {};
     this.gear = 1;
     this.kinematic = false;
     this.active = true;
@@ -166,6 +168,14 @@ export class Vehicle {
     this.beam.renderOrder = 2;
     this.group.add(this.beam);
 
+    // Shared radial falloff gives brake lights a small pool on the asphalt.
+    this.brakePool = new THREE.Mesh(game.assets.geo.plane, M.brakePool);
+    this.brakePool.position.set(0, 0.024, -T.size[1] / 2 - 0.34);
+    this.brakePool.scale.set(T.size[0] * 1.7, 1, 2.7);
+    this.brakePool.visible = false;
+    this.brakePool.renderOrder = 2;
+    this.group.add(this.brakePool);
+
     // Subtle volumetric forward headlight cones at night / rain / fog (Medium & High)
     const coneGeo = typeId === 'motorcycle' ? game.assets.geo.bikeCone : game.assets.geo.headCone;
     this.headCone = new THREE.Mesh(coneGeo, M.headCone);
@@ -239,6 +249,8 @@ export class Vehicle {
     this.stolen = false;
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.controls.handbrake = false;
+    this.braking = false;
+    this.yawRate = this.prevSpeed = this.steerVis = this.pitchVis = this.lean = 0;
     this._clearDents();
     this.applyDamageTint();
   }
@@ -247,6 +259,18 @@ export class Vehicle {
     if (this.wrecked) return;
     this.health = amount == null ? this.maxHealth : Math.min(this.maxHealth, this.health + amount);
     if (this.health >= this.maxHealth * 0.9) this._clearDents();
+    this.applyDamageTint();
+  }
+
+  applyQuality() {
+    const high = settings.get('quality') === 'high';
+    if (!!this.bodyMat.isMeshPhysicalMaterial === high) return;
+    const previous = this.bodyMat;
+    this.game.shadowRig?.unregisterMaterial(previous);
+    this.bodyMat = this.game.assets.makeBodyMaterial(high);
+    this.game.shadowRig?.registerMaterial(this.bodyMat);
+    this.bodyMesh.material = this.bodyMat;
+    previous.dispose();
     this.applyDamageTint();
   }
 
@@ -395,53 +419,13 @@ export class Vehicle {
 
     if (driven) {
       const T = this.type;
-      const rain = this.game.env ? this.game.env.rainF : 0;
       const surf = this.game.layout.surfaceAt(this.x, this.z);
-      const offroad = surf === 'sand' || surf === 'grass';
-      let vf = v.x * sy + v.z * cy;
-      let vr = -v.x * cy + v.z * sy;
-      const maxS = T.maxSpeed * (this.healthPct < 0.3 ? 0.78 : 1) * (offroad ? (this.typeId === 'pickup' ? 0.92 : 0.76) : 1);
-
-      // Weight transfer shifts longitudinal/lateral balance under throttle & braking
-      this.braking = (c.brake > 0 && vf > 0.5) || c.handbrake;
-      if (c.throttle > 0) {
-        if (vf < -0.5) vf += T.brake * dt;
-        else if (vf < maxS) {
-          // Slight low-end torque boost for punchier launch
-          const torque = 1.15 - clamp(vf / maxS, 0, 1) * 0.95;
-          vf += T.accel * c.throttle * torque * dt;
-        }
-      }
-      if (c.brake > 0) {
-        if (vf > 0.5) vf -= T.brake * c.brake * dt;
-        else vf -= T.accel * 0.65 * c.brake * dt * (1 - clamp(-vf / T.reverse, 0, 1));
-      }
-      if (c.throttle <= 0 && c.brake <= 0) {
-        const drag = (offroad ? 3.2 : 1.45) + Math.abs(vf) * 0.055;
-        vf -= Math.sign(vf) * Math.min(Math.abs(vf), drag * dt);
-      }
-      if (vf > maxS) vf -= (vf - maxS) * 1.4 * dt;
-      if (c.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 14 * dt);
-
-      // Progressive lateral tire grip + controllable handbrake drift
-      const slipRatio = clamp(Math.abs(vr) / 6.5, 0, 1);
-      const baseGrip = T.grip * (1 - 0.28 * rain) * (offroad ? 0.78 : 1);
-      const grip = c.handbrake ? T.driftGrip : lerp(baseGrip, T.driftGrip * 1.65, slipRatio * 0.55);
-      vr *= Math.exp(-grip * dt);
-
-      nvx = sy * vf - cy * vr;
-      nvz = cy * vf + sy * vr;
-
-      // Speed-sensitive steering curve with extra yaw rotation on handbrake drift
-      const sp = Math.abs(vf);
-      const lowRamp = clamp(sp / 3.5, 0, 1);
-      const hiTaper = 1 - 0.58 * clamp(sp / T.maxSpeed, 0, 1);
-      const dir = vf >= -0.3 ? 1 : -1;
-      const driftBoost = c.handbrake && sp > 6 ? 1.55 : 1.0;
-      const targetYaw = -c.steer * T.turn * lowRamp * hiTaper * dir * driftBoost;
-      const av = b.angvel();
-      const resp = c.handbrake ? 8.5 : 12.5;
-      b.setAngvel({ x: 0, y: lerp(av.y, targetYaw, 1 - Math.exp(-resp * dt)), z: 0 }, true);
+      const drive = integrateDrive(this.driveStep, T, c, v.x * sy + v.z * cy, -v.x * cy + v.z * sy,
+        b.angvel().y, surf, this.game.env.wetF, this.healthPct, dt);
+      this.braking = drive.braking;
+      nvx = sy * drive.forward - cy * drive.lateral;
+      nvz = cy * drive.forward + sy * drive.lateral;
+      b.setAngvel({ x: 0, y: drive.yawRate, z: 0 }, true);
       b.setLinearDamping(0.04);
 
       if (surf === 'water') {
@@ -525,7 +509,7 @@ export class Vehicle {
     this.group.rotation.y = this.yaw;
 
     // 3. Separate wheel spin & steering
-    const steerTarget = this.controls.steer * 0.52;
+    const steerTarget = -this.controls.steer * 0.52;
     this.steerVis = damp(this.steerVis, steerTarget, 12, dt);
     this.wheelSpin += (this.speed / T.wheel.r) * dt;
     for (const w of this.wheels) {
@@ -545,22 +529,23 @@ export class Vehicle {
     this.tilt.rotation.x = this.pitchVis;
 
     // 5. 4-channel lighting: headlights, taillights + brake boost, reverse, indicators
-    const lampOn = g.env.lampF > 0.25;
+    const lampOn = g.env.lampF > 0.25 || g.env.fogF > 0.32 || g.env.rainF > 0.24;
     const activeDriver = this.driver !== null && !this.wrecked;
     const lit = activeDriver && lampOn;
     if (this.headMesh) this.headMesh.material = lit ? sh.headOn : sh.headOff;
     if (this.tailMesh) {
       const brakingNow = activeDriver && (this.braking || (this.kinematic && this.speed < 0.5));
+      this.brakePool.visible = brakingNow && (lampOn || g.env.wetF > 0.35) && d2 < 40 * 40;
       this.tailMesh.material = brakingNow ? sh.tailBrake : lit ? sh.tailDim : sh.tailOff;
     }
     if (this.revMesh) this.revMesh.visible = activeDriver && this.speed < -0.4;
     const blink = Math.floor(g.time * 3.2) % 2 === 0;
-    const steerSig = activeDriver ? this.controls.steer : 0;
+    const steerSig = activeDriver ? (this.aiData?.signal ?? this.controls.steer) : 0;
     if (this.indLMesh) this.indLMesh.visible = blink && steerSig < -0.45;
     if (this.indRMesh) this.indRMesh.visible = blink && steerSig > 0.45;
 
     this.lightsOn = lit;
-    const realSpotOnPlayer = this.driver === 'player' && settings.get('quality') !== 'low';
+    const realSpotOnPlayer = this.driver === 'player' && g.renderer && settings.get('quality') !== 'low';
     this.beam.visible = lit && !realSpotOnPlayer && d2 < 90 * 90;
     if (this.headCone) {
       this.headCone.visible = lit && settings.get('quality') !== 'low' && (this.driver === 'player' || d2 < 55 * 55);
@@ -583,6 +568,12 @@ export class Vehicle {
         if (surf === 'water' && sp > 2) {
           this.fxT = 0.07;
           g.fx.waterSplash(this.x, 0.14, this.z, clamp(sp / 12, 0.5, 1.5));
+        } else if (surf === 'asphalt' && g.env.wetF > 0.25 && (sp > 7 || slipping)) {
+          this.fxT = 0.14 - 0.08 * clamp(sp / 26, 0, 1);
+          for (const w of this.wheels) {
+            if (!w.front) g.fx.spray(this.x + sy * w.pz + cy * w.px, gy + 0.08,
+              this.z + cy * w.pz - sy * w.px, this.vx, this.vz, g.env.wetF);
+          }
         } else if (slipping) {
           this.fxT = 0.045;
           const intensity = clamp(Math.abs(this.latSpeed) / 9 + (this.controls.handbrake ? 0.5 : 0), 0.4, 1.2);

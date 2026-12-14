@@ -59,6 +59,8 @@ export class CharacterModel {
     this.armR = bones[7];
     this.headBone = bones[4];
     this.neckBone = bones[3];
+    this.headPose = this.headBone.quaternion.clone();
+    this.neckPose = this.neckBone.quaternion.clone();
     this.handR = bones[13];
 
     const geo = buildCharacterGeometry(this.outfit);
@@ -216,10 +218,16 @@ export class CharacterModel {
       timeScale = clamp(speed / 2.4, 0.65, 1.45);
     }
 
+    // Some clips leave the neck unkeyed. Strip the previous look offset
+    // before sampling, otherwise it accumulates on every animation tick.
+    this.headBone.quaternion.copy(this.headPose);
+    this.neckBone.quaternion.copy(this.neckPose);
     this._switchState(desired, fade, forceRestart);
     const curAct = this.actions[this.curState];
     if (curAct) curAct.timeScale = timeScale;
     this.mixer.update(stepDt);
+    this.headPose.copy(this.headBone.quaternion);
+    this.neckPose.copy(this.neckBone.quaternion);
 
     if (st.dead) return;
 

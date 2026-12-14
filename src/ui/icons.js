@@ -23,6 +23,10 @@ export const WEAPON_SVG = {
 };
 
 export const UI_SVG = {
+  play: iWrap('<path d="M6 4.8a1 1 0 0 1 1.5-.9l12 7.2a1 1 0 0 1 0 1.8l-12 7.2a1 1 0 0 1-1.5-.9Z" fill="currentColor"/>'),
+  resume: iWrap('<path d="M4 5v5h5"/><path d="M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2"/>'),
+  credits: iWrap('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.25"/>'),
+  sunset: iWrap('<path d="M2 16h20M5 20h14M12 3v6m-3-3 3 3 3-3M7 16a5 5 0 0 1 10 0M4 9l1.5 1.5M20 9l-1.5 1.5"/>'),
   star: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z" fill="currentColor"/></svg>',
   heart: iWrap('<path d="M12 21s-7-4.5-9.2-8.7C1.2 9.2 2.8 5.5 6.4 5.5c2 0 3.6 1.1 5.6 3.2 2-2.1 3.6-3.2 5.6-3.2 3.6 0 5.2 3.7 3.6 6.8C19 16.5 12 21 12 21z" fill="currentColor" stroke="none"/>'),
   shield: iWrap('<path d="M12 3l8 3v6c0 4.8-3.4 8.2-8 9.5C7.4 20.2 4 16.8 4 12V6l8-3z" fill="currentColor" stroke="none"/>'),

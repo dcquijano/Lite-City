@@ -80,6 +80,12 @@ export class UI {
       'btn-main-controls': 'controls', 'btn-main-credits': 'credits',
     })) $(id).insertAdjacentHTML('afterbegin', uiIcon(icon));
     $('harbor-pin').innerHTML = uiIcon('pin');
+    const drivers = document.querySelectorAll('[data-driver]');
+    for (const btn of drivers) btn.addEventListener('click', () => {
+      g.opening.selectDriver(btn.dataset.driver);
+      g.audio.click();
+      for (const option of drivers) option.setAttribute('aria-pressed', String(btn === option));
+    });
     const hours = document.querySelectorAll('[data-hour]');
     for (const btn of hours) {
       btn.insertAdjacentHTML('afterbegin', uiIcon(({ day: 'sun', sunset: 'sunset', night: 'moon' })[btn.dataset.hour]));
@@ -360,13 +366,28 @@ export class UI {
       const row = document.createElement('div');
       row.className = 'mission-row' + (pr.completed ? ' done' : '');
       row.innerHTML = `<div class="ico">${pr.completed ? '✓' : d.icon}</div>
-        <div><h4>${d.name} <small style="color:#9aa6bd;font-weight:400">${'★'.repeat(d.difficulty)}</small></h4><p>${d.brief}</p></div>
+        <div><div class="mission-place">${g.layout.districtAt(d.start.x, d.start.z).name}${d.needsVehicle ? ' · Vehicle required' : ''}</div><h4>${d.name} <small style="color:#9aa6bd;font-weight:400">${'★'.repeat(d.difficulty)}</small></h4><p>${d.brief}</p></div>
         <div class="meta"><b>${fmtMoney(d.reward)}</b>${pr.completed ? `Done ×${pr.count}${pr.best != null ? ' · best ' + fmtTime(pr.best) : ''}` : 'Not completed'}</div>`;
       const btn = document.createElement('button');
       btn.className = 'btn inline';
       btn.textContent = 'Set waypoint';
       btn.onclick = () => { g.audio.click(); g.waypoint = { x: d.start.x, z: d.start.z }; g.hud.toast(`Waypoint set: ${d.name}`, 'good', 1500); };
-      row.querySelector('.meta').appendChild(btn);
+      const meta = row.querySelector('.meta');
+      const actions = document.createElement('div');
+      actions.className = 'mission-actions';
+      actions.appendChild(btn);
+      if (d.travel && !g.mission.active) {
+        const play = document.createElement('button');
+        play.className = 'btn inline primary';
+        play.textContent = 'Travel & start';
+        play.disabled = !g.player.inVehicle?.isDrivable || g.police.wanted > 0;
+        if (play.disabled) play.title = 'Enter a vehicle and lose any wanted level first';
+        play.onclick = () => {
+          if (!g.mission.travelTo(d)) play.textContent = 'Road busy · Retry';
+        };
+        actions.appendChild(play);
+      }
+      meta.appendChild(actions);
       list.appendChild(row);
     }
   }

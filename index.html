@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Drive through Bayside Harbor, explore five districts and play six missions in Lite City." />
+  <meta name="description" content="Drive through Bayside Harbor, explore nine districts and play twelve missions in Lite City." />
   <title>Lite City — Bayside Harbor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles/main.css" />
@@ -119,6 +119,11 @@
       </div>
       <div class="harbor-light">
         <div class="harbor-label"><span id="harbor-pin"></span>Bayside Harbor</div>
+        <div class="start-hours driver-choice" role="group" aria-label="New game driver">
+          <span>Driver</span>
+          <button data-driver="kai" aria-pressed="true">Kai</button>
+          <button data-driver="mira" aria-pressed="false">Mira</button>
+        </div>
         <div class="start-hours" role="group" aria-label="New game start time">
           <button data-hour="day" aria-pressed="false" title="Start at 10:00">Day</button>
           <button data-hour="sunset" aria-pressed="true" title="Start at 17:35">Sunset</button>

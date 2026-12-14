@@ -1,3 +1,4 @@
+import { inBounds } from '../world/CityLayout.js';
 import { CharacterModel, SKIN_TONES, NPC_VARIANTS } from '../player/CharacterModel.js';
 import { angleDiff, dampAngle, pick, rand } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
@@ -98,9 +99,9 @@ export class Pedestrian {
     const lay = this.game.layout;
     const r = this.radius;
     const nx = this.x + dx;
-    if (!lay.insideBuilding(nx, this.z, r) && Math.abs(nx) < 296) this.x = nx;
+    if (!lay.insideBuilding(nx, this.z, r) && inBounds(nx, this.z, 3)) this.x = nx;
     const nz = this.z + dz;
-    if (!lay.insideBuilding(this.x, nz, r) && Math.abs(nz) < 262) this.z = nz;
+    if (!lay.insideBuilding(this.x, nz, r) && inBounds(this.x, nz, 3) && nz < 262) this.z = nz;
   }
 
   damage(amount, source = null, hx = 0, hz = 0) {

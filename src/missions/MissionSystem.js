@@ -1,3 +1,4 @@
+import { coastJobs } from './Coast.js';
 import { Pedestrian, randomOutfit } from '../ai/Pedestrian.js';
 import { fmtMoney, clamp } from '../utils/math.js';
 
@@ -17,6 +18,7 @@ export function buildMissionDefs(layout) {
   const sprint = [[-110, 228], [-70, 236], [-30, 226], [0, 252], [0, 289], [34, 228], [80, 236], [130, 226]];
   const b22 = L.block(2, 2);
   return [
+    ...coastJobs(),
     {
       id: 'package', name: 'Package Run', type: 'delivery', reward: 900, icon: 'P', difficulty: 1,
       brief: 'Grab the parcel downtown and rush it to the boardwalk before the client loses patience.',
@@ -433,7 +435,92 @@ class Escape extends Base {
   }
 }
 
-const TYPES = { delivery: Delivery, taxi: Taxi, race: Checkpoints, checkpoints: Checkpoints, collect: Collect, escape: Escape };
+class CoastMission extends Base {
+  start() {
+    this.stage = 0;
+    this.left = this.def.limit;
+    this.integrity = 100;
+    this.beginStage();
+    if (this.def.fragile) {
+      this.unsubscribe = this.game.events.on('vehicleImpact', (v, dv) => {
+        if (this.stage < 1 || v !== this.game.player.inVehicle || dv <= 5) return;
+        this.integrity = Math.max(0, this.integrity - Math.round((dv - 5) * 4));
+        this.game.hud.toast('Cooler integrity ' + this.integrity + '%', 'warn', 1200);
+      });
+    }
+  }
+
+  beginStage() {
+    const stage = this.def.stages[this.stage];
+    this.remaining = [stage].flat().map(stop => ({
+      ...stop, marker: this.marker(stop.x, stop.z, stop.mode === 'walk' ? 0x49edb2 : 0x4daaff, stop.radius, 16, 0.18),
+    }));
+    this.pickTarget();
+  }
+
+  pickTarget() {
+    const distance = p => this.distanceTo(p.x, p.z);
+    this.remaining.sort((a, b) => distance(a) - distance(b));
+    this.hold = 0;
+  }
+
+  update(dt) {
+    this.left -= dt;
+    if (this.left <= 0) return this.fail('Time ran out');
+    if (this.integrity <= 0) return this.fail('The refrigerated case broke');
+    const v = this.game.player.inVehicle;
+    const at = this.remaining.find(p => this.near(p.x, p.z, p.radius));
+    if (at && at !== this.remaining[0]) this.pickTarget();
+    const p = this.remaining[0];
+    const ready = at && (p.mode === 'walk' ? !v : v && (p.mode === 'park'
+      ? Math.hypot(v.speed, v.latSpeed || 0) < 1 : v.speedKmh >= (p.minSpeed || 0)));
+    if (!ready) {
+      this.hold = 0;
+      if (at && v && p.minSpeed && !this.missed) {
+        this.missed = true;
+        this.game.hud.toast('Too slow. Turn around for another pass.', 'warn', 2000);
+      }
+      if (!at) this.missed = false;
+      return;
+    }
+    this.hold += dt;
+    if (this.hold < (p.hold || 0)) return;
+    this.game.audio.checkpoint();
+    this.removeMarker(p.marker);
+    this.remaining.shift();
+    if (this.remaining.length) this.pickTarget();
+    else if (++this.stage < this.def.stages.length) this.beginStage();
+    else {
+      if (this.def.effect) this.game.city.landmarks[this.def.effect]();
+      const bonus = this.def.fragile ? this.integrity * 6 : Math.floor(this.left) * 4;
+      this.complete(bonus, this.def.fragile ? this.integrity + '% intact' : Math.floor(this.left) + 's to spare');
+      return;
+    }
+    this.game.hud.subtitle(this.remaining[0].label, 2800);
+  }
+
+  objective() {
+    const p = this.remaining[0];
+    let hint = p.mode === 'walk' ? 'On foot' : p.mode === 'park' ? 'Come to a full stop' : 'Drive through';
+    if (this.hold) hint = 'Hold position · ' + Math.floor(100 * this.hold / p.hold) + '%';
+    else if (this.remaining.length > 1) hint += ' · Any order';
+    if (this.def.fragile && this.stage) hint += ' · Case ' + this.integrity + '%';
+    return { title: this.def.name, lines: [(this.stage + 1) + '/' + this.def.stages.length + ' · ' + p.label, hint],
+      timer: this.left, distance: this.distanceTo(p.x, p.z) };
+  }
+
+  blips() {
+    return this.remaining.map(p => ({ x: p.x, z: p.z, color: p.mode === 'walk' ? '#49edb2' : '#4daaff',
+      label: p.label, pulse: true, onFoot: p.mode === 'walk' }));
+  }
+
+  cleanup() {
+    this.unsubscribe?.();
+    super.cleanup();
+  }
+}
+
+const TYPES = { coast: CoastMission, delivery: Delivery, taxi: Taxi, race: Checkpoints, checkpoints: Checkpoints, collect: Collect, escape: Escape };
 
 /** Mission registry, lifecycle (start / complete / fail / restart) and progress. */
 export class MissionSystem {
@@ -448,7 +535,7 @@ export class MissionSystem {
 
   init() {
     for (const d of this.defs) {
-      const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22 });
+      const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22, beam: d.id !== 'solara' });
       this.startMarkers.push({ def: d, marker: m });
     }
   }
@@ -468,7 +555,9 @@ export class MissionSystem {
     const c = this.canStart(def);
     const g = this.game;
     if (!c.ok) { g.hud.toast(c.msg, 'warn', 2200); g.audio.error(); return false; }
+    g.waypoint = null;
     this.last = def;
+    this.startCar = def.travel ? g.player.inVehicle : null;
     const M = TYPES[def.type];
     this.active = new M(this, def);
     this.setStartMarkersVisible(false);
@@ -484,11 +573,31 @@ export class MissionSystem {
     for (const s of this.startMarkers) s.marker.hidden = !v;
   }
 
+  // Only road starts are eligible for travel. Preserve the current vehicle and ownership.
+  travelTo(def, retry = false) {
+    const g = this.game, p = g.player;
+    const v = p.inVehicle || (retry && !this.startCar?.driver && this.startCar);
+    if (!v || !g.vehicles.list.includes(v)) return false;
+    if (!def.travel || this.active || !p.alive || !v?.isDrivable || g.police.wanted) return false;
+    const { x, z, yaw } = def.start;
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const offset = [0, 6, -6, 12, -12].find(s => !g.vehicles.list.some(other =>
+      other !== v && other.active && Math.hypot(other.x - x - dx * s, other.z - z - dz * s) < 5));
+    if (offset == null) return false;
+    v.place(x + dx * offset, z + dz * offset, yaw);
+    if (!p.inVehicle) g.vehicles.enter(v);
+    p.followVehicle(0);
+    g.cam.yaw = yaw;
+    g.cam.snap = true;
+    if (g.state === 'paused') g.resume();
+    return this.start(def.id);
+  }
+
   restart() {
     const def = this.last;
     if (!def) return;
     if (this.active) this.abort(true);
-    // teleport player to mission start if they are far away
+    if (def.travel && this.travelTo(def, true)) return;
     const g = this.game;
     if (g.state === 'paused') g.resume();
     this.start(def.id);

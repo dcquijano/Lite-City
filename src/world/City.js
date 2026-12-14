@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { DistrictLandmarks } from './DistrictLandmarks.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 import { makeSignTexture } from '../core/Assets.js';
 import { settings } from '../core/Settings.js';
 import { disposeObject } from '../utils/dispose.js';
 import {
-  DIRS, ROAD_W, HWY_W, CURB_H, NB, RING_INSET, WORLD_HALF, SHORE_Z, EXTENT,
+  DIRS, ROAD_W, CURB_H, NB, RING_INSET, BOUNDS, GRID, RUNWAY, SHORE_Z, EXTENT,
   lineC, roadWX, rightOf,
 } from './CityLayout.js';
 import { decorateBuilding, decorateSpecials, decorateBeach, addAtlasQuad } from './Landmarks.js';
@@ -102,6 +103,7 @@ export class City {
     progress(0.55, 'Decorating districts & harbor…');
     decorateSpecials(ctxG, layout);
     decorateBeach(ctxG, layout);
+    this.landmarks = new DistrictLandmarks(this, ctxG);
     this._boats();
     this._horizon();
     await tick();
@@ -168,11 +170,10 @@ export class City {
 
     // Ground collider + world bounds
     this.physics.addStaticBox(0, -0.5, 0, 740, 0.5, 740);
-    const H = WORLD_HALF, T = 5;
-    this.physics.addStaticBox(0, 15, -H - T, H + 10, 15, T);
-    this.physics.addStaticBox(0, 15, H + T, H + 10, 15, T);
-    this.physics.addStaticBox(-H - T, 15, 0, T, 15, H + 10);
-    this.physics.addStaticBox(H + T, 15, 0, T, 15, H + 10);
+    const { west, east, north, south } = BOUNDS;
+    const x = (west + east) / 2, z = (north + south) / 2;
+    for (const edge of [north - 5, south + 5]) this.physics.addStaticBox(x, 15, edge, east - x + 10, 15, 5);
+    for (const edge of [west - 5, east + 5]) this.physics.addStaticBox(edge, 15, z, 5, 15, south - z);
   }
 
   // ---- roads, real 14cm curbs, markings & manholes ------------------------
@@ -184,13 +185,22 @@ export class City {
     const P = ctx.P;
     const YR = 0.04;
 
-    for (let i = 0; i <= NB; i++) {
-      const zEnd = i === NB ? -296 : -EXTENT - ROAD_W / 2;
+    for (let i = GRID.west; i <= GRID.east; i++) {
+      const zEnd = lineC(GRID.north) - ROAD_W / 2;
       R.flat(lineC(i) - roadWX(i) / 2, zEnd, lineC(i) + roadWX(i) / 2, EXTENT + ROAD_W / 2, YR, 0xffffff, 1 / 9);
     }
-    for (let j = 0; j <= NB; j++) {
-      R.flat(-EXTENT - ROAD_W / 2, lineC(j) - ROAD_W / 2, EXTENT + HWY_W / 2, lineC(j) + ROAD_W / 2, YR, 0xffffff, 1 / 9);
+    for (let j = GRID.north; j <= GRID.south; j++) {
+      R.flat(lineC(GRID.west) - ROAD_W / 2, lineC(j) - ROAD_W / 2, lineC(GRID.east) + ROAD_W / 2, lineC(j) + ROAD_W / 2, YR, 0xffffff, 1 / 9);
     }
+
+    const { x0, x1, z, halfWidth, links } = RUNWAY;
+    R.flat(x0, z - halfWidth, x1, z + halfWidth, YR, 0xffffff, 1 / 9);
+    for (const x of links) R.flat(x - 7, z + halfWidth, x + 7, lineC(GRID.north) - 7, YR, 0xffffff, 1 / 9);
+    for (let x = x0 + 22; x < x1 - 22; x += 18) P.flat(x, z - 0.33, x + 9, z + 0.33, 0.055, 0xfff7db);
+    for (const x of [x0 + 4, x1 - 17]) {
+      for (let k = -5; k <= 5; k++) if (k) P.flat(x, z + k * 2 - 0.55, x + 13, z + k * 2 + 0.55, 0.055, 0xffffff);
+    }
+    for (const edge of [z - 12, z + 12]) P.flat(x0, edge, x1, edge + 0.25, 0.055, 0xffe9a5);
 
     // Sidewalk slabs at real curb height (CURB_H = 0.14m) with stone curb border lip
     const curbCol = 0xcfd0ca;
@@ -236,10 +246,9 @@ export class City {
         Math.max(x0, x1) + (x0 === x1 ? w / 2 : 0), Math.max(z0, z1) + (z0 === z1 ? w / 2 : 0), Y, color);
     };
 
-    for (let i = 0; i <= NB; i++) {
+    for (let i = GRID.west; i <= GRID.east; i++) {
       const w = roadWX(i);
-      const zA = i === NB ? -296 : lineC(0) - 7;
-      for (let j = 0; j < NB; j++) {
+      for (let j = GRID.north; j < GRID.south; j++) {
         const z0 = lineC(j) + 7, z1 = lineC(j + 1) - 7, x = lineC(i);
         if (i === NB) {
           solid(x - 0.24, z0, x - 0.24, z1, yellow, 0.16);
@@ -250,19 +259,10 @@ export class City {
         solid(x - w / 2 + 0.55, z0, x - w / 2 + 0.55, z1, white, 0.15);
         solid(x + w / 2 - 0.55, z0, x + w / 2 - 0.55, z1, white, 0.15);
       }
-      if (i === NB) {
-        const zEnd = lineC(0) - 7;
-        solid(lineC(i) - 0.24, zA, lineC(i) - 0.24, zEnd, yellow, 0.16);
-        solid(lineC(i) + 0.24, zA, lineC(i) + 0.24, zEnd, yellow, 0.16);
-        dash(lineC(i) - 5.2, zA, lineC(i) - 5.2, zEnd, white, 0.15);
-        dash(lineC(i) + 5.2, zA, lineC(i) + 5.2, zEnd, white, 0.15);
-        solid(lineC(i) - w / 2 + 0.55, zA, lineC(i) - w / 2 + 0.55, zEnd, white, 0.15);
-        solid(lineC(i) + w / 2 - 0.55, zA, lineC(i) + w / 2 - 0.55, zEnd, white, 0.15);
-      }
     }
-    for (let j = 0; j <= NB; j++) {
+    for (let j = GRID.north; j <= GRID.south; j++) {
       const z = lineC(j);
-      for (let i = 0; i < NB; i++) {
+      for (let i = GRID.west; i < GRID.east; i++) {
         const x0 = lineC(i) + roadWX(i) / 2, x1 = lineC(i + 1) - roadWX(i + 1) / 2;
         dash(x0, z, x1, z, yellow);
         solid(x0, z - 6.45, x1, z - 6.45, white, 0.15);
@@ -328,13 +328,22 @@ export class City {
     const ctxB = { D, S: ctxG.S, N: ctxG.N };
     for (const bd of b.buildings) {
       const opt = { facade: true, uo: bd.uo, top: bd.roof };
-      if (bd.gable) {
+      if (bd.kind === 'container' || bd.hangar) {
+        F.box(bd.x, 0, bd.z, bd.w, bd.h, bd.d, bd.color);
+        const face = bd.z + (bd.hangar ? -1 : 1) * bd.d / 2;
+        const w = bd.hangar ? 27 : bd.w;
+        if (bd.hangar) D.box(bd.x, 0, face, w, 9, 0.18, 0x47586b);
+        for (let x = -w / 2; x <= w / 2; x += bd.hangar ? 3 : 0.58) {
+          D.box(bd.x + x, 0, face, 0.12, bd.h, 0.32, bd.hangar ? 0xaebcc7 : bd.color);
+        }
+        for (let y = 0; y < bd.h; y += 2.75) D.box(bd.x, y, bd.z, bd.w + 0.08, 0.16, bd.d + 0.1, 0x364558);
+      } else if (bd.gable) {
         F.box(bd.x, bd.y0, bd.z, bd.w, bd.h, bd.d, bd.color, { facade: true, uo: bd.uo, noTop: true });
         F.gable(bd.x, bd.y0 + bd.h, bd.z, bd.w, bd.d, bd.roofH || 2.5, bd.roof, bd.alongX, 0.5);
       } else {
         F.box(bd.x, bd.y0, bd.z, bd.w, bd.h, bd.d, bd.color, opt);
       }
-      decorateBuilding(ctxB, bd);
+      if (bd.kind !== 'container' && !bd.hangar) decorateBuilding(ctxB, bd);
       if (bd.collide) this.physics.addStaticBox(bd.x, bd.h / 2, bd.z, bd.w / 2, bd.h / 2, bd.d / 2);
     }
     const group = new THREE.Group();
@@ -696,7 +705,7 @@ export class City {
     const H = new GeoBuilder();
     // Rolling coastal ridge ring encircling West, North, and East (opening to South ocean)
     const segs = 56;
-    const rIn = 345, rMid = 485, rOut = 665;
+    const rIn = 750, rMid = 855, rOut = 960;
     const ridgeY = (ang) => {
       const sz = Math.sin(ang); // +1 = South (ocean)
       const mask = THREE.MathUtils.clamp((0.26 - sz) / 0.38, 0, 1);
@@ -728,7 +737,7 @@ export class City {
     const cols = [0x7d8a98, 0x8996a4, 0x72808e, 0x919ca8];
     for (let k = 0; k < 28; k++) {
       const ang = -Math.PI * 0.92 + (k / 27) * Math.PI * 0.84; // NW -> N -> NE arc
-      const r = 345 + hash2(k, 1.3) * 65;
+      const r = 750 + hash2(k, 1.3) * 65;
       const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
       const w = 16 + hash2(k, 2.7) * 22;
       const d = 14 + hash2(k, 4.1) * 18;
@@ -947,6 +956,7 @@ export class City {
 
   /** Update distance LOD, ambient animation, active streetlights and grass. */
   update(dt, camPos, time) {
+    this.landmarks.update(dt, camPos);
     const q = settings.get('quality');
     const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
     this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist);

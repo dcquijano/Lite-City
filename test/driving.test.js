@@ -51,8 +51,8 @@ test('parked handbrake stays put, reverse inverts steering', () => {
   assert.ok(step(4, false).yawRate * step(-4, false).yawRate < 0);
 });
 
-test('every approach at all 49 intersections leads to a valid exit without a U-turn', () => {
-  assert.equal(city.nodes.length, 49);
+test('every approach at all 143 intersections leads to a valid exit without a U-turn', () => {
+  assert.equal(city.nodes.length, 143);
   const choices = [0, 0.2, 0.4, 0.56, 0.79, 0.9999];
   for (const node of city.nodes) {
     for (let direction = 0; direction < 4; direction++) {

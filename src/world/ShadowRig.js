@@ -199,6 +199,8 @@ export class ShadowRig {
     if (p.alive && !p.inVehicle && g.state !== 'menu') b.add(p.x, p.z, 1.0, 1.0, p.yaw, L.groundY(p.x, p.z) + 0.03);
     if (g.state === 'menu' && g.opening) {
       const car = g.opening.car;
+      const { x, z } = g.opening.actor.group.position;
+      b.add(x, z, 1.1, 0.85, 0, L.groundY(x, z) + 0.033);
       b.add(car.x, car.z, 3.3, 6.7, car.yaw, L.groundY(car.x, car.z) + 0.031);
     }
     for (const v of g.vehicles.list) {

@@ -8,9 +8,16 @@ export const HWY_W = 22;
 export const SIDEWALK = 4;
 export const CURB_H = 0.14;
 export const PITCH = 70;
-export const NB = 6; // blocks per axis => 7 road lines per axis
+export const NB = 6; // Original core width and Eastway road index.
 export const EXTENT = 210;
-export const WORLD_HALF = 300;
+// Signed indices keep the original harbor, shops, saves and mission coordinates fixed.
+export const GRID = { west: -3, east: 9, north: -4, south: 6 };
+export const BOUNDS = { west: -476, east: 476, north: -568, south: 302 };
+export const RUNWAY = { x0: -42, x1: 449, z: -526, halfWidth: 13, links: [0, 420] };
+export const inBounds = (x, z, margin = 0) => x >= BOUNDS.west + margin && x <= BOUNDS.east - margin
+  && z >= BOUNDS.north + margin && z <= BOUNDS.south - margin;
+const stride = GRID.east - GRID.west + 1;
+const indexAt = (i, j) => (j - GRID.north) * stride + i - GRID.west;
 export const SHORE_Z = 268; // water starts here
 export const RING_INSET = 2.6;
 export const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // +x, +z, -x, -z
@@ -34,6 +41,10 @@ export const DISTRICT_META = {
   residential: { id: 'residential', name: 'Oakwood', color: '#789e68' },
   industrial: { id: 'industrial', name: 'Eastside Industrial', color: '#8f8474' },
   harbor: { id: 'harbor', name: 'Bayside Harbor', color: '#70a4b8' },
+  solara: { id: 'solara', name: 'Solara Beach', color: '#e29b75' },
+  heights: { id: 'heights', name: 'Crown Heights', color: '#8299c9' },
+  port: { id: 'port', name: 'Port Cobre', color: '#d98753' },
+  aviation: { id: 'aviation', name: 'Pacific Airfield', color: '#8fc8cb' },
   highway: { id: 'highway', name: 'Eastway Express', color: '#6e7682' },
 };
 
@@ -97,8 +108,14 @@ export class CityLayout {
       manholes: [],
       powerLines: [], // pairs [ax, ay, az, bx, by, bz]
     };
+    this._nodeGrid = [];
+    this._blockGrid = [];
     this._buildNodes();
     this._buildBlocks(rng);
+    // Author extensions with an independent seed after all six original rows.
+    this.rng = makeRng(639901);
+    this._expand(this.rng);
+    this.rng = rng;
     for (const b of this.blocks) {
       const offset = { parking: 0, gas: 0, garage: 19, police: 24, hospital: 28 }[b.type];
       if (offset == null) continue;
@@ -111,27 +128,29 @@ export class CityLayout {
 
   // ---- nodes -------------------------------------------------------------
   _buildNodes() {
-    for (let j = 0; j <= NB; j++) {
-      for (let i = 0; i <= NB; i++) {
-        this.nodes.push({
-          id: j * (NB + 1) + i, i, j, x: lineC(i), z: lineC(j),
+    for (let j = GRID.north; j <= GRID.south; j++) {
+      for (let i = GRID.west; i <= GRID.east; i++) {
+        const node = {
+          id: this.nodes.length, i, j, x: lineC(i), z: lineC(j),
           hx: roadWX(i) / 2, hz: ROAD_W / 2,
-          off: (i * 7 + j * 13) % 40 * 1.0,
+          off: ((i * 7 + j * 13) % 40 + 40) % 40,
           highway: i === NB,
-        });
+        };
+        this.nodes.push(node);
+        this._nodeGrid[indexAt(i, j)] = node;
       }
     }
   }
   node(i, j) {
-    if (i < 0 || j < 0 || i > NB || j > NB) return null;
-    return this.nodes[j * (NB + 1) + i];
+    if (i < GRID.west || i > GRID.east || j < GRID.north || j > GRID.south) return null;
+    return this._nodeGrid[indexAt(i, j)];
   }
   neighbor(node, d) {
     return this.node(node.i + DIRS[d][0], node.j + DIRS[d][1]);
   }
   nearestNode(x, z) {
-    const i = clamp(Math.round((x + EXTENT) / PITCH), 0, NB);
-    const j = clamp(Math.round((z + EXTENT) / PITCH), 0, NB);
+    const i = clamp(Math.round((x + EXTENT) / PITCH), GRID.west, GRID.east);
+    const j = clamp(Math.round((z + EXTENT) / PITCH), GRID.north, GRID.south);
     return this.node(i, j);
   }
   halfLen(node, d) {
@@ -193,22 +212,25 @@ export class CityLayout {
   }
 
   // ---- blocks ------------------------------------------------------------
+  _addBlock(bi, bj, type, district) {
+    const x0 = lineC(bi) + roadWX(bi) / 2, x1 = lineC(bi + 1) - roadWX(bi + 1) / 2;
+    const z0 = lineC(bj) + ROAD_W / 2, z1 = lineC(bj + 1) - ROAD_W / 2;
+    const block = {
+      id: this.blocks.length, bi, bj, type, district, x0, x1, z0, z1,
+      cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0,
+      lot: { x0: x0 + SIDEWALK, x1: x1 - SIDEWALK, z0: z0 + SIDEWALK, z1: z1 - SIDEWALK },
+      buildings: [],
+    };
+    this.blocks.push(block);
+    this._blockGrid[indexAt(bi, bj)] = block;
+    return block;
+  }
+
   _buildBlocks(rng) {
-    for (let bj = 0; bj < NB; bj++) {
-      for (let bi = 0; bi < NB; bi++) {
-        const x0 = lineC(bi) + roadWX(bi) / 2;
-        const x1 = lineC(bi + 1) - roadWX(bi + 1) / 2;
-        const z0 = lineC(bj) + ROAD_W / 2;
-        const z1 = lineC(bj + 1) - ROAD_W / 2;
-        const type = BLOCK_MAP[bj][bi];
-        const district = blockDistrict(bi, bj, type);
-        const b = {
-          id: bj * NB + bi, bi, bj, type, district, x0, x1, z0, z1,
-          cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0,
-          lot: { x0: x0 + SIDEWALK, x1: x1 - SIDEWALK, z0: z0 + SIDEWALK, z1: z1 - SIDEWALK },
-          buildings: [],
-        };
-        this.blocks.push(b);
+    for (let j = 0; j < NB; j++) {
+      for (let i = 0; i < NB; i++) {
+        const type = BLOCK_MAP[j][i];
+        this._addBlock(i, j, type, blockDistrict(i, j, type));
       }
     }
     for (const b of this.blocks) {
@@ -225,9 +247,54 @@ export class CityLayout {
     this._genBeach(rng);
   }
 
+  _expand(rng) {
+    for (let j = GRID.north; j < GRID.south; j++) {
+      for (let i = GRID.west; i < GRID.east; i++) {
+        if (this.block(i, j)) continue;
+        const district = i < 0 && j >= 1 ? 'solara' : i >= NB && j >= 0 ? 'port'
+          : j === GRID.north || (i >= NB && j < 0) ? 'aviation' : 'heights';
+        const b = this._addBlock(i, j, 'extension', district);
+        const building = (kind, dx, dz, w, d, h, color, extra = {}) => this._addBuilding(b, {
+          kind, x: b.cx + dx, z: b.cz + dz, w, d, h, color, roof: 0x56616d, ...extra,
+        });
+        if (district === 'solara') {
+          const t = rng.pick([0xf5bfac, 0xbfe7e1, 0xffe1b6, 0xefd7ce]);
+          building('apt', 0, -9, rng.range(31, 41), 19, 3.2 * rng.int(4, 10), t, { balconies: true, storefront: true });
+          building('mid', -12, 13, 17, 14, 6.4, 0xffead7, { storefront: true });
+          this.trees.push({ x: b.cx + 16, z: b.cz + 14, palm: true, s: 1.5, tint: 0.5, collide: true });
+        } else if (district === 'heights') {
+          const h = (i === 3 && j === -2) ? 134.4 : 3.2 * rng.int(8, 27);
+          const color = rng.pick([0x7593b0, 0xc6d6dd, 0x5a7f91, 0xa9abbe, 0x9cb8c4]);
+          building('tower', -8, -5, 22, rng.range(20, 30), h, color);
+          building('mid', 13, 9, 14, 22, 3.2 * rng.int(3, 8), 0xecdcca, { storefront: true });
+        } else if (district === 'port') {
+          building('warehouse', -1, -10, 35, 20, rng.range(7, 12), rng.pick([0x8c9da3, 0xbda789, 0xa27865]));
+          // Stacks double as collision volumes and map footprints.
+          for (const dx of [-13, 0, 13]) {
+            building('container', dx, 12, 11.7, 3, rng.int(1, 3) * 2.75, rng.pick([0x227585, 0xb95338, 0xe2ab3b, 0x3c5e94]));
+          }
+        } else {
+          if (j === GRID.north && i === 5) {
+            building('tower', 0, 4, 8, 8, 28, 0xdce1e3, { control: true });
+          } else if (j === GRID.north) {
+            building('warehouse', 0, 8, 38, 24, 11, 0xb5c4ca, { hangar: true });
+          } else building('mid', 0, 0, 29, 31, rng.int(2, 6) * 3.2, 0x9cacbd, { storefront: true });
+        }
+        this._genStreetProps(b, rng);
+      }
+    }
+    for (const sign of [-1, 1]) {
+      for (let i = 0; i < 12; i++) {
+        const x = sign * (225 + i * 17);
+        if (Math.abs(x + 265) < 23 || (sign > 0 && i % 4 !== 0)) continue;
+        this.trees.push({ x, z: rng.range(226, 232), palm: true, s: rng.range(1, 1.54), tint: rng(), collide: true });
+      }
+    }
+  }
+
   block(bi, bj) {
-    if (bi < 0 || bj < 0 || bi >= NB || bj >= NB) return null;
-    return this.blocks[bj * NB + bi];
+    if (bi < GRID.west || bj < GRID.north || bi >= GRID.east || bj >= GRID.south) return null;
+    return this._blockGrid[indexAt(bi, bj)] ?? null;
   }
   blockAt(x, z) {
     const bi = Math.floor((x + EXTENT) / PITCH), bj = Math.floor((z + EXTENT) / PITCH);
@@ -237,12 +304,13 @@ export class CityLayout {
   }
 
   districtAt(x, z) {
-    if (x >= lineC(NB) - HWY_W / 2 - 4 && z < 217) return DISTRICT_META.highway;
-    if (z >= 214) return DISTRICT_META.harbor;
+    if (z < lineC(GRID.north) - 7 && x >= RUNWAY.x0) return DISTRICT_META.aviation;
+    if (Math.abs(x - lineC(NB)) < HWY_W / 2 && z < 217) return DISTRICT_META.highway;
+    if (z >= 210) return x < -210 ? DISTRICT_META.solara : x > 221 ? DISTRICT_META.port : DISTRICT_META.harbor;
     const b = this.blockAt(x, z);
     if (b) return DISTRICT_META[b.district] || DISTRICT_META.downtown;
-    const bi = clamp(Math.floor((x + EXTENT) / PITCH), 0, NB - 1);
-    const bj = clamp(Math.floor((z + EXTENT) / PITCH), 0, NB - 1);
+    const bi = clamp(Math.floor((x + EXTENT) / PITCH), GRID.west, GRID.east - 1);
+    const bj = clamp(Math.floor((z + EXTENT) / PITCH), GRID.north, GRID.south - 1);
     const near = this.block(bi, bj);
     return DISTRICT_META[near?.district || 'downtown'];
   }
@@ -531,12 +599,12 @@ export class CityLayout {
   _buildHighwayProps(rng) {
     const hx = lineC(NB);
     const half = HWY_W / 2;
-    // Double-arm tall highway cobra lamps along eastern outer shoulder & north approach
-    for (let z = -280; z <= 200; z += 36) {
-      if (Math.abs((z + EXTENT) % PITCH) < 12) continue;
+    // Keep all highway furniture outside the new east-west intersections.
+    for (let j = GRID.north; j < GRID.south; j++) {
+      const z = lineC(j) + PITCH / 2;
       this.lamps.push({ x: hx + half + 1.2, z, dx: -1, dz: 0, highway: true });
       this.colliders.push({ x: hx + half + 1.2, y: 3, z, hx: 0.22, hy: 3, hz: 0.22 });
-      // Highway concrete Jersey barriers along the outer east edge
+      // Highway concrete Jersey barriers along the east shoulder
       this.props.barriers.push({ x: hx + half + 0.6, z: z + 10, yaw: Math.PI / 2 });
       this.props.barriers.push({ x: hx + half + 0.6, z: z - 10, yaw: Math.PI / 2 });
     }
@@ -552,10 +620,10 @@ export class CityLayout {
       if (rng.chance(0.6)) {
         this.props.manholes.push({ x: node.x + rng.range(-2.5, 2.5), z: node.z + rng.range(-2.5, 2.5) });
       }
-      if (node.i < NB && rng.chance(0.5)) {
+      if (node.i < GRID.east && rng.chance(0.5)) {
         this.props.manholes.push({ x: node.x + PITCH * 0.5 + rng.range(-8, 8), z: node.z + rng.range(-3, 3) });
       }
-      if (node.j < NB && rng.chance(0.5)) {
+      if (node.j < GRID.south && rng.chance(0.5)) {
         this.props.manholes.push({ x: node.x + rng.range(-3, 3), z: node.z + PITCH * 0.5 + rng.range(-8, 8) });
       }
     }
@@ -610,7 +678,7 @@ export class CityLayout {
       r.W = r.x1 - r.x0; r.H = r.z1 - r.z0; r.P = 2 * (r.W + r.H);
       this.rings.push(r);
     }
-    const beach = { id: 100, block: null, x0: -195, x1: 195, z0: 225.5, z1: 250 };
+    const beach = { id: this.rings.length, block: null, x0: -195, x1: 195, z0: 225.5, z1: 250 };
     beach.W = beach.x1 - beach.x0; beach.H = beach.z1 - beach.z0; beach.P = 2 * (beach.W + beach.H);
     this.rings.push(beach);
     this.beachRing = beach;
@@ -679,7 +747,7 @@ export class CityLayout {
     if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return 'wood';
     if (z > SHORE_Z) return 'water';
     if (z >= 217 && z <= 224) return 'wood';
-    if (z > 224) return 'sand';
+    if (z > 224) return (x >= 225 && x <= 420) || (x >= -276 && x <= -250 && z <= 261) ? 'concrete' : 'sand';
     if (this.isGrass(x, z)) return 'grass';
     const b = this.blockAt(x, z);
     if (b) {
@@ -700,7 +768,11 @@ export class CityLayout {
       return this.onDriveway(b, x, z) ? 0.085 : CURB_H;
     }
     if (this.onRoad(x, z)) return 0.04;
-    if (z > 224 && z <= SHORE_Z + 8) return 0.02;
+    if (z > 224 && z <= SHORE_Z + 8) {
+      if (x >= 225 && x <= 420 && z <= SHORE_Z) return 0.057;
+      if (x >= -276 && x <= -250 && z <= 261) return 0.045;
+      return 0.02;
+    }
     return 0;
   }
 
@@ -723,7 +795,7 @@ export class CityLayout {
       return false;
     }
     if (this.onRoad(x, z)) return false;
-    return Math.abs(x) < 290 && Math.abs(z) < 290;
+    return inBounds(x, z);
   }
 
   insideBuilding(x, z, r = 0, out = null) {
@@ -739,7 +811,11 @@ export class CityLayout {
     return false;
   }
   onRoad(x, z) {
-    if (Math.abs(x - lineC(NB)) <= HWY_W / 2 && z >= -296 && z <= EXTENT + ROAD_W / 2) return true;
-    return !this.blockAt(x, z) && Math.abs(x) < EXTENT + 12 && Math.abs(z) < EXTENT + 12;
+    if (z < lineC(GRID.north) - 7) {
+      return (Math.abs(z - RUNWAY.z) <= RUNWAY.halfWidth && x >= RUNWAY.x0 && x <= RUNWAY.x1)
+        || (z >= RUNWAY.z && RUNWAY.links.some(link => Math.abs(x - link) <= 7));
+    }
+    return z <= lineC(GRID.south) + 7 && x >= lineC(GRID.west) - 7 && x <= lineC(GRID.east) + 7
+      && !this.blockAt(x, z);
   }
 }

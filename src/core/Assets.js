@@ -735,6 +735,33 @@ export class Assets {
     });
 
     m.vertex = std({ vertexColors: true, roughness: 0.82 });
+    // One material per character. Sample in bind space so creases move with the cloth.
+    m.character = std({ vertexColors: true, roughness: 0.85 });
+    patchMaterial(m.character, 'characterSurfaces', (shader) => {
+      const vars = 'varying vec3 vRest; varying float vSurface;';
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float surfaceType; ' + vars)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vSurface = surfaceType;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + vars)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float skinMask = 1.0 - step(0.5, abs(vSurface - 1.0));
+          float hairMask = step(1.5, vSurface);
+          float cloth = 1.0 - skinMask - hairMask;
+          float crease = sin(86.0*vRest.y + 19.0*vRest.x + 26.0*vRest.z);
+          float fold = exp(-12.0*abs(vRest.y-1.08)) + exp(-18.0*abs(vRest.y-0.46));
+          float fibers = sin(510.0*vRest.x + 70.0*sin(8.0*vRest.y) + 210.0*vRest.z);
+          float detail = 1.0 - smoothstep(0.002, 0.014, length(fwidth(vRest)));
+          diffuseColor.rgb *= 1.0 + cloth * fold * crease * 0.105 + hairMask * fibers * detail * 0.19;
+          float cheek = exp(-60.0 * abs(vRest.y - 1.676)) * smoothstep(0.025, 0.075, vRest.z);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.1, 0.89, 0.89), cheek * skinMask);`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = 0.86 - 0.31 * skinMask - 0.41 * hairMask;`)
+        .replace('#include <opaque_fragment>', `
+          float rim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          outgoingLight += diffuseColor.rgb * rim * vec3(0.24, 0.11, 0.065) * skinMask;
+          #include <opaque_fragment>`);
+    });
     m.vertexFlat = std({ vertexColors: true, flatShading: true, roughness: 0.9 });
     m.basic = new THREE.MeshBasicMaterial({ vertexColors: true });
 

@@ -284,7 +284,7 @@ export class Game {
     this.opening.hide();
     this.ui.hide('gameover');
     this.mission.abort(true);
-    this.mission.last = null;
+    this.mission.last = this.mission.startCar = null;
     this.police.reset();
     this.pickups.clearDrops();
     this.shopOpen = false;
@@ -295,7 +295,7 @@ export class Game {
       this.mission.fromJSON(save.missions);
       this.pickups.applyCollected(save.collected || []);
     } else {
-      this.economy.reset();
+      this.economy.reset(this.opening.driver);
       Object.assign(this.economy.vehicles[0], HARBOR);
       this.mission.fromJSON({});
       this.pickups.applyCollected([]);
@@ -916,6 +916,7 @@ export class Game {
     // --- camera (always)
     if (st === 'menu') this.opening.frame(rawDt);
     else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0);
+    this.city.landmarks.frameFinale(this, dt);
     this.camera.updateMatrixWorld();
 
     // --- environment & visuals

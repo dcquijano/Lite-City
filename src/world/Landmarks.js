@@ -1,4 +1,4 @@
-import { CURB_H, RING_INSET, SHORE_Z } from './CityLayout.js';
+import { BOUNDS, CURB_H, RING_INSET, SHORE_Z } from './CityLayout.js';
 import { signAtlasUV } from '../core/Assets.js';
 
 /**
@@ -104,7 +104,7 @@ export function decorateBuilding(ctx, b) {
         D.box(b.x, baseY + 3.25, fz + 0.14, signW + 0.22, signH + 0.18, 0.2, 0x242830);
         addAtlasQuad(S, b.x, baseY + 3.25 + signH / 2 + 0.09, fz + 0.26, signW, signH, 0, b.signIdx);
         // Emissive neon storefront tube accents + vertical street marquee (visible from every avenue direction)
-        if (N && (b.district === 'downtown' || b.district === 'harbor')) {
+        if (N && (['downtown', 'harbor', 'heights', 'solara'].includes(b.district))) {
           const neonCols = [0x38e4ff, 0xff54a8, 0xffca48, 0x4cff9e, 0xff7040];
           const nc = neonCols[b.signIdx % neonCols.length];
           const nc2 = neonCols[(b.signIdx + 2) % neonCols.length];
@@ -422,7 +422,7 @@ function buildPier(D, W, col, p, endRail = true) {
 export function decorateBeach(ctx, layout) {
   const { D, W } = ctx;
   const beach = layout.beach;
-  W.flat(-300, 217, 300, 224, 0.1, 0xffffff, 1 / 3);
+  W.flat(BOUNDS.west, 217, BOUNDS.east, 224, 0.1, 0xffffff, 1 / 3);
   W.box(0, 0.0, 220.5, 600, 0.1, 7, 0xd0b08a, { noTop: true, noBottom: true });
 
   // Main boardwalk pier + East marina pier

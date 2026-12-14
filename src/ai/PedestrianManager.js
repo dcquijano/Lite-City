@@ -62,9 +62,12 @@ export class PedestrianManager {
     const free = this.pool.find((p) => !p.active);
     if (!free) return false;
     const px = g.player.x, pz = g.player.z;
+    const nearby = lay.rings.filter(r => r.x1 >= px - SPAWN_MAX && r.x0 <= px + SPAWN_MAX
+      && r.z1 >= pz - SPAWN_MAX && r.z0 <= pz + SPAWN_MAX);
+    if (!nearby.length) return false;
     const minD = initial ? 14 : SPAWN_MIN;
     for (let tries = 0; tries < 12; tries++) {
-      const ring = pick(lay.rings);
+      const ring = pick(nearby);
       const s = Math.random() * ring.P;
       lay.ringPoint(ring, s, _tmp);
       const d2 = dist2(_tmp.x, _tmp.z, px, pz);

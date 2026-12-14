@@ -5,6 +5,10 @@ import { loopVoice, synthesizeEngineLayers } from './Synthesis.js';
 const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 const DISTRICTS = {
+  solara: { level: 0.10, frequency: 380, traffic: 0.6, wind: 0.09 },
+  heights: { level: 0.14, frequency: 320, traffic: 1.25, wind: 0.04 },
+  port: { level: 0.19, frequency: 100, traffic: 0.8, wind: 0.065 },
+  aviation: { level: 0.16, frequency: 195, traffic: 0.45, wind: 0.10 },
   downtown: { level: 0.12, frequency: 270, traffic: 1, wind: 0.025 },
   residential: { level: 0.05, frequency: 185, traffic: 0.6, wind: 0.026 },
   industrial: { level: 0.18, frequency: 135, traffic: 0.85, wind: 0.032 },

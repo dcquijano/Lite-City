@@ -40,7 +40,7 @@ export function gunGeometry(kind) {
 }
 
 /**
- * Low-poly rigged humanoid (14-bone THREE.SkinnedMesh, 1 draw call) with a
+ * Rigged humanoid (17-bone THREE.SkinnedMesh, 1 draw call) with a
  * THREE.AnimationMixer crossfade state machine, head look-at, weapon socket,
  * and 3-tier distance LOD.
  */
@@ -65,7 +65,7 @@ export class CharacterModel {
 
     const geo = buildCharacterGeometry(this.outfit);
     this._geo = geo;
-    this.mesh = new THREE.SkinnedMesh(geo, this.mat);
+    this.mesh = new THREE.SkinnedMesh(geo, assets.mat.character || this.mat);
     this.mesh.add(rootBone);
     this.mesh.bind(skeleton);
     this.mesh.castShadow = true;
@@ -226,6 +226,9 @@ export class CharacterModel {
     const curAct = this.actions[this.curState];
     if (curAct) curAct.timeScale = timeScale;
     this.mixer.update(stepDt);
+    // Phase offset keeps crowds from blinking together.
+    const phase = (this.mixer.time + this.mesh.id * 0.73) % 4.1;
+    this.bones[16].scale.y = st.dead ? 0.025 : clamp(Math.abs(phase - 3.8) / 0.085, 0.025, 1);
     this.headPose.copy(this.headBone.quaternion);
     this.neckPose.copy(this.neckBone.quaternion);
 

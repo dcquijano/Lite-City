@@ -75,6 +75,7 @@ export class Rasterizer {
     // Roads clipped against the near plane can span the entire screen yet
     // cover only a handful of pixels on each row. Intersect the barycentric
     // half-planes once per scanline instead of testing a huge empty box.
+    const normalizer = s.smooth ? 1 / a.v : 1;
     const spans = right - left > 32;
     const dax = -dbx - dcx;
     for (let j = top; j <= bottom; j++) {
@@ -106,6 +107,10 @@ export class Rasterizer {
         if (iz < zbuf[k]) continue;
         const z = 1 / iz;
         let r = s.r, g = s.g, b = s.b, opacity = s.alpha;
+        if (s.smooth) {
+          const light = (ua + tb * ub + tc * uc) * z * normalizer;
+          r *= light; g *= light; b *= light;
+        }
         if (tex) {
           let u = (ua + tb * ub + tc * uc) * z;
           let v = (va + tb * vb + tc * vc) * z;

@@ -26,15 +26,23 @@ Traffic runs at the same fixed rate. A driver chooses an outgoing lane before ar
 - **Buildings** use atlas-aligned window lighting and a view-dependent rear wall to suggest interior depth. These windows are visual details. Buildings have no walkable rooms.
 - **Software rendering** is loaded on demand if the canvas cannot supply WebGL 2. It clips triangles against the near plane, interpolates texture coordinates in perspective, tests reciprocal depth and draws sky into uncovered pixels. The pixel budget starts at 360,000 before resolution scaling. This path simplifies materials and distant objects and omits GPU post-processing, live planar reflections and the 3D shop preview. WebAssembly and Canvas 2D are still required.
 
+## City expansion and characters
+
+- The signed indices in `world/CityLayout.js` keep the first 36 blocks and legacy landmarks at fixed coordinates. The extension has a separate random seed. Rendering, traffic and minimap bounds all read the same grid.
+- `world/Navigation.js` builds an undirected road graph plus the two runway connections. The GPS projects the player and destination onto road segments and uses Dijkstra’s algorithm between the segment endpoints. Green on-foot goals use a direct bearing.
+- `missions/Coast.js` describes the routes. `CoastMission` owns stop timers, optional unordered groups, cargo damage subscriptions and cleanup. The circuit reuses the timed checkpoint runner. Vehicle travel checks occupancy before moving the driven car.
+- `world/DistrictLandmarks.js` batches structural members, counter-rotates wheel cabins, and owns the aircraft and light-show sequences. The finale camera yields to player input and respects reduced motion.
+- `player/CharacterRig.js` connects elliptical profiles with shared normals and two-joint blends. Separate ankles roll through strides. A shared eye bone blinks. The character shader separates skin, hair and fabric within the same mesh. The software renderer shades the deformed normals of nearby characters.
+
 ## Session and save compatibility
 
 `world/HarborStart.js` manages an isolated preview car with its physics body disabled. Starting a new game activates the player's owned sedan at the harbor. The time picker affects the preview and new games. Continuing uses the saved clock.
 
-The existing `litecity.save.v1` record has two optional additions. `drivingUid` refers to an available owned car. Missing or unavailable cars fall back to the saved player position. `weather` contains the weather state, time until the next transition and road moisture. A manual weather selection takes priority. Old records load without either field. Saves remain scoped to one browser origin and are not synchronized between deployments.
+The existing `litecity.save.v1` record has three optional additions. `economy.driver` selects a character. Missing values select Kai while retaining equipped clothes. `drivingUid` refers to an available owned car. Missing or unavailable cars fall back to the saved player position. `weather` contains the weather state, time until the next transition and road moisture. A manual weather selection takes priority. Old records load without these fields. Saves remain scoped to one browser origin and are not synchronized between deployments.
 
 ## Verification
 
-Run `npm ci`, `npm test` and `npm run build`. The test suite uses Node's built-in runner. It covers all five vehicle types, 49 intersections, stationary queues, driveway heights, reverse camera thresholds, animation drift, weather restoration, reflection cleanup and software depth and clipping.
+Run `npm ci`, `npm test` and `npm run build`. The test suite uses Node's built-in runner. It covers all five vehicle types, 143 intersections, all six coastal missions, cargo damage, routing, joint weights, character persistence, stationary queues, driveway heights, reverse camera thresholds, animation drift, weather restoration, reflection cleanup and software depth and clipping.
 
 For a visual check use `npm run preview` with a disposable browser profile.
 

@@ -1,3 +1,4 @@
+import { inBounds } from '../world/CityLayout.js';
 import * as THREE from 'three';
 import { Vehicle } from './Vehicle.js';
 import { VEHICLE_TYPES } from './VehicleTypes.js';
@@ -166,7 +167,7 @@ export class VehicleManager extends Emitter {
     for (const [ox, oz] of cands) {
       const x = v.x + ox, z = v.z + oz;
       if (g.layout.insideBuilding(x, z, 0.5)) continue;
-      if (Math.abs(x) > 295 || Math.abs(z) > 295) continue;
+      if (!inBounds(x, z, 4)) continue;
       if (!g.physics.lineOfSight(v.x, 1.0, v.z, x, 1.0, z)) continue;
       return { x, z };
     }

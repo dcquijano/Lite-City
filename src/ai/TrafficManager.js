@@ -68,8 +68,10 @@ export class TrafficManager {
   spawn(v, initial = false) {
     const g = this.game, lay = g.layout;
     const px = g.player.x, pz = g.player.z;
+    const nearby = lay.nodes.filter(n => dist2(px, pz, n.x, n.z) <= (SPAWN_MAX + 65) ** 2);
+    if (!nearby.length) return false;
     for (let tries = 0; tries < 16; tries++) {
-      const n = pick(lay.nodes);
+      const n = pick(nearby);
       const d = Math.floor(Math.random() * 4);
       const m = lay.neighbor(n, d);
       if (!m) continue;

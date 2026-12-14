@@ -1,6 +1,6 @@
 # Lite City
 
-Explore five districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
+Explore nine districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
 
 ## Quick start
 
@@ -11,11 +11,26 @@ npm ci
 npm run dev
 ```
 
-Choose **Day**, **Sunset** or **Night** and select **New game** to drive from Bayside Harbor in the red sedan. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
+Choose **Kai** or **Mira**, then **Day**, **Sunset** or **Night** and select **New game** to drive from Bayside Harbor in the red sedan. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
 
 Try **Settings → Graphics → Weather → Storm**, then return to clear weather. Watch the road dry and compare braking on the same stretch of road. The **High** preset adds reflections of nearby buildings and traffic in wet asphalt.
 
 Run `npm test` for automated checks and `npm run build` for the production bundle. Use `npm run preview` to serve it locally, or upload the contents of `dist/` to a static host. See [Architecture](ARCHITECTURE.md) for system boundaries, rendering tradeoffs and verification steps.
+
+## The coastal expansion
+
+Press **E** in your starting car to begin **Opening Night**. Follow the gold route, stop inside the blue ring, then use **F** to step out and walk to the green markers. The short finale shot ends when you move the mouse or press a key.
+
+For all six new missions, open **Esc → Missions** and choose **Travel & start** while driving with a clear wanted level. **Set waypoint** lets you drive to the starting line yourself. **M** opens the city map. Manual waypoints take priority over the automatic mission route.
+
+| Mission | Objective | First base payout |
+| --- | --- | --- |
+| Opening Night | Deliver passes and start the Solara wheel show | $1,200 |
+| Longshore Shift | Park at the docks and inspect both cranes on foot | $1,650 |
+| Cold Chain | Keep a refrigerated shipment intact on the way to St. Marina | $2,350 |
+| Clear for Takeoff | Check the runway lights and reach 85 km/h at the center | $2,400 |
+| Crown Circuit | Complete a 16-gate race from the beach through the towers | $2,900 |
+| Last Light | Sync three feeds in any order and return for the festival | $4,100 |
 
 ## Controls
 
@@ -42,8 +57,8 @@ arrow keys always rotate the camera.
 
 ## What is in the game
 
-* **City** – 6 × 6 block procedural city across five distinct districts (**Midtown** downtown, **Oakwood** residential,
-  **Eastside Industrial**, **Bayside Harbor** waterfront, and **Eastway** highway), encircled by distant coastal hills and
+* **City** – 12 × 10 block procedural city across nine districts (**Midtown** downtown, **Oakwood** residential,
+  **Eastside Industrial**, **Bayside Harbor** waterfront, **Eastway** highway, **Solara Beach**, **Port Cobre**, **Crown Heights**, and **Pacific Airfield**), encircled by distant coastal hills and
   background skyline. Features PBR asphalt roads with macro-variation, lane arrows, crosswalks, manholes, and 14 cm granite
   curbs; modular buildings (plinth bases, recessed normal-mapped windows with per-window randomized night lighting, belt
   courses, parapets, cornices, balconies, AC units, rooftop HVAC/water towers, storefronts with awnings and a shared sign
@@ -51,7 +66,7 @@ arrow keys always rotate the camera.
   billboards, power lines) plus a small pool of real night streetlights; alpha-tested wind-swaying trees, palms, bushes,
   and near-player grass tufts; and a waterfront with boardwalk, twin piers, lighthouse, moored bobbing boats, wet sand,
   and dual-normal-map Fresnel/foam ocean water.
-* **Player & NPCs** – 14-bone rigged low-poly `SkinnedMesh` characters (1 draw call each) with a `THREE.AnimationMixer`
+* **Player & NPCs** – 17-bone rigged `SkinnedMesh` characters (1 draw call each) with a `THREE.AnimationMixer`
   crossfade state machine (idle, walk, run, sprint, jump start/air/land, crouch, aim, shoot, reload, 3-hit melee combo,
   hit flinch, ragdoll death collapse, vehicle enter/drive/ride), head look-at, footsteps by surface (asphalt, concrete,
   grass, sand, wood, water), 6+ civilian & police/SWAT archetype variants, and 3-tier distance LOD.
@@ -68,7 +83,7 @@ arrow keys always rotate the camera.
 * **Wanted system** – 5 stars. Witnessed crimes raise your level; police investigate, pursue, deploy more cars and SWAT
   officers at higher levels. Break line-of-sight long enough and the stars drop. Getting arrested or killed respawns you
   at the police station / hospital with a fee.
-* **Missions** – Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
+* **Missions** – The six coastal missions above plus Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
   challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.
 * **Economy** – cash, mission rewards, vehicles (buy/repair/sell/recover), healing, armor, weapons, ammunition and

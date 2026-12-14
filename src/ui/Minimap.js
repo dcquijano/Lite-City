@@ -1,9 +1,10 @@
-import { PITCH, NB, ROAD_W, HWY_W, SIDEWALK, lineC, roadWX, SHORE_Z, EXTENT, DISTRICT_META } from '../world/CityLayout.js';
+import { GRID, BOUNDS, RUNWAY, lineC, roadWX, SHORE_Z, DISTRICT_META } from '../world/CityLayout.js';
+import { roadRoute } from '../world/Navigation.js';
 import { SHOP_META } from '../economy/Shops.js';
 import { clamp } from '../utils/math.js';
 
-const MAP_HALF = 310;
-const MAP_PX = 1024;
+const MAP_HALF = 580;
+const MAP_PX = 1792;
 const S = MAP_PX / (MAP_HALF * 2);
 const ROAD_END = 217;
 const LAND = '#26392f';
@@ -24,53 +25,18 @@ const DISTRICT_LOT = {
   downtown: '#354453',
   residential: '#354c44',
   industrial: '#51473d',
-  harbor: '#324b55',
+  harbor: '#324b55', solara: '#78544b', port: '#674f39', heights: '#3d4a6e', aviation: '#37585a',
 };
 
 const DISTRICT_LABELS = [
+  ['SOLARA BEACH', -323, 99], ['PORT COBRE', 324, 36],
+  ['CROWN HEIGHTS', -140, -317], ['PACIFIC AIRFIELD', 190, -453],
   ['OAKWOOD', -168, -75],
   ['MIDTOWN', -35, -35],
   ['EASTSIDE INDUSTRIAL', 145, -100],
   ['EASTWAY', 210, -235],
   ['BAYSIDE HARBOR', 0, 190],
 ];
-
-// Project to the nearest actual road segment and record its junctions.
-function roadAccess(x, z) {
-  let best;
-  let bestDist = Infinity;
-  for (let i = 0; i <= NB; i++) {
-    const center = lineC(i);
-    const verticalZ = clamp(z, i === NB ? -MAP_HALF : -EXTENT, ROAD_END);
-    const horizontalX = clamp(x, -EXTENT, EXTENT);
-    const verticalDist = (x - center) ** 2 + (z - verticalZ) ** 2;
-    const horizontalDist = (x - horizontalX) ** 2 + (z - center) ** 2;
-    if (verticalDist < bestDist) { bestDist = verticalDist; best = { x: center, z: verticalZ, vertical: true }; }
-    if (horizontalDist < bestDist) { bestDist = horizontalDist; best = { x: horizontalX, z: center, vertical: false }; }
-  }
-  const along = best.vertical ? best.z : best.x;
-  const lower = clamp(Math.floor((along + EXTENT) / PITCH), 0, NB);
-  const upper = clamp(Math.ceil((along + EXTENT) / PITCH), 0, NB);
-  best.junctions = [lower, upper].map((i) => best.vertical ? { x: best.x, z: lineC(i) } : { x: lineC(i), z: best.z });
-  return best;
-}
-
-function roadRoute(fromX, fromZ, target) {
-  const from = roadAccess(fromX, fromZ);
-  const to = roadAccess(target.x, target.z);
-  if (from.vertical === to.vertical && (from.vertical ? from.x === to.x : from.z === to.z)) return [from, to, target];
-  const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
-  let bestCost = Infinity;
-  let a, b;
-  for (const start of from.junctions) {
-    for (const end of to.junctions) {
-      const cost = distance(from, start) + distance(start, end) + distance(end, to);
-      if (cost < bestCost) { bestCost = cost; a = start; b = end; }
-    }
-  }
-  const corner = from.vertical ? { x: a.x, z: b.z } : { x: b.x, z: a.z };
-  return [from, a, corner, b, to, target];
-}
 
 /** Pre-renders the city once and draws the circular minimap + the world map. */
 export class Minimap {
@@ -102,20 +68,22 @@ export class Minimap {
     rect(-MAP_HALF, -MAP_HALF, MAP_HALF, MAP_HALF, LAND);
     rect(-MAP_HALF, ROAD_END, MAP_HALF, SHORE_Z + 4, '#6d6350');
     rect(-MAP_HALF, SHORE_Z, MAP_HALF, MAP_HALF, SEA);
-    // roads
-    for (let i = 0; i <= NB; i++) {
+    const road = '#9ba7ae';
+    for (let i = GRID.west; i <= GRID.east; i++) {
       const w = roadWX(i);
-      rect(lineC(i) - w / 2, i === NB ? -MAP_HALF : -EXTENT - ROAD_W / 2, lineC(i) + w / 2, ROAD_END, '#9ba7ae');
+      rect(lineC(i) - w / 2, lineC(GRID.north) - 7, lineC(i) + w / 2, ROAD_END, road);
     }
-    for (let j = 0; j <= NB; j++) rect(-EXTENT - ROAD_W / 2, lineC(j) - ROAD_W / 2, EXTENT + HWY_W / 2, lineC(j) + ROAD_W / 2, '#9ba7ae');
-    // Lane dividers leave a gap at junctions.
-    for (let i = 0; i <= NB; i++) {
-      for (let j = 0; j < NB; j++) {
-        rect(lineC(i) - 0.35, lineC(j) + 8, lineC(i) + 0.35, lineC(j + 1) - 8, '#6d7e8a');
-        rect(lineC(j) + 11, lineC(i) - 0.35, lineC(j + 1) - 11, lineC(i) + 0.35, '#6d7e8a');
+    for (let j = GRID.north; j <= GRID.south; j++) {
+      rect(lineC(GRID.west) - 7, lineC(j) - 7, lineC(GRID.east) + 7, lineC(j) + 7, road);
+      for (let i = GRID.west; i <= GRID.east; i++) {
+        if (j < GRID.south) rect(lineC(i) - 0.45, lineC(j) + 8, lineC(i) + 0.45, lineC(j + 1) - 8, '#6d7e8a');
+        if (i < GRID.east) rect(lineC(i) + 11, lineC(j) - 0.45, lineC(i + 1) - 11, lineC(j) + 0.45, '#6d7e8a');
       }
     }
-    rect(lineC(NB) - 0.7, -MAP_HALF, lineC(NB) + 0.7, -EXTENT - 8, '#c2a672');
+    const { x0, x1, z, halfWidth, links } = RUNWAY;
+    rect(x0, z - halfWidth, x1, z + halfWidth, road);
+    for (const x of links) rect(x - 7, z, x + 7, lineC(GRID.north), road);
+    for (let x = x0 + 5; x < x1 - 10; x += 18) rect(x, z - 1, x + 9, z + 1, '#ffffff');
     // boardwalk + piers + lighthouse jetty
     rect(-MAP_HALF, 217, MAP_HALF, 224, '#a98a63');
     const p = layout.beach.pier;
@@ -126,6 +94,9 @@ export class Minimap {
       const lh = layout.beach.lighthouse;
       rect(lh.x - 5, SHORE_Z - 2, lh.x + 5, lh.z + 4, '#6d7076');
     }
+    rect(-276, 224, -250, 261, '#9b8973');
+    rect(225, 224, 420, 268, '#69757c');
+    for (const x of [275, 355]) rect(x - 6, 230, x + 6, 266, '#c47a45');
     // blocks (district-coded)
     for (const b of layout.blocks) {
       rect(b.x0, b.z0, b.x1, b.z1, '#62717a');
@@ -167,14 +138,15 @@ export class Minimap {
   }
 
   route(waypoint) {
+    waypoint ||= this.game.mission.active?.blips()[0];
     if (!waypoint) { this._routeTarget = null; this._route = null; return null; }
     const p = this.game.player;
-    if (waypoint !== this._routeTarget || this.t - this._routeTime > 1 || Math.hypot(p.x - this._routeX, p.z - this._routeZ) > 5) {
+    if (waypoint.x !== this._routeTarget?.x || waypoint.z !== this._routeTarget?.z || this.t - this._routeTime > 1 || Math.hypot(p.x - this._routeX, p.z - this._routeZ) > 5) {
       this._routeTarget = waypoint;
       this._routeTime = this.t;
       this._routeX = p.x;
       this._routeZ = p.z;
-      this._route = roadRoute(p.x, p.z, waypoint);
+      this._route = waypoint.onFoot ? [{ x: p.x, z: p.z }, waypoint] : roadRoute(p.x, p.z, waypoint);
     }
     return this._route;
   }
@@ -219,10 +191,7 @@ export class Minimap {
     const phi = yaw - Math.PI, cs = Math.cos(phi), sn = Math.sin(phi);
     this.north.style.left = `${50 + sn * 45}%`;
     this.north.style.top = `${50 - cs * 45}%`;
-    const i = clamp(Math.floor((p.x + EXTENT) / PITCH), 0, NB - 1);
-    const j = clamp(Math.floor((p.z + EXTENT) / PITCH), 0, NB - 1);
-    const tile = g.layout.blocks[j * NB + i];
-    const district = Math.abs(p.x - EXTENT) < HWY_W / 2 && p.z < ROAD_END ? 'highway' : p.z >= ROAD_END ? 'harbor' : tile.district;
+    const district = g.layout.districtAt(p.x, p.z).id;
     if (this._district !== district) { this._district = district; this.district.textContent = DISTRICT_META[district].name; }
     const edge = D / 2 - 16;
     const drawBlip = (b, clamp) => {
@@ -265,7 +234,7 @@ export class Minimap {
       }
     };
     for (const b of this.shopBlips()) drawBlip(b, false);
-    for (const b of blips) drawBlip(b, b.pulse || b.kind === 'mission' || b.kind === 'objective');
+    for (const b of blips) drawBlip(b, b.pulse || b.kind === 'objective' || (b.kind === 'mission' && Math.hypot(p.x - b.x, p.z - b.z) < 200));
     const cvd = document.documentElement.dataset.colorblind === 'true';
     if (waypoint) drawBlip({ x: waypoint.x, z: waypoint.z, color: cvd ? '#cc79a7' : GPS, icon: '⚑', pulse: true }, true);
     const flash = Math.floor(this.t * 5) % 2 === 0;
@@ -317,7 +286,7 @@ export class Minimap {
       <div class="map-legend">${LEGEND.map(({ color, icon, label }) => `<span><b style="background:${color}">${icon}</b>${label}</span>`).join('')}</div>`;
     const canvas = mount.querySelector('canvas');
     const view = {
-      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: 0, zoom: 1, scale: 1,
+      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: -130, zoom: 1, scale: 1,
       drag: null, w: 0, h: 0, pixelRatio: 1, dirty: true, lastDraw: 0,
       clear: mount.querySelector('[data-map-action="clear"]'),
     };
@@ -326,12 +295,12 @@ export class Minimap {
       this.drawWorld(this.game.getBlips(), this.game.waypoint);
     };
     const pointAt = (x, y) => ({
-      x: clamp(view.x + (x - view.w / 2) / view.scale, -MAP_HALF, MAP_HALF),
-      z: clamp(view.z + (y - view.h / 2) / view.scale, -MAP_HALF, MAP_HALF),
+      x: clamp(view.x + (x - view.w / 2) / view.scale, BOUNDS.west, BOUNDS.east),
+      z: clamp(view.z + (y - view.h / 2) / view.scale, BOUNDS.north, BOUNDS.south),
     });
     const pan = (dx, dy) => {
-      view.x = clamp(view.x + dx / view.scale, -MAP_HALF, MAP_HALF);
-      view.z = clamp(view.z + dy / view.scale, -MAP_HALF, MAP_HALF);
+      view.x = clamp(view.x + dx / view.scale, BOUNDS.west, BOUNDS.east);
+      view.z = clamp(view.z + dy / view.scale, BOUNDS.north, BOUNDS.south);
       repaint();
     };
     const zoomAt = (factor, x = view.w / 2, y = view.h / 2) => {
@@ -432,7 +401,7 @@ export class Minimap {
 
   paintWorld(view, blips, waypoint) {
     const g = this.game, { ctx, w, h, pixelRatio } = view;
-    const k = view.scale = Math.min(w, h) * view.zoom / (MAP_HALF * 2);
+    const k = view.scale = Math.min(w, h) * view.zoom / (BOUNDS.east - BOUNDS.west + 40);
     view.clear.disabled = !waypoint;
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     ctx.fillStyle = '#131c26';
@@ -500,5 +469,3 @@ export class Minimap {
     ctx.restore();
   }
 }
-
-export const _px = PITCH + SIDEWALK;

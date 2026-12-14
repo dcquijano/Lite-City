@@ -34,6 +34,13 @@ export const CLOTHING = [
 
 const DEFAULT_EQUIP = { shirt: 'top_white', pants: 'pants_jeans', hat: 'hat_none', shoes: 'shoes_black' };
 
+const DRIVERS = {
+  kai: { skin: 0xb97d59, hair: 0x281c1b, hairStyle: 'quiff', build: [1, 1] },
+  mira: { skin: 0xcf906b, hair: 0x40241d, hairStyle: 'ponytail', build: [0.93, 0.956] },
+};
+const starter = (driver) => ({ ...DEFAULT_EQUIP, shirt: driver === 'mira' ? 'top_red' : 'top_green',
+  pants: driver === 'mira' ? 'pants_black' : 'pants_jeans', shoes: 'shoes_white' });
+
 /** Player wallet, inventory & customisation state. */
 export class Economy extends Emitter {
   constructor() {
@@ -41,12 +48,13 @@ export class Economy extends Emitter {
     this.reset();
   }
 
-  reset() {
+  reset(driver = 'kai') {
+    this.driver = Object.hasOwn(DRIVERS, driver) ? driver : 'kai';
     this.cash = 1500;
     this.vehicles = [{ uid: 1, type: 'sedan', color: 0xc0392b, health: 100, x: null, z: null, yaw: 0, destroyed: false }];
     this.nextUid = 2;
-    this.ownedClothes = new Set(Object.values(DEFAULT_EQUIP));
-    this.equipped = { ...DEFAULT_EQUIP };
+    this.equipped = starter(this.driver);
+    this.ownedClothes = new Set([...Object.values(DEFAULT_EQUIP), ...Object.values(this.equipped)]);
     this.weapons = {
       fist: { owned: true, mag: 0, reserve: 0 },
       pistol: { owned: true, mag: 12, reserve: 36 },
@@ -80,14 +88,18 @@ export class Economy extends Emitter {
     return this.outfitFor(this.equipped);
   }
 
-  outfitFor(equipped) {
+  previewDriver(driver) {
+    return this.outfitFor(starter(driver), driver);
+  }
+
+  outfitFor(equipped, driver = this.driver) {
     const f = (id) => CLOTHING.find((c) => c.id === id);
     const s = f(equipped.shirt), p = f(equipped.pants), h = f(equipped.hat), sh = f(equipped.shoes);
     const styleMap = {
       top_black: 'hoodie', top_green: 'jacket', top_orange: 'tank', top_blue: 'blazer', top_purple: 'hoodie',
     };
     return {
-      ...DEFAULT_OUTFIT,
+      ...DEFAULT_OUTFIT, ...DRIVERS[driver], driver,
       shirt: s.color, pants: p.color, shoes: sh.color, hat: h.style || 'none', hatColor: h.color || 0,
       style: styleMap[s.id] || 'tee',
     };
@@ -122,7 +134,7 @@ export class Economy extends Emitter {
 
   toJSON() {
     return {
-      cash: this.cash,
+      driver: this.driver, cash: this.cash,
       vehicles: this.vehicles.map((v) => ({ uid: v.uid, type: v.type, color: v.color, health: v.health, x: v.x, z: v.z, yaw: v.yaw, destroyed: v.destroyed })),
       nextUid: this.nextUid,
       ownedClothes: [...this.ownedClothes],
@@ -134,6 +146,7 @@ export class Economy extends Emitter {
   }
 
   fromJSON(d) {
+    this.driver = Object.hasOwn(DRIVERS, d.driver) ? d.driver : 'kai';
     this.cash = d.cash ?? 0;
     this.vehicles = (d.vehicles || []).map((v) => ({ ...v, live: null }));
     this.nextUid = d.nextUid || this.vehicles.length + 1;

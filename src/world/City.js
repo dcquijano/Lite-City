@@ -196,7 +196,17 @@ export class City {
     const curbCol = 0xcfd0ca;
     const cw = 0.28;
     for (const b of layout.blocks) {
-      S.flat(b.x0, b.z0, b.x1, b.z1, CURB_H, 0xffffff, 1 / 3.5);
+      // Leave driveways open. A full-height slab would cover the asphalt,
+      // parking lines and contact shadows on the lowered lots.
+      const lot = b.driveway;
+      const slab = (x0, z0, x1, z1) => S.flat(x0, z0, x1, z1, CURB_H, 0xffffff, 1 / 3.5);
+      if (!lot) slab(b.x0, b.z0, b.x1, b.z1);
+      else {
+        slab(b.x0, b.z0, b.x1, lot.z0);
+        slab(b.x0, lot.z1, b.x1, b.z1);
+        slab(b.x0, lot.z0, lot.x0, lot.z1);
+        slab(lot.x1, lot.z0, b.x1, lot.z1);
+      }
       // Perimeter curb stones (vertical curb drop + chamfered lighter top rim)
       C.box(b.cx, 0.02, b.z0 + cw / 2, b.w, CURB_H - 0.015, cw, curbCol, { noBottom: true });
       C.box(b.cx, 0.02, b.z1 - cw / 2, b.w, CURB_H - 0.015, cw, curbCol, { noBottom: true });
@@ -394,7 +404,7 @@ export class City {
       if (lf) { this.root.add(lf); this.treeMeshes.push(lf); }
     }
 
-    // 2. Waterfront Palms: smoothly lofted curved trunk + 7 arching alpha-tested fronds
+    // 2. Waterfront Palms: smoothly lofted curved trunk + two tiers of arched fronds
     const ptb = new GeoBuilder();
     const rings = 6, sides = 7;
     const ringPt = (i, k) => {
@@ -417,18 +427,21 @@ export class City {
 
     const pfb = new GeoBuilder();
     const crownX = px, crownY = py - 0.1;
-    for (let f = 0; f < 7; f++) {
-      const ang = (f / 7) * Math.PI * 2;
+    for (let f = 0; f < 16; f++) {
+      const ang = (f / 16) * Math.PI * 2;
+      const upper = f % 2 === 1;
+      const lift = upper ? 1.32 : 0.60;
+      const droop = (upper ? 0.56 : 1.96) + Math.sin(f * 3.7) * 0.36;
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const rx = -sa, rz = ca;
-      const len = 2.9 + (f % 2) * 0.45;
-      const w = 1.1;
-      const nS = 3;
+      const len = (upper ? 3.3 : 4.3) + Math.cos(f * 2.4) * 0.45;
+      const w = upper ? 1.44 : 1.75;
+      const nS = 5;
       for (let s = 0; s < nS; s++) {
         const t0 = s / nS, t1 = (s + 1) / nS;
         const d0 = t0 * len, d1 = t1 * len;
-        const y0 = crownY + Math.sin(t0 * Math.PI * 0.72) * 0.72 - t0 * t0 * 1.15;
-        const y1 = crownY + Math.sin(t1 * Math.PI * 0.72) * 0.72 - t1 * t1 * 1.15;
+        const y0 = crownY + Math.sin(t0 * Math.PI * 0.72) * lift - t0 * t0 * droop;
+        const y1 = crownY + Math.sin(t1 * Math.PI * 0.72) * lift - t1 * t1 * droop;
         const hw0 = w * 0.5 * (0.65 + 0.35 * Math.sin(t0 * Math.PI));
         const hw1 = w * 0.5 * (0.65 + 0.35 * Math.sin(t1 * Math.PI));
         pfb.quadUV(

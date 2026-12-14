@@ -99,6 +99,11 @@ export class CityLayout {
     };
     this._buildNodes();
     this._buildBlocks(rng);
+    for (const b of this.blocks) {
+      const offset = { parking: 0, gas: 0, garage: 19, police: 24, hospital: 28 }[b.type];
+      if (offset == null) continue;
+      b.driveway = { ...b.lot, z0: b.lot.z0 + offset, x1: b.lot.x1 - (b.type === 'hospital' ? 16 : 0) };
+    }
     this._buildHighwayProps(rng);
     this._buildManholes(rng);
     this._buildRings();
@@ -661,7 +666,12 @@ export class CityLayout {
     return z > SHORE_Z;
   }
 
-  /** Ground material surface at (x,z) for footsteps, dust, splashes, and grip. */
+  onDriveway(block, x, z) {
+    const a = block.driveway;
+    return !!a && x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1;
+  }
+
+  /** Ground material for footsteps, dust, splashes and grip. */
   surfaceAt(x, z) {
     const p = this.beach?.pier;
     if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return 'wood';
@@ -673,12 +683,7 @@ export class CityLayout {
     if (this.isGrass(x, z)) return 'grass';
     const b = this.blockAt(x, z);
     if (b) {
-      const L = b.lot;
-      const inLot = x >= L.x0 && x <= L.x1 && z >= L.z0 && z <= L.z1;
-      if (inLot && (b.type === 'parking' || b.type === 'gas' || (b.type === 'garage' && z >= L.z0 + 19) || (b.type === 'police' && z >= L.z0 + 24))) {
-        return 'asphalt';
-      }
-      return 'concrete';
+      return this.onDriveway(b, x, z) ? 'asphalt' : 'concrete';
     }
     return this.onRoad(x, z) ? 'asphalt' : 'grass';
   }
@@ -692,15 +697,7 @@ export class CityLayout {
     if (z >= 217 && z <= 224) return 0.1;
     const b = this.blockAt(x, z);
     if (b) {
-      const L = b.lot;
-      const inLot = x >= L.x0 && x <= L.x1 && z >= L.z0 && z <= L.z1;
-      if (inLot) {
-        if (b.type === 'parking' || b.type === 'gas') return 0.085;
-        if (b.type === 'garage' && z >= L.z0 + 19) return 0.085;
-        if (b.type === 'police' && z >= L.z0 + 24) return 0.085;
-        if (b.type === 'hospital' && z >= L.z0 + 28 && x <= L.x1 - 16) return 0.085;
-      }
-      return CURB_H;
+      return this.onDriveway(b, x, z) ? 0.085 : CURB_H;
     }
     if (this.onRoad(x, z)) return 0.04;
     if (z > 224 && z <= SHORE_Z + 8) return 0.02;

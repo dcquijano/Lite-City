@@ -1,0 +1,45 @@
+# Lite City architecture
+
+Lite City runs one local simulation. WebGL 2 and Canvas 2D render the same Three.js scene, vehicle poses and camera. Changing the graphics preset does not create another game or reset the save.
+
+## From input to a frame
+
+| Owner | Responsibility | Boundary |
+| --- | --- | --- |
+| `core/Game.js` | Session lifecycle, input sampling, pause and timing | Supplies elapsed time and invokes systems in order |
+| `physics/PhysicsWorld.js` | Rapier contacts and fixed stepping | Calls pre-step and post-step hooks at 60 Hz |
+| `vehicles/RoadDynamics.js` | Local speed, lateral slip, braking and steering | Pure calculation with a caller-owned result object |
+| `ai/DrivingPolicy.js` | Route selection, turning, approach speed and following distance | Reads the road graph and traction model, without rendering or physics side effects |
+| `world/CityLayout.js` | Seeded blocks, lanes, surface types and heights | The rendered curbs and driveways use the same footprints as the ground queries |
+| `world/Environment.js` | Time, sky, rainfall, road moisture and visibility | Exposes normalized weather factors for traffic, handling and visual effects |
+| `player/ThirdPersonCamera.js` | Look input, speed and slip response, wall avoidance | Observes the simulated pose and writes the camera |
+| `core/RenderPipeline.js` or `core/software/CanvasPipeline.js` | Draw the completed frame | Both implement `apply`, `resize` and `render` |
+
+The game samples controls before stepping physics. Each tick converts the driven car's world velocity into forward and lateral components. The driving model adjusts those components using the surface, retained moisture and brake demand. Rapier resolves collisions, then post-step code reads the resulting pose. Steering and stopping distances are tuned for short city blocks. This is a simplified tire model.
+
+Traffic runs at the same fixed rate. A driver chooses an outgoing lane before arriving at a junction, signals, slows for turns and obeys lane obstructions. Blocked cars can be recycled after 16 seconds only when out of view and farther than 45 metres from the player. A stationary queue close to the player stays solid. Pedestrians use their own pace, allow space for slower walkers and move faster during rain.
+
+## Rendering choices
+
+- **WebGL 2** uses shared geometry and materials. Sedan and coupe cross sections in `vehicles/Coachwork.js` follow the axle and wheel dimensions in `VehicleTypes.js`. Changing quality replaces the paint material while retaining body damage.
+- **Wet pavement** on High uses one mirrored camera over the road plane. The longer edge of its shared texture is 512 pixels. Captures update at most 20 times per second during steady camera sizing. The capture skips road surfaces, rain streaks, markers and shadow updates. A projection matrix stays paired with the captured texture. The target is released when the road dries or quality drops. Raised parking lots approximate the same plane.
+- **Buildings** use atlas-aligned window lighting and a view-dependent rear wall to suggest interior depth. These windows are visual details. Buildings have no walkable rooms.
+- **Software rendering** is loaded on demand if the canvas cannot supply WebGL 2. It clips triangles against the near plane, interpolates texture coordinates in perspective, tests reciprocal depth and draws sky into uncovered pixels. The pixel budget starts at 360,000 before resolution scaling. This path simplifies materials and distant objects and omits GPU post-processing, live planar reflections and the 3D shop preview. WebAssembly and Canvas 2D are still required.
+
+## Session and save compatibility
+
+`world/HarborStart.js` manages an isolated preview car with its physics body disabled. Starting a new game activates the player's owned sedan at the harbor. The time picker affects the preview and new games. Continuing uses the saved clock.
+
+The existing `litecity.save.v1` record has two optional additions. `drivingUid` refers to an available owned car. Missing or unavailable cars fall back to the saved player position. `weather` contains the weather state, time until the next transition and road moisture. A manual weather selection takes priority. Old records load without either field. Saves remain scoped to one browser origin and are not synchronized between deployments.
+
+## Verification
+
+Run `npm ci`, `npm test` and `npm run build`. The test suite uses Node's built-in runner. It covers all five vehicle types, 49 intersections, stationary queues, driveway heights, reverse camera thresholds, animation drift, weather restoration, reflection cleanup and software depth and clipping.
+
+For a visual check use `npm run preview` with a disposable browser profile.
+
+1. Select each harbor time, start a drive, brake, reverse and stop. Check that the camera holds direction near zero speed.
+2. Use **F** to exit and re-enter, then open **M** and set a waypoint. Verify that pausing freezes the clock.
+3. On WebGL 2, select **High** and **Storm**. Observe reflections through a turn. Switch to **Medium** and back and check that the car and lighting remain visible.
+4. Save while driving an owned car, return to the title and select **Continue**. Check the position, clock and weather.
+5. With WebGL 2 disabled in a test profile, confirm the city opens, driving works and unsupported graphics options are disabled.

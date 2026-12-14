@@ -43,7 +43,8 @@ export class PedestrianManager {
     p.x = _tmp.x; p.z = _tmp.z;
     p.state = 'walk';
     p.cross = null;
-    p.speed = rand(1.25, 1.8);
+    p.walkPace = rand(1.18, 1.82);
+    p.speed = p.walkPace;
     p.yaw = Math.atan2(_tmp.dx * dir, _tmp.dz * dir);
   }
 
@@ -249,7 +250,16 @@ export class PedestrianManager {
   _walk(p, dt, lay, time) {
     const ring = p.ring;
     if (!ring) { p.state = 'return'; return; }
-    p.speed = Math.min(p.speed + dt, 1.7);
+    const rain = this.game.env.rainF;
+    let pace = (p.walkPace ?? 1.45) * (1 + rain * 0.38);
+    // Ease into a queue behind slower walkers instead of merging their meshes.
+    for (const other of this.pool) {
+      if (!other.active || !other.alive || other === p || other.ring !== ring || other.dir !== p.dir) continue;
+      if (!['walk', 'idle', 'wait'].includes(other.state)) continue;
+      const gap = ((other.s - p.s) * p.dir % ring.P + ring.P) % ring.P;
+      if (gap < 2.5) pace = Math.min(pace, Math.max(0, (gap - 0.82) * 1.6));
+    }
+    p.speed += clamp(pace - p.speed, -dt * 3, dt * 1.6);
     const step = p.speed * dt;
     // corner detection
     let nearest = Infinity, nk = -1;
@@ -286,7 +296,7 @@ export class PedestrianManager {
       return;
     }
     // random idle on straights
-    if (Math.random() < 0.0007) {
+    if (Math.random() < dt * 0.042 * (1 - rain * 0.9)) {
       p.state = 'idle';
       p.stateT = rand(2, 6);
       return;
@@ -337,7 +347,7 @@ export class PedestrianManager {
     const dx = t.x - p.x, dz = t.z - p.z;
     const d = Math.hypot(dx, dz);
     const rem = lay.redRemaining(p.cross.node, p.cross.axis, time);
-    const sp = rem < 4 ? 3.4 : 1.7;
+    const sp = rem < 4 ? 3.4 : Math.max(1.7, p.walkPace || 0) + this.game.env.rainF * 0.5;
     p.speed = sp;
     if (d < sp * dt + 0.05) {
       p.x = t.x; p.z = t.z;

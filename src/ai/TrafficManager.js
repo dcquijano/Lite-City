@@ -1,5 +1,6 @@
 import { Vehicle } from '../vehicles/Vehicle.js';
 import { TRAFFIC_TYPES, VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
+import { approachSpeed, cruiseSpeed, followingSpeed, planExit, turnSignal } from './DrivingPolicy.js';
 import { DIRS } from '../world/CityLayout.js';
 import { settings } from '../core/Settings.js';
 import { clamp, dist2, pick, rand, angleDiff, wrapAngle } from '../utils/math.js';
@@ -8,6 +9,7 @@ import * as THREE from 'three';
 const POOL = 22;
 const SPAWN_MIN = 70, SPAWN_MAX = 150, DESPAWN = 190;
 const STOP_BACK = 6.9;
+const STUCK_TIMEOUT = 16;
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
 const _sph = new THREE.Sphere();
@@ -17,7 +19,10 @@ function pedestrianGap(vehicle, ped, sinYaw, cosYaw, halfWidth, halfLength) {
   const dx = ped.x - vehicle.x, dz = ped.z - vehicle.z;
   const forward = dx * sinYaw + dz * cosYaw;
   const lateral = -dx * cosYaw + dz * sinYaw;
-  return forward > 0 && forward < 14 && Math.abs(lateral) < halfWidth + 0.7
+  // Include stopping distance at highway speed, without reacting to a
+  // pedestrian many blocks ahead or on the other side of an upcoming turn.
+  const horizon = Math.max(14, vehicle.speed * vehicle.speed / 16 + halfLength + 3);
+  return forward > 0 && forward < horizon && Math.abs(lateral) < halfWidth + 0.7
     ? forward - halfLength - 0.3
     : Infinity;
 }
@@ -90,7 +95,7 @@ export class TrafficManager {
       v.aiData = {
         mode: 'lane', node: m, entry: B, d, path: null, pi: 0, disabled: false, disabledT: 0,
         cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
-        panic: 0, blockedT: 0, ghost: 0, honkCd: rand(0, 4),
+        dout: planExit(lay, m, d), signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
       };
       v.speed = v.aiData.cruise * 0.7;
       return true;
@@ -134,8 +139,7 @@ export class TrafficManager {
     }
     for (const v of this.pool) {
       if (!v.active || !v.aiData) continue;
-      if (this.isAiDriven(v)) this._think(v, dt);
-      else if (v.aiData.disabled) this._disabled(v, dt);
+      if (v.aiData.disabled) this._disabled(v, dt);
     }
   }
 
@@ -151,6 +155,8 @@ export class TrafficManager {
 
   fixedStep(dt) {
     for (const v of this.pool) {
+      if (!v.active || !v.kinematic) continue;
+      if (this.isAiDriven(v)) this._think(v, dt);
       if (v.active && v.kinematic) v.kinematicStep(dt);
     }
   }
@@ -190,7 +196,7 @@ export class TrafficManager {
     const T = v.type;
     a.honkCd -= dt;
     if (a.panic > 0) a.panic -= dt;
-    if (a.ghost > 0) a.ghost -= dt;
+    const { wetF, fogF, stormF } = g.env;
 
     // collision with dynamic bodies -> knocked
     for (const o of g.vehicles.list) {
@@ -207,32 +213,30 @@ export class TrafficManager {
     // --- steering target and light/obstacle limits -----------------------------------------
     const [dx, dz] = DIRS[a.d];
     let tx, tz;
-    let limit = a.cruise * (a.panic > 0 ? 1.35 : 1);
+    let limit = cruiseSpeed(a.cruise, wetF, fogF, stormF) * (a.panic > 0 ? 1.35 : 1);
+    let waitingForLight = false;
     if (a.mode === 'lane') {
       const B = a.entry;
       const along = (B.x - v.x) * dx + (B.z - v.z) * dz;
       if (a.d % 2 === 0) { tx = v.x + dx * 10; tz = B.z; } else { tx = B.x; tz = v.z + dz * 10; }
+      if (a.d !== a.dout) {
+        if (along < Math.max(22, v.speed * 2.5)) a.signal = turnSignal(a.d, a.dout);
+        limit = Math.min(limit, approachSpeed(along, 6.2, wetF));
+      }
       // traffic light stop
       const stopDist = along - STOP_BACK;
       const st = this._lightState(lay, a.node, a.d, time);
       if (st !== 0 && stopDist > -1.0) {
         const sp = Math.abs(v.speed);
         const canClear = st === 1 && stopDist < (sp * sp) / (2 * 5.5) * 0.9;
-        if (!canClear) limit = Math.min(limit, Math.sqrt(2 * 5 * Math.max(0, stopDist - 0.2)) );
+        if (!canClear) {
+          waitingForLight = true;
+          limit = Math.min(limit, approachSpeed(stopDist - 0.2, 0, wetF));
+        }
       }
       if (along <= 0.4) {
         // enter the intersection
         const n = a.node;
-        const opts = [];
-        for (let k = 0; k < 4; k++) {
-          if (k === (a.d + 2) % 4) continue;
-          if (!lay.neighbor(n, k)) continue;
-          opts.push({ k, w: k === a.d ? 0.55 : 0.225 });
-        }
-        let r = Math.random() * opts.reduce((s, o) => s + o.w, 0);
-        let pick_ = opts[0];
-        for (const o of opts) { r -= o.w; if (r <= 0) { pick_ = o; break; } }
-        a.dout = pick_.k;
         a.path = lay.turnPath(n, a.d, a.dout, 5);
         a.pi = 1;
         a.mode = 'turn';
@@ -250,6 +254,8 @@ export class TrafficManager {
           a.mode = 'lane';
           a.path = null;
           if (!a.node) { this.recycle(v); return; }
+          a.signal = 0;
+          a.dout = planExit(lay, a.node, a.d);
           const [ndx, ndz] = DIRS[a.d];
           tx = v.x + ndx * 10; tz = v.z + ndz * 10;
           const B = a.entry = lay.entryPoint(a.node, a.d);
@@ -262,13 +268,13 @@ export class TrafficManager {
     const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
     let gap = Infinity, blocker = null;
     const halfW = T.size[0] / 2, halfL = T.size[1] / 2;
-    if (a.ghost <= 0) {
+    {
       for (const o of g.vehicles.list) {
         if (o === v || !o.active) continue;
         const ox = o.x - v.x, oz = o.z - v.z;
-        if (ox * ox + oz * oz > 900) continue;
+        if (ox * ox + oz * oz > 56 ** 2) continue;
         const f = ox * sy + oz * cy, r = -ox * cy + oz * sy;
-        if (f <= 0 || f > 32) continue;
+        if (f <= 0) continue;
         const ohw = o.type.size[0] / 2;
         // oncoming/crossing cars matter only if they are laterally close
         if (Math.abs(r) < halfW + ohw + 0.15) {
@@ -281,31 +287,41 @@ export class TrafficManager {
         const gp = pedestrianGap(v, ped, sy, cy, halfW, halfL);
         if (gp < gap) { gap = gp; blocker = null; }
       }
-      if (!g.player.inVehicle) {
+      if (g.state === 'playing' && g.player.alive && !g.player.inVehicle) {
         const gp = pedestrianGap(v, g.player, sy, cy, halfW, halfL);
         if (gp < gap) { gap = gp; blocker = null; }
       }
     }
-    if (gap < Infinity) limit = Math.min(limit, Math.sqrt(2 * 7 * Math.max(0, gap - 3.2)));
+    if (gap < Infinity) {
+      const lead = blocker ? Math.max(0, blocker.vx * sy + blocker.vz * cy) : 0;
+      limit = Math.min(limit, followingSpeed(gap, lead, wetF, fogF));
+    }
 
     // stuck logic
-    if (Math.abs(v.speed) < 0.4 && limit < 0.5) {
+    if (!waitingForLight && Math.abs(v.speed) < 0.4 && limit < 0.5) {
       a.blockedT += dt;
       if (a.blockedT > 3 && blocker && blocker.driver === 'player' && a.honkCd <= 0) {
         a.honkCd = 3.5;
         g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1, v.group.position);
       }
-      if (a.blockedT > 14) { a.ghost = 6; a.blockedT = 0; }
+      // Never drive through a queue or a crossing pedestrian. Free a stuck
+      // pool slot only when well outside the player's view.
+      if (a.blockedT > STUCK_TIMEOUT && dist2(v.x, v.z, g.player.x, g.player.z) > 45 ** 2 && !this.inView(v.x, v.z)) {
+        this.recycle(v);
+        return;
+      }
     } else a.blockedT = Math.max(0, a.blockedT - dt);
 
     // --- speed & steering ---------------------------------------------------------------------------------
-    const acc = limit > v.speed ? 3.6 : 11;
+    const acc = limit > v.speed ? 3.6 * (1 - 0.28 * wetF) : 11;
+    v.braking = limit < v.speed - 0.05 || limit < 0.1;
     v.speed += clamp(limit - v.speed, -acc * dt, acc * dt);
     if (v.speed < 0.02 && limit < 0.05) v.speed = 0;
     const want = Math.atan2(tx - v.x, tz - v.z);
     const diff = angleDiff(v.yaw, want);
     const rate = clamp(Math.abs(v.speed) * 0.35, 0.3, 2.6);
-    v.yaw = wrapAngle(v.yaw + clamp(diff, -rate * dt, rate * dt));
-    v.controls.steer = clamp(diff * 1.5, -1, 1);
+    v.yawRate = dt > 0 ? clamp(diff / dt, -rate, rate) : 0;
+    v.yaw = wrapAngle(v.yaw + v.yawRate * dt);
+    v.controls.steer = clamp(-diff * 1.5, -1, 1);
   }
 }

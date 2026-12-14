@@ -5,7 +5,7 @@ import { RAY_CAM } from '../physics/PhysicsWorld.js';
 
 /**
  * Spring-arm third person camera for on-foot, over-the-shoulder aiming,
- * speed-reactive driving, and the main menu flyover.
+ * speed-reactive driving.
  */
 export class ThirdPersonCamera {
   constructor(game, camera) {
@@ -21,7 +21,9 @@ export class ThirdPersonCamera {
     this.shake = 0;
     this.impactKick = 0;
     this.idleT = 0;
-    this.menuAngle = 0;
+    this.reverseView = false;
+    this.cornerLean = 0;
+    this.lookAhead = 0;
     this.target = new THREE.Vector3();
     this._look = new THREE.Vector3();
     this.snap = true;
@@ -45,7 +47,7 @@ export class ThirdPersonCamera {
     return out;
   }
 
-  update(dt, mode) {
+  update(dt) {
     const g = this.game;
     const inp = g.input;
     const cam = this.camera;
@@ -54,16 +56,6 @@ export class ThirdPersonCamera {
     const baseFov = settings.get('fov');
     this.fov += baseFov - this.baseFov;
     this.baseFov = baseFov;
-
-    if (mode === 'menu') {
-      this.menuAngle += dt * 0.06;
-      const r = 150;
-      cam.position.set(Math.cos(this.menuAngle) * r, 52 + Math.sin(this.menuAngle * 2) * 8, Math.sin(this.menuAngle) * r + 30);
-      cam.lookAt(0, 8, 20);
-      cam.fov = 58;
-      cam.updateProjectionMatrix();
-      return;
-    }
 
     let moved = false;
     if (g.canControl && (inp.locked || inp.fallback)) {
@@ -85,6 +77,7 @@ export class ThirdPersonCamera {
     const p = g.player;
     const v = p.inVehicle;
     let tx, ty, tz, dist, fovT, shoulder = 0, speedVib = 0;
+    let roll = 0;
 
     if (v) {
       const T = v.type;
@@ -94,15 +87,28 @@ export class ThirdPersonCamera {
       tx = v.x;
       ty = gy + (v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
       tz = v.z;
-      dist = 5.5 + T.size[1] * 0.34 + speedFrac * 2.1 + this.impactKick * 0.65;
-      fovT = baseFov + speedFrac * 22 + this.impactKick * 6;
+      const freeLook = this.idleT < 1.1;
+      if (v.speed < -3.5) this.reverseView = true;
+      else if (v.speed > 1.0 || this.snap) this.reverseView = false;
+      const heading = v.yaw + (this.reverseView ? Math.PI : 0);
+      // Preview the corner using the actual direction of travel during slip.
+      const slip = Math.atan2(v.latSpeed * (this.reverseView ? -1 : 1), Math.max(5, sp));
+      const lead = clamp(v.yawRate * 0.14 - slip * 0.35, -0.32, 0.32);
+      this.lookAhead = damp(this.snap ? 0 : this.lookAhead, freeLook ? 0 : speedFrac * 1.75, 5, dt);
+      tx += Math.sin(heading) * this.lookAhead;
+      tz += Math.cos(heading) * this.lookAhead;
+      dist = 4.5 + T.size[1] * 0.35 + this.lookAhead + speedFrac * 1.1 + this.impactKick * 0.65;
+      fovT = baseFov - 4 + speedFrac * 15 + this.impactKick * 5;
       const surf = g.layout.surfaceAt(v.x, v.z);
-      speedVib = (speedFrac * speedFrac * 0.025) + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.04 : 0);
-      if (this.idleT > 1.25) {
-        const tgtYaw = v.speed < -3.5 ? v.yaw + Math.PI : v.yaw;
-        this.yaw = dampAngle(this.yaw, tgtYaw, sp > 1.5 ? 2.6 : 0.65, dt);
-        this.pitch = damp(this.pitch, 0.2, 1.6, dt);
+      speedVib = speedFrac ** 2 * 0.012 + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.036 : 0);
+      if (this.snap) {
+        this.yaw = heading;
+        this.pitch = 0.155;
+      } else if (!freeLook) {
+        this.yaw = dampAngle(this.yaw, heading + lead, sp > 1.5 ? 3.8 + speedFrac * 1.6 : 0.8, dt);
+        this.pitch = damp(this.pitch, 0.15 + speedFrac * 0.035, 2.5, dt);
       }
+      if (!freeLook) roll = clamp(v.yawRate * v.speed * 0.0017, -0.032, 0.032);
     } else {
       const aim = p.aiming;
       tx = p.x;
@@ -160,6 +166,8 @@ export class ThirdPersonCamera {
 
     cam.position.set(cx, cy, cz);
     cam.lookAt(cx + fx, cy + fy, cz + fz);
+    this.cornerLean = damp(this.cornerLean, roll, 5, dt);
+    if (v) cam.rotateZ(this.cornerLean);
     if (Math.abs(cam.fov - this.fov) > 0.05) {
       cam.fov = this.fov;
       cam.updateProjectionMatrix();

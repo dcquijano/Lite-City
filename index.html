@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="LITE CITY — a lightweight browser-based 3D open-world action game." />
-  <title>LITE CITY — Open World Action</title>
+  <meta name="description" content="Drive through Bayside Harbor, explore five districts and play six missions in Lite City." />
+  <title>Lite City — Bayside Harbor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles/main.css" />
   <link rel="stylesheet" href="/styles/menu.css" />
@@ -92,24 +92,38 @@
 
     <!-- ================= MAIN MENU ================= -->
     <section id="screen-main" class="screen hidden">
-      <div class="letterbox top"></div><div class="letterbox bottom"></div>
       <div class="menu-shell">
-        <div class="menu-brand">
-          <div class="brand-lockup">
-            <span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M7 28V14h6v9h7V8h6v15h7v5H7Z" fill="currentColor"/><path d="M7 33h26" stroke="currentColor" stroke-width="2"/></svg></span>
-            <h1 class="logo big">LITE<span>CITY</span></h1>
-          </div>
-        </div>
-        <nav class="menu-list">
-          <button class="btn primary" id="btn-new">Play</button>
-          <button class="btn" id="btn-continue">Continue</button>
+        <h1 class="title-mark" aria-label="Lite City">
+          <svg viewBox="0 0 278 156" aria-hidden="true" fill="currentColor">
+            <defs>
+              <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+                <stop stop-color="#ffe185"/><stop offset="1" stop-color="#ff9b21"/>
+              </linearGradient>
+            </defs>
+            <g transform="translate(23 2) skewX(-8)">
+              <path d="M0 0h24v53h33v17H0zM63 0h24v70H63zM94 0h78v17h-27v53h-24V17H94zM178 0h70v17h-46v10h39v16h-39v10h46v17h-70z"/>
+              <path fill="url(#amber)" d="M13 77h59v17H24v36h48v17H0V89zM79 77h24v70H79zM109 77h66v17h-21v53h-24V94h-21zM179 77h25l10 23 10-23h25l-23 44v26h-24v-26z"/>
+            </g>
+          </svg>
+        </h1>
+        <nav class="menu-list" aria-label="Main menu">
+          <button class="btn primary hidden" id="btn-continue">Continue</button>
+          <button class="btn primary" id="btn-new">New game</button>
           <button class="btn" id="btn-main-settings">Settings</button>
           <button class="btn" id="btn-main-controls">Controls</button>
           <button class="btn" id="btn-main-credits">Credits</button>
-          <button class="btn danger small" id="btn-delete-save">Delete Save</button>
         </nav>
-        <div class="menu-save" id="menu-save-info"></div>
-        <div class="menu-note" id="menu-note"></div>
+        <div class="menu-save hidden" id="menu-save-info"></div>
+        <button class="btn danger small hidden" id="btn-delete-save">Delete save</button>
+        <div class="menu-note" id="menu-note" role="status"></div>
+      </div>
+      <div class="harbor-light">
+        <div class="harbor-label"><span id="harbor-pin"></span>Bayside Harbor</div>
+        <div class="start-hours" role="group" aria-label="New game start time">
+          <button data-hour="day" aria-pressed="false" title="Start at 10:00">Day</button>
+          <button data-hour="sunset" aria-pressed="true" title="Start at 17:35">Sunset</button>
+          <button data-hour="night" aria-pressed="false" title="Start at 21:00">Night</button>
+        </div>
       </div>
     </section>
 

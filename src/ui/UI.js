@@ -57,6 +57,13 @@ export class UI {
     this.menuInput = new MenuInput(game);
     this.pauseTabs = [...$('pause-tabs').querySelectorAll('[data-pane]')];
     for (const tab of this.pauseTabs) tab.insertAdjacentHTML('afterbegin', uiIcon(tab.dataset.pane === 'missions' ? 'mission' : tab.dataset.pane));
+    if (!game.renderer) {
+      for (const el of document.querySelectorAll('#preset-seg button, [data-setting="ibl"], [data-setting="antialias"], [data-setting="postfx"], [data-setting="shadows"]')) {
+        el.disabled = true;
+      }
+      $('settings-msg').textContent = 'Software rendering active. Enable WebGL 2 for advanced lighting and 3D shop previews.';
+      $('shop-preview-stage').classList.add('hidden');
+    }
     this.bind();
   }
 
@@ -68,6 +75,20 @@ export class UI {
     const g = this.game;
     const on = (id, fn) => $(id).addEventListener('click', () => { g.audio.init(); g.audio.click(); fn(); });
     // main menu
+    for (const [id, icon] of Object.entries({
+      'btn-new': 'play', 'btn-continue': 'resume', 'btn-main-settings': 'settings',
+      'btn-main-controls': 'controls', 'btn-main-credits': 'credits',
+    })) $(id).insertAdjacentHTML('afterbegin', uiIcon(icon));
+    $('harbor-pin').innerHTML = uiIcon('pin');
+    const hours = document.querySelectorAll('[data-hour]');
+    for (const btn of hours) {
+      btn.insertAdjacentHTML('afterbegin', uiIcon(({ day: 'sun', sunset: 'sunset', night: 'moon' })[btn.dataset.hour]));
+      btn.addEventListener('click', () => {
+        g.opening.select(btn.dataset.hour);
+        g.audio.click();
+        for (const option of hours) option.setAttribute('aria-pressed', String(btn === option));
+      });
+    }
     on('btn-continue', () => g.continueGame());
     on('btn-new', () => {
       if (SaveSystem.has()) this.confirm('Start a new game?', 'Your existing save will be overwritten.', () => g.startNewGame());
@@ -222,17 +243,19 @@ export class UI {
   // ---- main menu ----------------------------------------------------------------------------------------------
   showMain() {
     this.show('main');
-    this.closeAll();
     this.refreshMain();
+    this.closeAll();
     this.syncFocus();
   }
   refreshMain() {
     const info = SaveSystem.info();
-    $('btn-continue').disabled = !info;
+    $('btn-continue').classList.toggle('hidden', !info);
+    $('btn-new').classList.toggle('primary', !info);
+    $('menu-save-info').classList.toggle('hidden', !info);
     $('btn-delete-save').classList.toggle('hidden', !info);
     $('menu-save-info').innerHTML = info
-      ? `Saved game: <b>${fmtMoney(info.cash)}</b> · ${info.missions} mission${info.missions === 1 ? '' : 's'} complete · ${Math.floor(info.playTime / 60)} min played<br/>${new Date(info.savedAt).toLocaleString()}`
-      : 'No saved game yet — start a new one!';
+      ? `<b>${fmtMoney(info.cash)}</b> · ${info.missions} mission${info.missions === 1 ? '' : 's'} complete · ${Math.floor(info.playTime / 60)} min played`
+      : '';
   }
 
   // ---- pause --------------------------------------------------------------------------------------------------------
@@ -357,7 +380,7 @@ export class UI {
     $('shop-msg').textContent = '';
     this.open('shop');
     this.renderShop();
-    if (!this.shopPreview && !this.previewLoading) {
+    if (this.game.renderer && !this.shopPreview && !this.previewLoading) {
       this.previewLoading = import('./ShopPreview.js').then(({ ShopPreview }) => {
         this.shopPreview = new ShopPreview($('shop-preview-canvas'));
         if (this.stack.includes('shop')) this.selectShopItem(this.shopItem);

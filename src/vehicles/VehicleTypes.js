@@ -1,37 +1,38 @@
 import * as THREE from 'three';
+import { alloyWheel, coachwork } from './Coachwork.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 
 export const VEHICLE_TYPES = {
   sedan: {
-    id: 'sedan', name: 'Sedan', price: 3500, mass: 1250, maxSpeed: 39, accel: 13, brake: 28, reverse: 10, turn: 1.95, grip: 6.8, driftGrip: 1.45, hp: 100,
+    id: 'sedan', name: 'Sedan', price: 3500, mass: 1250, maxSpeed: 39, accel: 6.4, brake: 10.5, reverse: 10, turn: 1.95, grip: 6.8, driftGrip: 1.45, hp: 100,
     rollFactor: 0.014, pitchFactor: 0.005, suspStiff: 28, suspDamp: 5.5,
     size: [1.84, 4.55], half: [0.92, 0.55, 2.27], wheel: { r: 0.34, w: 0.24, x: 0.84, zf: 1.42, zr: -1.4 }, engine: 0.9,
     exhaust: [0.52, 0.28, -2.28],
     desc: 'Balanced city sedan with crisp handling.', colors: [0xc0392b, 0x2e86c1, 0xd5d8dc, 0x1c2833, 0x27ae60, 0xf1c40f, 0x7d3c98, 0xe67e22],
   },
   sports: {
-    id: 'sports', name: 'Sports Car', price: 14000, mass: 1080, maxSpeed: 58, accel: 19, brake: 35, reverse: 10, turn: 2.25, grip: 8.6, driftGrip: 1.8, hp: 90,
+    id: 'sports', name: 'Sports Car', price: 14000, mass: 1080, maxSpeed: 58, accel: 10.2, brake: 12.2, reverse: 10, turn: 2.25, grip: 8.6, driftGrip: 1.8, hp: 90,
     rollFactor: 0.008, pitchFactor: 0.0038, suspStiff: 38, suspDamp: 7.2,
     size: [1.98, 4.45], half: [0.99, 0.48, 2.22], wheel: { r: 0.36, w: 0.28, x: 0.89, zf: 1.38, zr: -1.36 }, engine: 1.25,
     exhaust: [0.46, 0.26, -2.24],
     desc: 'Low-slung coupe with razor-sharp grip and high top speed.', colors: [0xe74c3c, 0xf1c40f, 0x2980b9, 0x16a085, 0xecf0f1, 0x8e44ad, 0xff6f00],
   },
   police: {
-    id: 'police', name: 'Police Cruiser', price: 0, mass: 1420, maxSpeed: 49, accel: 16, brake: 32, reverse: 10, turn: 2.05, grip: 7.8, driftGrip: 1.6, hp: 145,
+    id: 'police', name: 'Police Cruiser', price: 0, mass: 1420, maxSpeed: 49, accel: 8.3, brake: 11.2, reverse: 10, turn: 2.05, grip: 7.8, driftGrip: 1.6, hp: 145,
     rollFactor: 0.012, pitchFactor: 0.0046, suspStiff: 32, suspDamp: 6.2,
     size: [1.88, 4.65], half: [0.94, 0.55, 2.32], wheel: { r: 0.35, w: 0.25, x: 0.85, zf: 1.46, zr: -1.44 }, engine: 1.1,
     exhaust: [0.54, 0.28, -2.32],
     desc: 'Heavy-duty patrol interceptor with bull bar and lightbar.', colors: [0xffffff],
   },
   pickup: {
-    id: 'pickup', name: 'Pickup Truck', price: 6000, mass: 1950, maxSpeed: 34, accel: 10, brake: 25, reverse: 8.5, turn: 1.65, grip: 6.0, driftGrip: 1.25, hp: 155,
+    id: 'pickup', name: 'Pickup Truck', price: 6000, mass: 1950, maxSpeed: 34, accel: 5.5, brake: 9.4, reverse: 8.5, turn: 1.65, grip: 6.0, driftGrip: 1.25, hp: 155,
     rollFactor: 0.019, pitchFactor: 0.0065, suspStiff: 22, suspDamp: 4.8,
     size: [2.02, 5.05], half: [1.01, 0.65, 2.52], wheel: { r: 0.41, w: 0.29, x: 0.91, zf: 1.62, zr: -1.52 }, engine: 0.7,
     exhaust: [0.68, 0.34, -2.52],
     desc: 'High-clearance utility pickup built for rough streets and sand.', colors: [0x7f8c8d, 0xb03a2e, 0x1f618d, 0xd4ac0d, 0x117a65, 0xe5e7e9],
   },
   motorcycle: {
-    id: 'motorcycle', name: 'Motorcycle', price: 5000, mass: 310, maxSpeed: 52, accel: 17.5, brake: 30, reverse: 5, turn: 2.8, grip: 8.8, driftGrip: 2.2, hp: 55,
+    id: 'motorcycle', name: 'Motorcycle', price: 5000, mass: 310, maxSpeed: 52, accel: 9.2, brake: 10.1, reverse: 5, turn: 2.8, grip: 8.8, driftGrip: 2.2, hp: 55,
     rollFactor: 0.032, pitchFactor: 0.007, suspStiff: 34, suspDamp: 6.5,
     size: [0.68, 2.15], half: [0.34, 0.55, 1.04], wheel: { r: 0.34, w: 0.14, x: 0, zf: 0.82, zr: -0.82, single: true }, engine: 1.6,
     exhaust: [0.18, 0.26, -0.96],
@@ -81,78 +82,11 @@ function buildBodies(type, paint) {
   const indR = new GeoBuilder();
 
   switch (type) {
-    case 'sedan': {
-      // Lower body + sculpted sloped hood & trunk
-      b.box(0, 0.34, 0, 1.82, 0.44, 4.46, paint);
-      b.taper(0, 0.78, 0.05, 1.82, 4.38, 1.72, 3.95, 0.18, paint, -0.05);
-      // Roof cap + pillars framing the cabin glass
-      b.box(0, 1.44, -0.18, 1.4, 0.08, 1.62, paint);
-      // Glass greenhouse (slightly inset behind pillars so pillars look sculpted)
-      g.taper(0, 0.94, -0.18, 1.66, 2.48, 1.38, 1.56, 0.52, 0xffffff, 0.0);
-      // A/B/C pillars
-      for (const s of [-1, 1]) {
-        b.box(s * 0.72, 0.94, -0.18, 0.08, 0.5, 0.12, TRIM); // B-pillar
-        b.box(s * 0.89, 0.74, 0.18, 0.04, 0.04, 0.16, CHROME); // door handles
-        b.box(s * 0.89, 0.74, -0.62, 0.04, 0.04, 0.16, CHROME);
-      }
-      addSideMirrors(b, 0.84, 0.98, 0.62, paint);
-      addWheelArches(b, 0.91, 1.42, -1.4, 0.34, 0.35);
-      // Front chrome grille + bumpers + exhaust + plates
-      b.box(0, 0.56, 2.24, 0.84, 0.24, 0.06, DARK);
-      b.box(0, 0.62, 2.26, 0.86, 0.04, 0.04, CHROME);
-      b.box(0, 0.52, 2.26, 0.86, 0.04, 0.04, CHROME);
-      b.box(0, 0.28, 2.23, 1.84, 0.24, 0.16, TRIM);
-      b.box(0, 0.28, -2.23, 1.84, 0.24, 0.16, TRIM);
-      b.box(0, 0.22, 0, 1.66, 0.12, 4.1, DARK);
-      b.cyl(0.52, 0.25, -2.28, 0.045, 0.045, 0.18, 6, CHROME);
-      addPlate(pl, 0, 0.42, 2.32, 0.42, 0.16, false);
-      addPlate(pl, 0, 0.54, -2.31, 0.42, 0.16, true);
-      // 4-channel lighting
-      for (const s of [-1, 1]) {
-        head.box(s * 0.64, 0.64, 2.255, 0.36, 0.14, 0.04, HEAD);
-        tail.box(s * 0.64, 0.68, -2.255, 0.34, 0.13, 0.04, TAIL);
-        rev.box(s * 0.4, 0.68, -2.255, 0.12, 0.1, 0.04, REV);
-      }
-      indL.box(0.84, 0.64, 2.24, 0.09, 0.12, 0.05, AMBER);
-      indL.box(0.84, 0.68, -2.24, 0.09, 0.12, 0.05, AMBER);
-      indR.box(-0.84, 0.64, 2.24, 0.09, 0.12, 0.05, AMBER);
-      indR.box(-0.84, 0.68, -2.24, 0.09, 0.12, 0.05, AMBER);
-      break;
-    }
-
+    case 'sedan':
     case 'sports': {
-      // Wide low wedge chassis + front splitter + rear diffuser + racing stripe + spoiler
-      b.box(0, 0.26, 0, 1.98, 0.34, 4.4, paint);
-      b.taper(0, 0.6, 0.05, 1.98, 4.35, 1.78, 3.8, 0.18, paint, -0.1);
-      b.box(0, 1.15, -0.26, 1.32, 0.07, 1.18, paint); // low coupe roof
-      g.taper(0, 0.76, -0.22, 1.66, 2.08, 1.3, 1.12, 0.41, 0xffffff, -0.06);
-      // Hood vent + twin racing stripes
-      b.box(0, 0.74, 1.25, 0.85, 0.05, 0.85, DARK);
-      b.box(0.16, 0.775, 0.35, 0.14, 0.015, 3.6, 0xf2f4f6);
-      b.box(-0.16, 0.775, 0.35, 0.14, 0.015, 3.6, 0xf2f4f6);
-      // Aerodynamic rear spoiler
-      b.box(0, 0.94, -2.02, 1.88, 0.055, 0.34, TRIM);
-      for (const s of [-1, 1]) {
-        b.box(s * 0.68, 0.72, -2.02, 0.06, 0.24, 0.14, TRIM);
-        b.box(s * 0.94, 0.91, -2.02, 0.04, 0.14, 0.38, paint); // endplates
-        b.cyl(s * 0.44, 0.24, -2.24, 0.05, 0.05, 0.2, 6, CHROME); // twin exhausts
-      }
-      addSideMirrors(b, 0.88, 0.8, 0.42, paint);
-      addWheelArches(b, 0.98, 1.38, -1.36, 0.32, 0.37);
-      b.box(0, 0.19, 2.18, 2.0, 0.16, 0.24, TRIM); // splitter
-      b.box(0, 0.19, -2.18, 2.0, 0.18, 0.24, TRIM); // diffuser
-      b.box(0, 0.42, 2.21, 1.1, 0.18, 0.05, DARK); // front intake
-      addPlate(pl, 0, 0.34, 2.26, 0.4, 0.15, false);
-      addPlate(pl, 0, 0.44, -2.26, 0.4, 0.15, true);
-      for (const s of [-1, 1]) {
-        head.box(s * 0.72, 0.54, 2.21, 0.4, 0.1, 0.04, HEAD);
-        tail.box(s * 0.68, 0.6, -2.21, 0.44, 0.09, 0.04, TAIL);
-        rev.box(s * 0.36, 0.6, -2.21, 0.12, 0.08, 0.04, REV);
-      }
-      indL.box(0.92, 0.54, 2.18, 0.08, 0.09, 0.05, AMBER);
-      indL.box(0.92, 0.6, -2.18, 0.08, 0.09, 0.05, AMBER);
-      indR.box(-0.92, 0.54, 2.18, 0.08, 0.09, 0.05, AMBER);
-      indR.box(-0.92, 0.6, -2.18, 0.08, 0.09, 0.05, AMBER);
+      coachwork(VEHICLE_TYPES[type], paint, b, g, head, tail, rev, indL, indR);
+      addPlate(pl, 0, 0.42, 2.26, 0.46, 0.16);
+      addPlate(pl, 0, 0.50, -2.255, 0.46, 0.16, true);
       break;
     }
 
@@ -294,9 +228,7 @@ export function wheelGeometry(type) {
   if (wheelCache.has(type)) return wheelCache.get(type);
   const w = VEHICLE_TYPES[type].wheel;
   const b = new GeoBuilder();
-  b.cylX(0, 0, 0, w.r, w.w, 12, 0x16181b); // tire tread
-  b.cylX(0, 0, 0, w.r * 0.62, w.w + 0.02, 10, 0xb8bec6); // alloy rim
-  b.cylX(0, 0, 0, w.r * 0.24, w.w + 0.036, 8, 0x353a42); // hub cap
+  alloyWheel(b, w);
   const g = b.build();
   wheelCache.set(type, g);
   return g;

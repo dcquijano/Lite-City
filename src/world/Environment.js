@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep, damp, rand, pick } from '../utils/math.js';
+import { cloudField } from './CloudField.js';
 import { settings } from '../core/Settings.js';
 
 const C = (h) => new THREE.Color(h);
@@ -17,7 +18,8 @@ const SKY_KEYS = [
   { e: -0.35, zen: C(0x01030a), mid: C(0x040814), hor: C(0x0a1324), sun: C(0xffffff), expo: 1.88 },
   { e: -0.14, zen: C(0x061028), mid: C(0x122246), hor: C(0x28395e), sun: C(0xff8e54), expo: 1.56 },
   { e: -0.05, zen: C(0x132752), mid: C(0x2c4678), hor: C(0x6e688c), sun: C(0xff9658), expo: 1.28 }, // blue hour
-  { e: 0.035, zen: C(0x284a82), mid: C(0x7c8cb2), hor: C(0xf59d52), sun: C(0xffa458), expo: 1.04 }, // golden hour
+  { e: 0.035, zen: C(0x223869), mid: C(0xaa739a), hor: C(0xff8651), sun: C(0xff9841), expo: 1.12 },
+  { e: 0.095, zen: C(0x204b85), mid: C(0xb68ea8), hor: C(0xffb36a), sun: C(0xffbf78), expo: 0.99 }, // golden hour
   { e: 0.16, zen: C(0x2b60b2), mid: C(0x7aa9de), hor: C(0xd9dcd4), sun: C(0xffdbb0), expo: 0.90 },
   { e: 0.45, zen: C(0x2461b9), mid: C(0x6aa2e0), hor: C(0xbad6f0), sun: C(0xfff1dc), expo: 0.80 },
   { e: 1.0, zen: C(0x1f58b0), mid: C(0x649cdc), hor: C(0xb2d0ee), sun: C(0xfff4e6), expo: 0.76 },
@@ -45,6 +47,8 @@ void main(){
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 const SKY_FRAG = /* glsl */ `
+uniform sampler2D uCloud;
+uniform float uDrift; uniform float uCover; uniform float uGold;
 uniform vec3 uZen; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uGround;
 uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uGlow; uniform float uFlash;
 varying vec3 vDir;
@@ -60,8 +64,25 @@ void main(){
     col = mix(uHor, uGround, smoothstep(0.0, 0.3, -h));
   }
   float s = max(dot(d, uSunDir), 0.0);
-  float glow = pow(s, 5.0) * 0.20 + pow(s, 48.0) * 0.45 + pow(s, 1400.0) * 14.0;
-  col += uSunCol * glow * uGlow * (h > -0.02 ? 1.0 : 0.0);
+  // A scattering halo surrounding a sharp, anti-aliased solar disc.
+  float rim = pow(s, 8.0);
+  float disc = smoothstep(0.99968, 0.99976, s);
+  vec3 glow = uSunCol * (rim * 0.35 + pow(s, 100.0) * 0.85 + pow(s, 800.0) * 2.5);
+  if (h > 0.0) {
+    // Perspective projected cloud planes. Sample the same map a short
+    // distance sunward to shade cloud banks and brighten their edges.
+    vec2 uv = d.xz * (0.19 / (h + 0.09)) + vec2(uDrift, uDrift * 0.28);
+    float density = texture2D(uCloud, uv).r;
+    density += (texture2D(uCloud, uv * 3.8 - uDrift * 0.85).r - 0.5) * 0.36;
+    float edge = density - texture2D(uCloud, uv + uSunDir.xz * 0.022).r;
+    float cloud = smoothstep(0.51 - uCover * 0.24, 0.68 - uCover * 0.23, density);
+    cloud *= smoothstep(0.0, 0.13, h);
+    vec3 bank = mix(uMid, uHor, 0.25 + 0.50 * uGold) * (1.4 - 0.6 * density + edge * 2.0);
+    bank += uSunCol * uGlow * (0.36 + rim) * max(0.0, edge + 0.2);
+    col = mix(col, bank, cloud * 0.92);
+    glow += vec3(10.0, 8.0, 4.0) * disc;
+    col += glow * uGlow * (1.0 - cloud * 0.9);
+  }
   // Storm lightning sky flash
   col += vec3(0.72, 0.84, 1.05) * uFlash * (0.45 + 0.55 * smoothstep(0.0, 0.55, h));
   gl_FragColor = vec4(col, 1.0);
@@ -157,6 +178,7 @@ export class Environment {
 
     this.sunElev = 1;
     this.envTime = -99;
+    this.envCover = -1;
     this.envReal = 0;
     this.envRT = null;
     this.envSize = 0;
@@ -174,9 +196,11 @@ export class Environment {
     this.scene.fog = new THREE.Fog(0xbddcf5, 60, 220);
 
     // Sky dome
+    this.cloudField = cloudField();
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
+        uCloud: { value: this.cloudField }, uDrift: { value: 0 }, uCover: { value: 0 }, uGold: { value: 0 },
         uZen: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
         uGround: { value: GROUND.clone() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uSunCol: { value: new THREE.Color() }, uGlow: { value: 1 }, uFlash: { value: 0 },
@@ -217,18 +241,6 @@ export class Environment {
     this.moonSprite.scale.set(46, 46, 1);
     this.moonSprite.renderOrder = -9;
     this.scene.add(this.moonSprite);
-
-    // Cloud layers
-    this.clouds = [];
-    this.cloudMat = new THREE.SpriteMaterial({ map: game.assets.tex.cloud, color: 0xffffff, fog: false, depthWrite: false, transparent: true, opacity: 0.85 });
-    for (let i = 0; i < 16; i++) {
-      const s = new THREE.Sprite(this.cloudMat);
-      const sz = rand(120, 240);
-      s.scale.set(sz, sz * 0.36, 1);
-      s.renderOrder = -8;
-      this.scene.add(s);
-      this.clouds.push({ s, a: Math.random() * Math.PI * 2, r: rand(240, 420), h: rand(60, 155), v: rand(0.002, 0.006) });
-    }
 
     // Instanced camera-wrapped rain streaks (1 draw call)
     const baseQuad = new THREE.PlaneGeometry(1, 1);
@@ -318,6 +330,26 @@ export class Environment {
     }
   }
 
+  captureWeather() {
+    return { state: this.weatherState, seconds: this.weatherTimer, wet: this.wetF };
+  }
+
+  restoreWeather(weather) {
+    const mode = settings.get('weather');
+    const state = mode === 'auto' ? weather.state : mode;
+    if (!Object.hasOwn(WEATHER_STATES, state)) return;
+    this.weatherState = state;
+    const profile = WEATHER_STATES[state];
+    this.rainF = profile.rain;
+    this.stormF = profile.storm;
+    this.fogF = profile.fog;
+    this.overcastF = profile.overcast;
+    this.wetF = mode === 'auto' && Number.isFinite(weather.wet) ? clamp(weather.wet, 0, 1) : profile.rain;
+    if (Number.isFinite(weather.seconds)) this.weatherTimer = clamp(weather.seconds, 1, 165);
+    this.lightningF = 0;
+    this.thunderQueue.length = 0;
+  }
+
   triggerLightning() {
     this.lightningF = 1.0;
     const dist = rand(180, 950); // metres away -> sound delay dist / 343 s
@@ -347,9 +379,9 @@ export class Environment {
     const g = this.game;
     if (!settings.get('ibl') || !g.renderer) return;
     const high = settings.get('quality') === 'high';
-    const step = high ? 0.12 : 0.3;
+    const step = this.goldF > 0.25 || this.blueF > 0.25 ? 0.08 : high ? 0.12 : 0.3;
     const capture = high ? HIGH_SKY_CAPTURE : MEDIUM_SKY_CAPTURE;
-    const stale = this.envSize !== capture.size || this.envTime < -50 || Math.abs(this.time - this.envTime) > step;
+    const stale = Math.abs(this.overcastF - this.envCover) > 0.12 || this.envSize !== capture.size || this.envTime < -50 || Math.abs(this.time - this.envTime) > step;
     const nowMs = performance.now();
     if (!force && (!stale || (this.envRT && nowMs - this.envReal < 2500))) return;
     if (!this.pmrem) this.pmrem = new THREE.PMREMGenerator(g.renderer);
@@ -359,6 +391,7 @@ export class Environment {
     this.envRT = rt;
     this.envSize = capture.size;
     this.envTime = this.time;
+    this.envCover = this.overcastF;
     this.envReal = nowMs;
   }
 
@@ -412,7 +445,7 @@ export class Environment {
   update(dt, camera, focus) {
     const game = this.game;
     // 1. Advance clock
-    this.time = (this.time + dt * (24 / (settings.get('dayLength') * 60))) % 24;
+    if (game.state !== 'menu') this.time = (this.time + dt * (24 / (settings.get('dayLength') * 60))) % 24;
 
     // 2. Smooth 5-state weather transitions
     const wmode = settings.get('weather');
@@ -519,7 +552,7 @@ export class Environment {
     const lcol = this.lightColor;
     if (e > 0) {
       ldir = this.lightDir.copy(sunDir);
-      lint = 3.4 * smoothstep(0, 0.28, e) * (1 - ov * 0.65) * (1 - fog * 0.45);
+      lint = 3.4 * smoothstep(0, 0.17, e) * (1 - ov * 0.65) * (1 - fog * 0.45);
       lcol.copy(sky.sun);
     } else {
       ldir = this.lightDir.set(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize();
@@ -550,18 +583,9 @@ export class Environment {
     this.starMat.opacity = clamp(nightW * (1 - ov) * (1 - fog * 0.8), 0, 1);
     this.moonSprite.position.set(cp.x - sunDir.x * 400, cp.y - sunDir.y * 400, cp.z - sunDir.z * 400);
     this.moonSprite.material.opacity = clamp(smoothstep(0.05, -0.15, e), 0, 1) * (1 - ov * 0.85) * (1 - fog * 0.75);
-    const cl = lerp(0.11, 1, hemiDay);
-    this.cloudMat.color.setRGB(cl, cl, cl * 1.04)
-      .lerp(_c3.copy(OVERCAST.mid).multiplyScalar(dayLum), ov * 0.80)
-      .lerp(_c3.copy(STORM_SKY.zen).multiplyScalar(dayLum), storm * 0.55);
-    if (e < 0.25 && e > -0.12 && ov < 0.6) this.cloudMat.color.lerp(_c3.copy(sky.hor), 0.38);
-    if (this.lightningF > 0.05) this.cloudMat.color.lerp(_c3.setHex(0xe8f2ff), this.lightningF * 0.65);
-    this.cloudMat.opacity = clamp(0.52 + ov * 0.42 + storm * 0.06, 0, 0.96);
-    const cloudSpeed = 1 + storm * 2.2;
-    for (const c of this.clouds) {
-      c.a += c.v * cloudSpeed * dt;
-      c.s.position.set(cp.x + Math.cos(c.a) * c.r, c.h, cp.z + Math.sin(c.a) * c.r);
-    }
+    U.uDrift.value = (U.uDrift.value + dt * 0.003 * (1 + storm * 2.2)) % 500;
+    U.uCover.value = ov;
+    U.uGold.value = this.goldF;
 
     // 8. Instanced rain streaks & ground splashes
     this.rain.visible = rain > 0.03;
@@ -592,14 +616,13 @@ export class Environment {
   dispose() {
     this._disposeEnvCapture();
     this.scene.remove(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.moonSprite, this.rain, this.splashMesh);
-    for (const { s } of this.clouds) s.removeFromParent();
+    this.cloudField.dispose();
     this.envSky.removeFromParent();
     this.skyGeo.dispose();
     this.skyMat.dispose();
     this.stars.geometry.dispose();
     this.starMat.dispose();
     this.moonSprite.material.dispose();
-    this.cloudMat.dispose();
     this.rainGeo.dispose();
     this.rainMat.dispose();
     this.splashMesh.dispose();

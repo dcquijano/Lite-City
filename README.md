@@ -1,27 +1,27 @@
-# LITE CITY — a lightweight browser open-world action game
+# Lite City
 
-A fully playable, GTA-inspired (but 100 % original) 3D open-world prototype that runs in the browser — including on low-spec
-machines without a dedicated GPU. Built with **Three.js**, **Rapier.js** (physics), **Vite**, plain JavaScript, `LocalStorage`
-and the **Web Audio API**. There is no backend and no external asset download: every model, texture and sound is generated
-procedurally at runtime.
+Explore five districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
 
 ## Quick start
 
+Use Node.js 20.19+ on the 20.x line or 22.12+ on newer lines. Use a desktop browser with a keyboard and mouse. WebGL 2 provides full lighting. When WebGL 2 is unavailable, a Canvas 2D renderer draws the same world at reduced detail.
+
 ```bash
-npm install
-npm run dev        # development server  -> http://localhost:5173
-npm run build      # production bundle   -> dist/
-npm run preview    # serve the production build locally
+npm ci
+npm run dev
 ```
 
-Requirements: Node.js 18+ and a browser with WebGL (Chrome, Edge, Firefox, Safari). The production build is a static
-site (`base: './'`), so the `dist/` folder can be uploaded to any static host (GitHub Pages, Netlify, S3, itch.io, …).
+Choose **Day**, **Sunset** or **Night** and select **New game** to drive from Bayside Harbor in the red sedan. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
+
+Try **Settings → Graphics → Weather → Storm**, then return to clear weather. Watch the road dry and compare braking on the same stretch of road. The **High** preset adds reflections of nearby buildings and traffic in wet asphalt.
+
+Run `npm test` for automated checks and `npm run build` for the production bundle. Use `npm run preview` to serve it locally, or upload the contents of `dist/` to a static host. See [Architecture](ARCHITECTURE.md) for system boundaries, rendering tradeoffs and verification steps.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
-| `W A S D` | Move / drive |
+| `W A S D` | Move on foot. In a vehicle, accelerate with `W`, steer with `A` and `D`, brake or reverse with `S`. |
 | Mouse (or arrow keys) | Camera |
 | `Shift` | Sprint (uses stamina) |
 | `Space` | Jump · handbrake in a vehicle |
@@ -84,13 +84,13 @@ arrow keys always rotate the camera.
   characters and vehicles (≈6 draw calls each), cached ref-counted vehicle geometry that is disposed when unused.
 * **Colour & shading** – linear lighting with `SRGBColorSpace` output, `ACESFilmicToneMapping` with time-of-day exposure adaptation, PBR `MeshStandardMaterial` surfaces, and clearcoat `MeshPhysicalMaterial` car paint on High.
 * **Tiered shadows & post-FX** – contact blob shadows (`Low`), texel-snapped `1024×1024` directional shadow map (`Medium`), and 3-cascade `CSM` (`High`). Post-processing (`UnrealBloomPass`, time-of-day colour grading, vignette, `OutputPass`, and optional 4× MSAA) runs only on `High`.
-* **Quality tiers & Auto benchmark** – on first launch (`settings.fresh`), a ~3 s frame-time benchmark picks `Low`, `Medium`, or `High` automatically (or re-run via *Auto* in Settings). A frame-time EMA dynamic-resolution governor adjusts internal render scale (`55%–100%`) when frame time drifts past the tier target.
+* **Quality tiers & Auto benchmark** – on first WebGL launch (`settings.fresh`), a ~3 s frame-time benchmark picks `Low`, `Medium`, or `High` automatically (or re-run via *Auto* in Settings). A frame-time EMA dynamic-resolution governor adjusts internal render scale (`55%–100%`) when frame time drifts past the tier target.
 
 | Tier | Res scale | Draw dist | Shadows | IBL | Post-FX | Ped / Traffic mult | Particles |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Low** | 70% | 140 m | Off (contact blobs) | Off | Off | 70% / 70% | 40% |
 | **Medium** | 90% | 220 m | `1024` shadow map | On | Off | 100% / 100% | 70% |
-| **High** | 100% | 340 m | 3-cascade `CSM` | On | Bloom + Grade | 100% / 100% | 100% |
+| **High** | 100% | 340 m | 3-cascade `CSM` | On | Bloom, grade and wet-road reflections | 100% / 100% | 100% |
 
 ## Project structure
 
@@ -98,10 +98,11 @@ arrow keys always rotate the camera.
 src/
   main.js              entry point
   core/                Game loop, input, settings, assets (procedural textures/materials), particles
+  core/software/       CPU rasterizer, sky and shared-scene rendering when WebGL 2 is unavailable
   physics/             Rapier world wrapper (fixed step, rays, character controller)
   world/               city layout + builder, landmarks, environment, markers, pickups
   player/              character model/animation, on-foot controller, third-person camera
-  vehicles/            vehicle types/models, arcade vehicle physics, manager (enter/exit)
+  vehicles/            vehicle types, coachwork, road dynamics and vehicle ownership transitions
   ai/                  pedestrians (sidewalk rings, crossing, reactions) and lane traffic
   combat/              weapons + melee/hit-scan combat
   police/              wanted level, police cars, foot officers

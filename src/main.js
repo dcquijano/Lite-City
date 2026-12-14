@@ -18,6 +18,6 @@ game.init().catch((err) => {
   console.error(err);
   showFatal(
     'Failed to start the game.\n\n' + (err && err.stack ? err.stack : String(err)) +
-    '\n\nMake sure WebGL is enabled in your browser.',
+    '\n\nCheck that your browser supports WebAssembly and Canvas 2D.',
   );
 });

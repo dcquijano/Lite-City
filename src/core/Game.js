@@ -7,6 +7,7 @@ import { Particles } from './Particles.js';
 import { WorldEffects } from './Effects.js';
 import { RenderPipeline } from './RenderPipeline.js';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
+import { HarborStart, HARBOR } from '../world/HarborStart.js';
 import { CityLayout } from '../world/CityLayout.js';
 import { City } from '../world/City.js';
 import { Environment } from '../world/Environment.js';
@@ -58,7 +59,7 @@ export class Game {
     this._targets = [];
     this._policeBlips = [];
     this._nextRender = 0;
-    this._menuFocus = { x: 0, z: 20 };
+    this._menuFocus = HARBOR;
     this._listenerForward = new THREE.Vector3();
     this._ambience = {};
     this._playerControls = {};
@@ -86,12 +87,16 @@ export class Game {
     this.input = new Input(this.canvas);
 
     // renderer & scene
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !!settings.get('antialias'), powerPreference: 'high-performance', stencil: false });
-    r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1;
-    r.shadowMap.type = THREE.PCFShadowMap;
-    r.setClearColor(0x9dbfe0);
+    const options = { antialias: !!settings.get('antialias'), powerPreference: 'high-performance', stencil: false };
+    const context = this.canvas.getContext('webgl2', options);
+    this.renderer = context ? new THREE.WebGLRenderer({ canvas: this.canvas, context, ...options }) : null;
+    if (this.renderer) {
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.setClearColor(0x9dbfe0);
+    }
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 700);
     this.scene.add(this.camera);
@@ -124,7 +129,11 @@ export class Game {
         this.shadowRig.registerMaterial(m);
       }
     }
-    this.pipeline = new RenderPipeline(this);
+    if (this.renderer) this.pipeline = new RenderPipeline(this);
+    else {
+      const { CanvasPipeline } = await import('./software/CanvasPipeline.js');
+      this.pipeline = new CanvasPipeline(this);
+    }
     this.fx = new Particles(this.scene);
     this.effects = new WorldEffects(this);
     this.ambient = new AmbientLife(this);
@@ -161,7 +170,7 @@ export class Game {
       if (key === 'fpsLimit') this._nextRender = 0;
       if (key === 'resScale') this.applyResolution();
       if (['quality', 'drawDistance', 'shadows', 'postfx', 'ibl'].includes(key)) this.applyGraphics();
-      if (key === 'fov' && this.state === 'paused') this.cam.update(0, 'follow');
+      if (key === 'fov' && this.state === 'paused') this.cam.update(0);
     });
     window.addEventListener('resize', () => this.applyResolution());
     window.addEventListener('beforeunload', () => { if (this.state === 'playing' || this.state === 'paused') this.saveGame(true); });
@@ -179,9 +188,8 @@ export class Game {
     });
     this.applyGraphics();
 
-    // put the player in a neutral menu position
-    this.player.teleport(0, 20, 0);
-    this.env.setTime(18.4, true);
+    this.opening = new HarborStart(this);
+    this.opening.show();
     tickP(1, 'Ready');
     await tick();
     this.state = 'menu';
@@ -190,7 +198,7 @@ export class Game {
     this.ui.showMain();
     this.last = performance.now();
     this.warmup();
-    if (settings.fresh) this.runAutoBenchmark();
+    if (settings.fresh && this.renderer) this.runAutoBenchmark();
     this._requestId = requestAnimationFrame(this._frameCallback);
   }
 
@@ -222,11 +230,11 @@ export class Game {
     const w = window.innerWidth, h = window.innerHeight;
     const scale = clamp(settings.get('resScale') * this.dynRes, 0.4, 1);
     const ratio = Math.min(window.devicePixelRatio || 1, 2) * scale;
-    if (r.getPixelRatio() !== ratio) r.setPixelRatio(ratio);
+    if (r && r.getPixelRatio() !== ratio) r.setPixelRatio(ratio);
     if (w !== this._canvasWidth || h !== this._canvasHeight) {
       this._canvasWidth = w;
       this._canvasHeight = h;
-      r.setSize(w, h, false);
+      r?.setSize(w, h, false);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
@@ -236,9 +244,9 @@ export class Game {
   applyGraphics() {
     const r = this.renderer;
     this.applyResolution();
-    const was = r.shadowMap.enabled;
+    const was = r?.shadowMap.enabled;
     this.shadowRig?.apply();
-    if (was !== r.shadowMap.enabled) {
+    if (was !== r?.shadowMap.enabled) {
       this.scene.traverse((o) => { if (o.material) { for (const m of [].concat(o.material)) m.needsUpdate = true; } });
     }
     this.drawDistanceSq = settings.get('drawDistance') ** 2;
@@ -273,6 +281,7 @@ export class Game {
     const p = this.player;
     this.ui.closeAll();
     this.ui.hide('main');
+    this.opening.hide();
     this.ui.hide('gameover');
     this.mission.abort(true);
     this.mission.last = null;
@@ -287,17 +296,20 @@ export class Game {
       this.pickups.applyCollected(save.collected || []);
     } else {
       this.economy.reset();
+      Object.assign(this.economy.vehicles[0], HARBOR);
       this.mission.fromJSON({});
       this.pickups.applyCollected([]);
       this.pickups.resetCollectibles();
     }
     for (const rec of this.economy.vehicles) this.vehicles.spawnOwned(rec);
     // world state
-    this.env.time = save?.time ?? 9;
+    this.env.setTime(save?.time ?? this.opening.hour, true);
+    if (save?.weather) this.env.restoreWeather(save.weather);
     const S = this.layout.specials.garage;
     const sx = save?.pos?.x ?? S.marker.x, sz = save?.pos?.z ?? S.marker.z + 2.5;
     p.revive();
-    p.teleport(sx, sz, save?.pos?.yaw ?? 0);
+    const vehicle = save ? this.economy.vehicles.find(v => v.uid === save.drivingUid)?.live : this.economy.vehicles[0].live;
+    p.teleport(vehicle?.x ?? sx, vehicle?.z ?? sz, vehicle?.yaw ?? save?.pos?.yaw ?? 0);
     p.health = save?.health ?? 100;
     p.armor = save?.armor ?? 0;
     p.crouch = false;
@@ -318,6 +330,7 @@ export class Game {
     this.hud.updateWeapon();
     this.hud.setArrest(0);
     this.audio.resume();
+    if (vehicle) this.vehicles.enter(vehicle);
     // living world around the player
     for (const v of this.traffic.pool) if (v.active && v.driver !== 'player') this.traffic.recycle(v);
     for (const q of this.peds.pool) if (q.active) q.despawn();
@@ -329,7 +342,7 @@ export class Game {
     this._autosaveT = 0;
     this.input.requestLock();
     if (!save) {
-      this.hud.banner('WELCOME TO LITE CITY', `Walk to the yellow markers to start missions · ${bindingLabel('vehicle')} to drive`, 'info', 4500);
+      this.hud.subtitle(`${bindingLabel('forward')} Accelerate   ·   ${bindingLabel('left')} / ${bindingLabel('right')} Steer   ·   ${bindingLabel('map')} Map`, 5500);
     } else this.hud.toast('Game loaded', 'good', 1800);
     this.events.emit('sessionStart');
   }
@@ -343,6 +356,8 @@ export class Game {
       pos: { x: v ? v.x : p.x, z: v ? v.z : p.z, yaw: p.inVehicle ? v.yaw : p.yaw },
       health: p.health, armor: p.armor,
       time: this.env.time,
+      drivingUid: v?.owned?.uid ?? null,
+      weather: this.env.captureWeather(),
       missions: this.mission.toJSON(),
       collected: this.pickups.foundIds,
     };
@@ -376,9 +391,7 @@ export class Game {
     this.input.enabled = false;
     this.suppressUnlock();
     this.input.exitLock();
-    this.player.teleport(0, 20, 0);
-    this.player.setVisible(false);
-    this.env.setTime(18.4, true);
+    this.opening.show();
     this.audio.resume();
     this.ui.showMain();
   }
@@ -784,7 +797,7 @@ export class Game {
     if (this.bench || (this.state !== 'playing' && this.state !== 'menu')) return;
     if (this._resCooldownT > 0) return;
     const limit = settings.get('fpsLimit');
-    const target = Math.max(TIER_FRAME_MS[settings.get('quality')] || 22.2, limit ? 1000 / limit : 0);
+    const target = Math.max(this.renderer ? TIER_FRAME_MS[settings.get('quality')] || 22.2 : 40, limit ? 1000 / limit : 0);
     if (this.frameMsEMA > target * 1.15 && this.dynRes > 0.55) {
       this._highMsCount++;
       this._lowMsCount = 0;
@@ -855,6 +868,9 @@ export class Game {
         ctl.fire = i.isActionDown('attack');
       }
 
+      // Sample once before simulation so a slow frame never advances multiple
+      // physics ticks using a stale brake or steering command.
+      this.vehicles.sampleControls(dt);
       // --- physics
       this.physics.update(dt, this._fixedPre, this._fixedPost);
 
@@ -898,8 +914,8 @@ export class Game {
     }
 
     // --- camera (always)
-    if (st === 'menu') this.cam.update(rawDt, 'menu');
-    else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0, 'follow');
+    if (st === 'menu') this.opening.frame(rawDt);
+    else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0);
     this.camera.updateMatrixWorld();
 
     // --- environment & visuals

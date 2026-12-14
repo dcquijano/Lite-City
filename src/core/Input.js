@@ -149,8 +149,9 @@ export class Input extends Emitter {
   requestLock() {
     if (this.locked) return;
     try {
-      const p = this.target.requestPointerLock?.();
-      if (p && p.catch) p.catch(() => { this.lockFails = (this.lockFails || 0) + 1; if (this.lockFails >= 3) this.fallback = true; });
+      if (!this.target.requestPointerLock) { this.fallback = true; return; }
+      const p = this.target.requestPointerLock();
+      if (p && p.catch) p.catch(() => { if (!this.locked) this.fallback = true; });
     } catch (err) {
       this.fallback = true;
     }

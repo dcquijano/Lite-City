@@ -1,34 +1,19 @@
-import { GRID, BOUNDS, RUNWAY, lineC, roadWX, SHORE_Z, DISTRICT_META } from '../world/CityLayout.js';
+import { BOUNDS, DISTRICT_META } from '../world/CityLayout.js';
+import { BAR, PIER } from '../world/BeachClub.js';
+import { drawAtlas, HALF_W, HALF_H, LAND } from './CityAtlas.js';
 import { roadRoute } from '../world/Navigation.js';
 import { SHOP_META } from '../economy/Shops.js';
 import { clamp } from '../utils/math.js';
 
-const MAP_HALF = 580;
-const MAP_PX = 1792;
-const S = MAP_PX / (MAP_HALF * 2);
-const ROAD_END = 217;
-const LAND = '#26392f';
-const SEA = '#192d42';
 const GPS = '#f0b429';
 const POLICE = { label: 'Police', color: '#608ffc', icon: '★' };
 const LEGEND = [
   { color: '#ffd23c', icon: 'M', label: 'Mission' },
-  ...Object.values(SHOP_META), POLICE, { color: 'var(--col-gps)', icon: '⚑', label: 'Waypoint' },
+  {color:'#fd91ae',icon:'♥',label:'City life'}, ...Object.values(SHOP_META), POLICE, { color: 'var(--col-gps)', icon: '⚑', label: 'Waypoint' },
 ];
 
-const BLD_COLORS = {
-  police: '#4c617e', hospital: '#867a77', gasshop: '#7f6b59', garage: '#7e7454', clothes: '#776477', ammo: '#677050',
-  house: '#5a635b', apt: '#697482', mid: '#65717c', podium: '#5a6877', tower: '#687a8e', warehouse: '#655e54',
-};
-
-const DISTRICT_LOT = {
-  downtown: '#354453',
-  residential: '#354c44',
-  industrial: '#51473d',
-  harbor: '#324b55', solara: '#78544b', port: '#674f39', heights: '#3d4a6e', aviation: '#37585a',
-};
-
 const DISTRICT_LABELS = [
+  ['MIRROR LAKE', 518, 20], ['VISTA PARKWAY', -405, -563], ['HAPPINESS', -348, 286], ['S O L A R A   S E A', 110, 328],
   ['SOLARA BEACH', -323, 99], ['PORT COBRE', 324, 36],
   ['CROWN HEIGHTS', -140, -317], ['PACIFIC AIRFIELD', 190, -453],
   ['OAKWOOD', -168, -75],
@@ -49,7 +34,7 @@ export class Minimap {
     this.frame = document.getElementById('minimap-frame');
     this.views = [];
     this.map = document.createElement('canvas');
-    this.map.width = this.map.height = MAP_PX;
+
     this.radius = 105;
     this.t = 0;
     this._route = null;
@@ -59,67 +44,7 @@ export class Minimap {
   }
 
   buildMap(layout) {
-    const c = this.map.getContext('2d');
-    const X = (x) => (x + MAP_HALF) * S;
-    const rect = (x0, z0, x1, z1, color) => {
-      c.fillStyle = color;
-      c.fillRect(X(x0), X(z0), (x1 - x0) * S, (z1 - z0) * S);
-    };
-    rect(-MAP_HALF, -MAP_HALF, MAP_HALF, MAP_HALF, LAND);
-    rect(-MAP_HALF, ROAD_END, MAP_HALF, SHORE_Z + 4, '#6d6350');
-    rect(-MAP_HALF, SHORE_Z, MAP_HALF, MAP_HALF, SEA);
-    const road = '#9ba7ae';
-    for (let i = GRID.west; i <= GRID.east; i++) {
-      const w = roadWX(i);
-      rect(lineC(i) - w / 2, lineC(GRID.north) - 7, lineC(i) + w / 2, ROAD_END, road);
-    }
-    for (let j = GRID.north; j <= GRID.south; j++) {
-      rect(lineC(GRID.west) - 7, lineC(j) - 7, lineC(GRID.east) + 7, lineC(j) + 7, road);
-      for (let i = GRID.west; i <= GRID.east; i++) {
-        if (j < GRID.south) rect(lineC(i) - 0.45, lineC(j) + 8, lineC(i) + 0.45, lineC(j + 1) - 8, '#6d7e8a');
-        if (i < GRID.east) rect(lineC(i) + 11, lineC(j) - 0.45, lineC(i + 1) - 11, lineC(j) + 0.45, '#6d7e8a');
-      }
-    }
-    const { x0, x1, z, halfWidth, links } = RUNWAY;
-    rect(x0, z - halfWidth, x1, z + halfWidth, road);
-    for (const x of links) rect(x - 7, z, x + 7, lineC(GRID.north), road);
-    for (let x = x0 + 5; x < x1 - 10; x += 18) rect(x, z - 1, x + 9, z + 1, '#ffffff');
-    // boardwalk + piers + lighthouse jetty
-    rect(-MAP_HALF, 217, MAP_HALF, 224, '#a98a63');
-    const p = layout.beach.pier;
-    rect(p.x - p.w / 2, p.z0, p.x + p.w / 2, p.z1, '#8a6a46');
-    const mp = layout.beach.marinaPier;
-    if (mp) rect(mp.x - mp.w / 2, mp.z0, mp.x + mp.w / 2, mp.z1, '#8a6a46');
-    if (layout.beach.lighthouse) {
-      const lh = layout.beach.lighthouse;
-      rect(lh.x - 5, SHORE_Z - 2, lh.x + 5, lh.z + 4, '#6d7076');
-    }
-    rect(-276, 224, -250, 261, '#9b8973');
-    rect(225, 224, 420, 268, '#69757c');
-    for (const x of [275, 355]) rect(x - 6, 230, x + 6, 266, '#c47a45');
-    // blocks (district-coded)
-    for (const b of layout.blocks) {
-      rect(b.x0, b.z0, b.x1, b.z1, '#62717a');
-      const L = b.lot;
-      let lotCol = DISTRICT_LOT[b.district] || '#465664';
-      if (b.type === 'park') lotCol = '#345744';
-      else if (b.type === 'parking' || b.type === 'gas') lotCol = '#484a4d';
-      rect(L.x0, L.z0, L.x1, L.z1, lotCol);
-      for (const bd of b.buildings) {
-        c.fillStyle = BLD_COLORS[bd.kind] || '#98a2b0';
-        c.fillRect(X(bd.x - bd.w / 2), X(bd.z - bd.d / 2), bd.w * S, bd.d * S);
-        c.strokeStyle = 'rgba(0,0,0,0.35)';
-        c.lineWidth = 1;
-        c.strokeRect(X(bd.x - bd.w / 2), X(bd.z - bd.d / 2), bd.w * S, bd.d * S);
-      }
-    }
-    const park = layout.specials.park;
-    if (park) {
-      c.fillStyle = '#3d86b8';
-      c.beginPath();
-      c.arc(X(park.cx + 13), X(park.cz - 11), 8 * S, 0, 7);
-      c.fill();
-    }
+    drawAtlas(this.map, layout);
   }
 
   shopBlips() {
@@ -133,6 +58,8 @@ export class Minimap {
     if (S2.clothes) add('clothes', S2.clothes.marker);
     if (S2.ammo) add('ammo', S2.ammo.marker);
     if (S2.police) out.push({ x: S2.police.marker.x, z: S2.police.marker.z, ...POLICE, label: 'Police Station', kind: 'shop' });
+    out.push({...BAR,icon:'♥',color:'#fd91ae',label:'Happiness Beach Bar'},
+      {...PIER,icon:'♥',color:'#fd91ae',label:'Sunset date'});
     this._shopBlips = out;
     return out;
   }
@@ -184,7 +111,7 @@ export class Minimap {
     ctx.rotate(yaw - Math.PI);
     ctx.scale(k, k);
     ctx.translate(-p.x, -p.z);
-    ctx.drawImage(this.map, -MAP_HALF, -MAP_HALF, MAP_HALF * 2, MAP_HALF * 2);
+    ctx.drawImage(this.map, -HALF_W, -HALF_H, HALF_W * 2, HALF_H * 2);
     this.drawRoute(ctx, this.route(waypoint), 2.8);
     ctx.restore();
 
@@ -286,7 +213,7 @@ export class Minimap {
       <div class="map-legend">${LEGEND.map(({ color, icon, label }) => `<span><b style="background:${color}">${icon}</b>${label}</span>`).join('')}</div>`;
     const canvas = mount.querySelector('canvas');
     const view = {
-      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: -130, zoom: 1, scale: 1,
+      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: -175, zoom: 1, scale: 1,
       drag: null, w: 0, h: 0, pixelRatio: 1, dirty: true, lastDraw: 0,
       clear: mount.querySelector('[data-map-action="clear"]'),
     };
@@ -338,7 +265,10 @@ export class Minimap {
       view.drag = null;
       if (!d.moved) {
         const rect = canvas.getBoundingClientRect();
-        setWaypoint(pointAt((e.clientX - rect.left) * view.w / rect.width, (e.clientY - rect.top) * view.h / rect.height));
+        const x = (e.clientX - rect.left) * view.w / rect.width;
+        const y = (e.clientY - rect.top) * view.h / rect.height;
+        const pin = view.pins?.find(p => Math.hypot(p.x-x,p.y-y)<p.r+3);
+        setWaypoint(pin ? { x:pin.place.x,z:pin.place.z } : pointAt(x,y));
       }
     });
     canvas.addEventListener('lostpointercapture', () => { view.drag = null; });
@@ -401,7 +331,7 @@ export class Minimap {
 
   paintWorld(view, blips, waypoint) {
     const g = this.game, { ctx, w, h, pixelRatio } = view;
-    const k = view.scale = Math.min(w, h) * view.zoom / (BOUNDS.east - BOUNDS.west + 40);
+    const k = view.scale = Math.min(w/1440,h/1090) * view.zoom;
     view.clear.disabled = !waypoint;
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     ctx.fillStyle = '#131c26';
@@ -411,53 +341,68 @@ export class Minimap {
     ctx.save();
     ctx.translate(X(0), Z(0));
     ctx.scale(k, k);
-    ctx.drawImage(this.map, -MAP_HALF, -MAP_HALF, MAP_HALF * 2, MAP_HALF * 2);
+    ctx.drawImage(this.map, -HALF_W, -HALF_H, HALF_W * 2, HALF_H * 2);
     this.drawRoute(ctx, this.route(waypoint), 3.4);
     ctx.restore();
 
-    // The rotating minimap uses a fixed district readout. The north-up map labels the terrain.
-    ctx.font = '700 15px "Barlow Condensed", "Arial Narrow", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(10, 12, 16, 0.55)';
-    ctx.fillStyle = 'rgba(240, 244, 248, 0.83)';
-    for (const [label, x, z] of DISTRICT_LABELS) {
-      const tx = X(x), tz = Z(z);
-      ctx.strokeText(label, tx, tz);
-      ctx.fillText(label, tx, tz);
-    }
-
-    const dot = (b, r = 11) => {
-      const x = X(b.x), z = Z(b.z);
-      if (x < -20 || z < -20 || x > w + 20 || z > h + 20) return;
-      ctx.beginPath();
-      ctx.arc(x, z, r, 0, Math.PI * 2);
-      ctx.fillStyle = b.color;
-      ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.stroke();
-      if (b.icon) {
-        ctx.fillStyle = '#111';
-        ctx.font = '700 13px "Barlow Condensed", "Segoe UI", sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(b.icon, x, z + 1);
+    // Reserve the arrow and spread overlapping icons around their anchors.
+    const p = g.player, yaw = p.inVehicle?.yaw ?? p.yaw;
+    const occupied = [{ x:X(p.x),y:Z(p.z),r:14 }];
+    view.pins = [];
+    const pin = (place,r) => {
+      const x0=X(place.x),y0=Z(place.z);
+      if (x0 < -10 || y0 < -10 || x0 > w+10 || y0 > h+10) return;
+      let x=x0,y=y0;
+      for(let n=0;n<55;n++) {
+        if (occupied.every(q=>Math.hypot(x-q.x,y-q.y)>=r+q.r+3)) break;
+        const radius=22+Math.floor(n/10)*11;
+        x=x0+Math.cos(n*2.4)*radius; y=y0+Math.sin(n*2.4)*radius;
+      }
+      const mark={x,y,r,place};
+      occupied.push(mark);
+      view.pins.push(mark);
+      if(x!==x0 || y!==y0) {
+        ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x,y);
+        ctx.strokeStyle='#18222c';ctx.lineWidth=3;ctx.stroke();
+        ctx.strokeStyle='#f6eace';ctx.lineWidth=1;ctx.stroke();
       }
     };
-    const label = (b) => {
-      if (!b.label || view.zoom < 1.2) return;
-      ctx.font = '600 11px "Inter", sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.strokeText(b.label, X(b.x), Z(b.z) + 12);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(b.label, X(b.x), Z(b.z) + 12);
-    };
-    for (const b of this.shopBlips()) { dot(b, 8); label(b); }
-    for (const b of blips) { dot(b, b.small ? 5 : 9); label(b); }
-    for (const b of g.getPoliceBlips()) dot({ x: b.x, z: b.z, color: POLICE.color }, 5);
-    if (waypoint) dot({ x: waypoint.x, z: waypoint.z, color: document.documentElement.dataset.colorblind === 'true' ? '#cc79a7' : GPS, icon: '⚑' }, 10);
-
-    const p = g.player, yaw = p.inVehicle?.yaw ?? p.yaw;
+    if (waypoint) pin({...waypoint,color:document.documentElement.dataset.colorblind==='true'?'#cc79a7':GPS,icon:'⚑'},11);
+    for(const b of this.shopBlips()) pin(b,9);
+    for(const b of blips) pin(b,b.small?5:10);
+    for(const b of g.getPoliceBlips()) pin({...b,color:POLICE.color},5);
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+    const boxes=[];
+    function label(text,x,y,size,color) {
+      ctx.font='700 '+size+'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      const half=ctx.measureText(text).width/2+4;
+      if(x-half<1||x+half>w-1)return;
+      for(const dy of [0,-17,17,-34,34]) {
+        const v=y+dy;
+        if(v<10||v>h-10||occupied.some(q=>Math.abs(x-q.x)<half+q.r && Math.abs(v-q.y)<size*.6+q.r))continue;
+        if(boxes.some(q=>Math.abs(x-q.x)<q.half+half && Math.abs(v-q.v)<size+5))continue;
+        boxes.push({x,v,half});
+        ctx.strokeStyle='#102230cb';ctx.lineWidth=3.6;ctx.strokeText(text,x,v);
+        ctx.fillStyle=color;ctx.fillText(text,x,v);return;
+      }
+    }
+    for(const {x,y,r,place} of view.pins) {
+      ctx.beginPath();ctx.arc(x,y,r,0,7);
+      ctx.fillStyle=place.color;ctx.fill();
+      ctx.strokeStyle='#0d1928';ctx.lineWidth=2;ctx.stroke();
+      if(place.icon) {
+        ctx.font='bold 12px "Barlow Condensed", sans-serif';
+        ctx.fillStyle='#0d1928';ctx.fillText(place.icon,x,y+.5);
+      }
+      if(view.zoom>1.3 && place.label)label(place.label,x,y+19,12,'#fffbe9');
+    }
+    for(const [name,x,z] of DISTRICT_LABELS)label(name,X(x),Z(z),k<.5?11:14,'#f5f6ea');
+    ctx.fillStyle='#fff';ctx.font='700 12px sans-serif';
+    ctx.fillText('N',w-31,22);
+    ctx.beginPath();ctx.moveTo(w-31,31);ctx.lineTo(w-23,54);ctx.lineTo(w-31,48);ctx.lineTo(w-39,54);ctx.fill();
+    const meters=k>1.4?50:100;
+    ctx.fillRect(18,36,k*meters,2);
+    ctx.fillText(meters+' m',18+k*meters/2,24);
     ctx.save();
     ctx.translate(X(p.x), Z(p.z));
     ctx.rotate(Math.PI - yaw);

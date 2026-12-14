@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { CharacterModel } from '../player/CharacterModel.js';
+import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
 import { Vehicle } from '../vehicles/Vehicle.js';
 
 export const HARBOR = { x: -160.5, z: 205.35, yaw: -Math.PI / 2 };
+export const START_CARS = ['sedan', 'spider', 'volta', 'summit', 'sports'];
 export const START_HOURS = { day: 10, sunset: 17.58, night: 21 };
 
 /** The title shot and new game use the same car, street and weather.
@@ -13,10 +15,8 @@ export class HarborStart {
     this.game = game;
     this.period = 'sunset';
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const record = game.economy.vehicles[0];
-    this.car = new Vehicle(game, record.type, record.color, 'preview');
-    this.car.place(HARBOR.x, HARBOR.z, HARBOR.yaw);
-    this.car.body.setEnabled(false);
+    this.carIndex = 2;
+    this.changeCar(0);
     this.driver = 'kai';
     this.focusTime = 0;
     this.fill = new THREE.DirectionalLight(0xffe6c7, 1.15);
@@ -26,8 +26,20 @@ export class HarborStart {
     this.actor.group.position.set(HARBOR.x + 2.88, 0.05, HARBOR.z + 0.36);
     this.actor.group.rotation.y = 2.24;
     game.scene.add(this.actor.group);
-    this.car.braking = true;
     this.car.group.visible = false;
+  }
+
+  changeCar(delta) {
+    this.carIndex = (this.carIndex + delta + START_CARS.length) % START_CARS.length;
+    const spec = VEHICLE_TYPES[START_CARS[this.carIndex]];
+    this.car?.dispose();
+    this.car = new Vehicle(this.game, spec.id, spec.colors[0], 'preview');
+    this.car.place(HARBOR.x, HARBOR.z, HARBOR.yaw);
+    this.car.body.setEnabled(false);
+    this.car.driver = 'preview';
+    this.car.braking = true;
+    this.focusTime = 0;
+    document.getElementById('starter-model').textContent = spec.name;
   }
 
   get hour() { return START_HOURS[this.period]; }

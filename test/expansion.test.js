@@ -10,7 +10,7 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { MissionSystem, buildMissionDefs } = await import('../src/missions/MissionSystem.js');
 const { HARBOR } = await import('../src/world/HarborStart.js');
 const layout = new CityLayout();
-const jobs = buildMissionDefs(layout).filter(d => d.travel);
+const jobs = buildMissionDefs(layout).filter(d => d.travel && !d.rivals);
 
 test('all 120 blocks share connected streets with stable core addresses', () => {
   assert.equal(layout.blocks.length, 120);
@@ -49,7 +49,7 @@ test('GPS takes the closest taxiway and stays on asphalt between projected point
 
 test('six additional jobs have clear destinations and unique save keys', () => {
   assert.equal(jobs.length, 6);
-  assert.equal(new Set(buildMissionDefs(layout).map(d => d.id)).size, 12);
+  assert.equal(new Set(buildMissionDefs(layout).map(d => d.id)).size, 16);
   for (const d of jobs) {
     for (const p of [d.start, ...(d.points || d.stages.flat())]) {
       assert.ok(inBounds(p.x, p.z), d.name);
@@ -143,7 +143,7 @@ for (const d of jobs) test(d.name + ' pays once, releases markers and persists p
   }
   assert.equal(sys.active, null);
   assert.deepEqual(stats.failures, []);
-  assert.equal(stats.markers, 12);
+  assert.equal(stats.markers, 16);
   assert.equal(stats.saves, 1);
   assert.ok(game.economy.cash >= start + d.reward);
   assert.deepEqual(stats.effects, d.effect ? [d.effect] : []);
@@ -178,7 +178,7 @@ test('park hold resets on departure, cargo breaks only after loading, failures a
   sys.start('solara');
   sys.update(167);
   assert.equal(stats.failures.length, 2);
-  assert.equal(stats.markers, 12);
+  assert.equal(stats.markers, 16);
 });
 
 test('mission travel checks occupancy and wanted level, retry can recover the original parked car', () => {
@@ -214,4 +214,27 @@ test('the full runway, port pavement and festival plaza use matching surface hei
   assert.equal(layout.surfaceAt(-254, 232), 'concrete');
   assert.equal(layout.groundY(-254, 232), 0.045);
   assert.equal(layout.surfaceAt(-163, 234), 'sand');
+});
+
+test('Coastliner requires a bus, full stops and all six stages before paying once', () => {
+  const {sys,car,p,stats,game}=simulation();
+  const mission=sys.def('coastliner');
+  const initial=game.economy.cash;
+  assert.equal(sys.start(mission.id),false);
+  car.typeId='bus';
+  assert.ok(sys.start(mission.id));
+  for(const [i,stop] of mission.stages.entries()) {
+    Object.assign(p,{x:stop.x,z:stop.z});
+    car.speed=1.5;
+    sys.update(2.1);
+    assert.equal(sys.active.stage,i);
+    car.speed=0;
+    sys.update(1.3);
+    assert.equal(sys.active.stage,i);
+    sys.update(.8);
+  }
+  assert.equal(sys.active,null);
+  assert.equal(sys.prog(mission.id).count,1);
+  assert.equal(stats.saves,1);
+  assert.ok(game.economy.cash>=initial+mission.reward);
 });

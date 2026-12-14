@@ -1,3 +1,4 @@
+import { BYWAYS } from './CoastRoad.js';
 import { GRID, RUNWAY, lineC } from './CityLayout.js';
 import { clamp } from '../utils/math.js';
 
@@ -35,17 +36,31 @@ for (const x of RUNWAY.links) {
 }
 join(prev, point(RUNWAY.x1, RUNWAY.z));
 
+const intersections = new Map(points.map(p => [p.x+','+p.z,p]));
+for (const path of BYWAYS) {
+  let last;
+  for (const {x,z} of path) {
+    const key = x+','+z;
+    const node = intersections.get(key) || point(x,z);
+    intersections.set(key,node);
+    if (last) join(last,node);
+    last = node;
+  }
+}
+
 function access(x, z) {
   let best, distance = Infinity;
   for (const edge of edges) {
     const [a, b] = edge;
-    const px = clamp(x, a.x, b.x), pz = clamp(z, a.z, b.z);
+    const dx=b.x-a.x, dz=b.z-a.z;
+    const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz),0,1);
+    const px=a.x+t*dx, pz=a.z+t*dz;
     const d = (px - x) ** 2 + (pz - z) ** 2;
     if (d < distance) { best = { x: px, z: pz, edge }; distance = d; }
   }
   return best;
 }
-const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Shortest centerline route between two projected points, plus the final walking leg. */
 export function roadRoute(x, z, target) {

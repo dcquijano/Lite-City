@@ -1,3 +1,5 @@
+import { COAST_STOPS, DEPOT } from '../world/Transit.js';
+import { raceEvents, RaceGrid } from './Rivals.js';
 import { coastJobs } from './Coast.js';
 import { Pedestrian, randomOutfit } from '../ai/Pedestrian.js';
 import { fmtMoney, clamp } from '../utils/math.js';
@@ -19,6 +21,13 @@ export function buildMissionDefs(layout) {
   const b22 = L.block(2, 2);
   return [
     ...coastJobs(),
+    ...raceEvents(),
+    {
+      id:'coastliner',name:'Coastliner 02',type:'coast',icon:'B',difficulty:2,reward:1800,limit:200,
+      needsVehicle:true,bus:true,start:DEPOT,
+      brief:'Drive the waterfront bus. Stop for two seconds at each of six blue shelters.',
+      stages:COAST_STOPS.map(p=>({...p,label:p.name,mode:'park',hold:2,radius:5.8})),
+    },
     {
       id: 'package', name: 'Package Run', type: 'delivery', reward: 900, icon: 'P', difficulty: 1,
       brief: 'Grab the parcel downtown and rush it to the boardwalk before the client loses patience.',
@@ -232,6 +241,14 @@ class Checkpoints extends Base {
     this.countdown = this.def.type === 'race' ? 3.2 : 0;
     this.left = this.def.limit;
     this.radius = this.def.radius || 10;
+    if (this.def.rivals) {
+      const {x,z,yaw}=this.def.start, g=this.game;
+      g.player.inVehicle.place(x,z,yaw);
+      g.player.followVehicle(0);
+      g.cam.yaw=yaw;
+      g.cam.snap=true;
+      this.grid=new RaceGrid(g,this.def);
+    }
     this.drawMarkers();
     this.offT = 0;
     this.go = this.countdown <= 0;
@@ -248,6 +265,7 @@ class Checkpoints extends Base {
   update(dt) {
     const g = this.game, p = g.player, pts = this.def.points;
     if (this.countdown > 0) {
+      this.grid?.update(0,0);
       const before = Math.ceil(this.countdown);
       this.countdown -= dt;
       const after = Math.ceil(this.countdown);
@@ -265,11 +283,18 @@ class Checkpoints extends Base {
         if (this.offT > 12) return this.fail('You abandoned the race');
       } else this.offT = 0;
     }
+    this.grid?.update(dt,this.i);
+    if (this.def.type==='race' && !p.inVehicle) return;
     const c = pts[this.i];
     if (this.near(c.x, c.z, this.radius + (this.def.type === 'race' ? 0 : 0.5))) {
       this.i++;
       g.audio.checkpoint();
       if (this.i >= pts.length) {
+        if (this.grid) {
+          const place=this.grid.position;
+          const time=(this.def.limit-this.left).toFixed(2);
+          return this.complete([0,1500,500,0][place], ['','1st','2nd','3rd'][place]+' place · '+time+' s');
+        }
         this.complete(Math.floor(this.left) * (this.def.type === 'race' ? 25 : 12), `Finished with ${Math.floor(this.left)}s to spare`);
       } else {
         this.drawMarkers();
@@ -282,7 +307,7 @@ class Checkpoints extends Base {
     const target = pts[Math.min(this.i, pts.length - 1)];
     return {
       title: this.def.name,
-      lines: [this.countdown > 0 ? 'Get ready…' : `Checkpoint ${Math.min(this.i + 1, pts.length)}/${pts.length}`],
+      lines: [this.countdown > 0 ? 'Get ready…' : (this.grid ? 'Position '+this.grid.position+'/3  ·  ' : '') + `Checkpoint ${Math.min(this.i + 1, pts.length)}/${pts.length}`],
       timer: this.countdown > 0 ? null : this.left,
       distance: this.distanceTo(target.x, target.z),
     };
@@ -292,7 +317,12 @@ class Checkpoints extends Base {
     const c = pts[Math.min(this.i, pts.length - 1)];
     const out = [{ x: c.x, z: c.z, color: '#3ca8ff', label: 'Checkpoint', pulse: true }];
     if (this.i + 1 < pts.length) out.push({ x: pts[this.i + 1].x, z: pts[this.i + 1].z, color: '#9fd4ff', label: '', small: true });
+    if (this.grid) out.push(...this.grid.blips());
     return out;
+  }
+  cleanup() {
+    this.grid?.dispose();
+    super.cleanup();
   }
 }
 
@@ -472,7 +502,7 @@ class CoastMission extends Base {
     const at = this.remaining.find(p => this.near(p.x, p.z, p.radius));
     if (at && at !== this.remaining[0]) this.pickTarget();
     const p = this.remaining[0];
-    const ready = at && (p.mode === 'walk' ? !v : v && (p.mode === 'park'
+    const ready = at && (!this.def.bus || v?.typeId==='bus') && (p.mode === 'walk' ? !v : v && (p.mode === 'park'
       ? Math.hypot(v.speed, v.latSpeed || 0) < 1 : v.speedKmh >= (p.minSpeed || 0)));
     if (!ready) {
       this.hold = 0;
@@ -504,6 +534,7 @@ class CoastMission extends Base {
     let hint = p.mode === 'walk' ? 'On foot' : p.mode === 'park' ? 'Come to a full stop' : 'Drive through';
     if (this.hold) hint = 'Hold position · ' + Math.floor(100 * this.hold / p.hold) + '%';
     else if (this.remaining.length > 1) hint += ' · Any order';
+    if (this.def.bus && this.game.player.inVehicle?.typeId!=='bus') hint='Return to the bus';
     if (this.def.fragile && this.stage) hint += ' · Case ' + this.integrity + '%';
     return { title: this.def.name, lines: [(this.stage + 1) + '/' + this.def.stages.length + ' · ' + p.label, hint],
       timer: this.left, distance: this.distanceTo(p.x, p.z) };
@@ -535,7 +566,7 @@ export class MissionSystem {
 
   init() {
     for (const d of this.defs) {
-      const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22, beam: d.id !== 'solara' });
+      const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22, beam: d.id !== 'solara' && !d.bus && !d.rivals });
       this.startMarkers.push({ def: d, marker: m });
     }
   }
@@ -546,6 +577,9 @@ export class MissionSystem {
   canStart(def) {
     const g = this.game;
     if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
+    if (def.rivals && g.vehicles.list.some(v=>v.active && v!==g.player.inVehicle &&
+      Math.hypot(v.x-def.start.x,v.z-def.start.z)<5)) return {ok:false,msg:'Clear the starting line first'};
+    if (def.bus && g.player.inVehicle?.typeId!=='bus') return {ok:false,msg:'Choose Drive bus in City life first'};
     if (def.needsVehicle && !g.player.inVehicle) return { ok: false, msg: 'You need a vehicle for this mission' };
     return { ok: true };
   }
@@ -581,7 +615,7 @@ export class MissionSystem {
     if (!def.travel || this.active || !p.alive || !v?.isDrivable || g.police.wanted) return false;
     const { x, z, yaw } = def.start;
     const dx = Math.sin(yaw), dz = Math.cos(yaw);
-    const offset = [0, 6, -6, 12, -12].find(s => !g.vehicles.list.some(other =>
+    const offset = (def.rivals ? [0] : [0, 6, -6, 12, -12]).find(s => !g.vehicles.list.some(other =>
       other !== v && other.active && Math.hypot(other.x - x - dx * s, other.z - z - dz * s) < 5));
     if (offset == null) return false;
     v.place(x + dx * offset, z + dz * offset, yaw);
@@ -597,6 +631,7 @@ export class MissionSystem {
     const def = this.last;
     if (!def) return;
     if (this.active) this.abort(true);
+    if (def.bus) return this.game.life.driveBus(true);
     if (def.travel && this.travelTo(def, true)) return;
     const g = this.game;
     if (g.state === 'paused') g.resume();
@@ -618,6 +653,10 @@ export class MissionSystem {
     const first = !pr.completed;
     const base = Math.round(d.reward * (first ? 1 : 0.6));
     const total = base + bonus;
+    if (m.grid) {
+      pr.wins=(pr.wins || 0)+(m.grid.position===1 ? 1 : 0);
+      pr.bestPlace=Math.min(pr.bestPlace || 3,m.grid.position);
+    }
     pr.completed = true;
     pr.count = (pr.count || 0) + 1;
     const t = m.def.limit ? m.def.limit - (m.left ?? 0) : null;

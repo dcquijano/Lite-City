@@ -85,7 +85,7 @@ export class ThirdPersonCamera {
       const speedFrac = clamp(sp / T.maxSpeed, 0, 1);
       const gy = g.layout.groundY(v.x, v.z);
       tx = v.x;
-      ty = gy + (v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
+      ty = gy + (v.typeId === 'bus' ? 2.7 : v.typeId === 'summit' ? 1.64 : v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
       tz = v.z;
       const freeLook = this.idleT < 1.1;
       if (v.speed < -3.5) this.reverseView = true;
@@ -97,7 +97,7 @@ export class ThirdPersonCamera {
       this.lookAhead = damp(this.snap ? 0 : this.lookAhead, freeLook ? 0 : speedFrac * 1.75, 5, dt);
       tx += Math.sin(heading) * this.lookAhead;
       tz += Math.cos(heading) * this.lookAhead;
-      dist = 4.5 + T.size[1] * 0.35 + this.lookAhead + speedFrac * 1.1 + this.impactKick * 0.65;
+      dist = (v.typeId === 'bus' ? 7.1 : 4.5) + T.size[1] * 0.35 + this.lookAhead + speedFrac * 1.1 + this.impactKick * 0.65;
       fovT = baseFov - 4 + speedFrac * 15 + this.impactKick * 5;
       const surf = g.layout.surfaceAt(v.x, v.z);
       speedVib = speedFrac ** 2 * 0.012 + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.036 : 0);

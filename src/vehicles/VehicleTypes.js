@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { FLEET, coastliner } from './Fleet.js';
 import { alloyWheel, coachwork } from './Coachwork.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 
 export const VEHICLE_TYPES = {
+  ...FLEET,
   sedan: {
     id: 'sedan', name: 'Sedan', price: 3500, mass: 1250, maxSpeed: 39, accel: 6.4, brake: 10.5, reverse: 10, turn: 1.95, grip: 6.8, driftGrip: 1.45, hp: 100,
     rollFactor: 0.014, pitchFactor: 0.005, suspStiff: 28, suspDamp: 5.5,
@@ -40,7 +42,7 @@ export const VEHICLE_TYPES = {
   },
 };
 
-export const TRAFFIC_TYPES = ['sedan', 'sedan', 'sedan', 'pickup', 'pickup', 'sports', 'motorcycle', 'sedan', 'police'];
+export const TRAFFIC_TYPES = ['sedan', 'spider', 'summit', 'volta', 'sedan', 'pickup', 'sports', 'motorcycle', 'sedan', 'police'];
 
 const TRIM = 0x181b20, METAL = 0x9aa0a8, CHROME = 0xcfd4dc, DARK = 0x111317, BED = 0x26292e;
 const HEAD = 0xfff6d8, TAIL = 0xff2222, REV = 0xf4f8ff, AMBER = 0xffa818;
@@ -82,10 +84,18 @@ function buildBodies(type, paint) {
   const indR = new GeoBuilder();
 
   switch (type) {
+    case 'bus':
+      coastliner(b, g, paint, head, tail, rev, indL, indR);
+      addPlate(pl, 0, 0.574, 4.09, 0.52, 0.17);
+      addPlate(pl, 0, 0.567, -4.095, 0.52, 0.17, true);
+      break;
+    case 'spider':
+    case 'summit':
+    case 'volta':
     case 'sedan':
     case 'sports': {
       coachwork(VEHICLE_TYPES[type], paint, b, g, head, tail, rev, indL, indR);
-      addPlate(pl, 0, 0.42, 2.26, 0.46, 0.16);
+      addPlate(pl, 0, 0.412, 2.285, 0.46, 0.16);
       addPlate(pl, 0, 0.50, -2.255, 0.46, 0.16, true);
       break;
     }

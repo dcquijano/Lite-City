@@ -235,6 +235,8 @@ export class Player {
     m.group.rotation.y = this.yaw;
     const ranged = g.combat.currentWeapon.type === 'ranged';
     const state = this.animationState;
+    if (hasMove || ctl?.jump || ctl?.aim || ctl?.fire || ctl?.crouchToggle || this.hitT>0) g.life?.stopDance();
+    state.dance = g.life?.dancing;
     state.speed = this.speedNow;
     state.air = !this.grounded;
     state.jumpPhase = state.air ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
@@ -256,6 +258,7 @@ export class Player {
   }
 
   enterVehicle(v) {
+    this.game.life?.stopDance();
     this.inVehicle = v;
     this.body.setEnabled(false);
     this.crouch = false;
@@ -272,7 +275,7 @@ export class Player {
       const sx = v.typeId === 'pickup' ? 0.42 : 0.36;
       const sy = v.typeId === 'sports' ? -0.32 : v.typeId === 'pickup' ? 0.08 : -0.10;
       const sz = v.typeId === 'pickup' ? 0.56 : -0.06;
-      this.model.group.position.set(sx, sy, sz);
+      this.model.group.position.set(...(v.type.seat || [sx, sy, sz]));
       this.model.group.rotation.set(0, 0, 0);
       v.tilt.add(this.model.group);
       this.model.setWeapon('none');

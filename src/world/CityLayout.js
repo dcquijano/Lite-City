@@ -1,3 +1,6 @@
+import { insideChannel } from './Waterways.js';
+import { COAST_STOPS } from './Transit.js';
+import { onByway, shoreAt } from './CoastRoad.js';
 import { makeRng, clamp } from '../utils/math.js';
 
 // ---------------------------------------------------------------------------
@@ -12,7 +15,7 @@ export const NB = 6; // Original core width and Eastway road index.
 export const EXTENT = 210;
 // Signed indices keep the original harbor, shops, saves and mission coordinates fixed.
 export const GRID = { west: -3, east: 9, north: -4, south: 6 };
-export const BOUNDS = { west: -476, east: 476, north: -568, south: 302 };
+export const BOUNDS = { west: -700, east: 700, north: -708, south: 330 };
 export const RUNWAY = { x0: -42, x1: 449, z: -526, halfWidth: 13, links: [0, 420] };
 export const inBounds = (x, z, margin = 0) => x >= BOUNDS.west + margin && x <= BOUNDS.east - margin
   && z >= BOUNDS.north + margin && z <= BOUNDS.south - margin;
@@ -37,6 +40,7 @@ const BLOCK_MAP = [
 ];
 
 export const DISTRICT_META = {
+  vista: { id: 'vista', name: 'Vista Parkway', color: '#7eb274' },
   downtown: { id: 'downtown', name: 'Midtown', color: '#8492a6' },
   residential: { id: 'residential', name: 'Oakwood', color: '#789e68' },
   industrial: { id: 'industrial', name: 'Eastside Industrial', color: '#8f8474' },
@@ -115,6 +119,10 @@ export class CityLayout {
     // Author extensions with an independent seed after all six original rows.
     this.rng = makeRng(639901);
     this._expand(this.rng);
+    for (const {x} of COAST_STOPS) {
+      this.props.busStops.push({x,z:220.25,yaw:Math.PI});
+      this.colliders.push({x,y:1.3,z:220.25,hx:1.8,hy:1.3,hz:.6});
+    }
     this.rng = rng;
     for (const b of this.blocks) {
       const offset = { parking: 0, gas: 0, garage: 19, police: 24, hospital: 28 }[b.type];
@@ -257,7 +265,15 @@ export class CityLayout {
         const building = (kind, dx, dz, w, d, h, color, extra = {}) => this._addBuilding(b, {
           kind, x: b.cx + dx, z: b.cz + dz, w, d, h, color, roof: 0x56616d, ...extra,
         });
-        if (district === 'solara') {
+        if (['-3,3','-1,1','-2,-2','-3,-2','1,-3','4,-1','7,-2','8,3','6,0'].includes(i + ',' + j)) {
+          b.type = 'park';
+          for (const sx of [-1,1]) for (const sz of [-1,1]) {
+            for (let n=0; n<4; n++) {
+              const dx=sx*rng.range(5,21), dz=sz*rng.range(5,21);
+              this.trees.push({ x:b.cx+dx,z:b.cz+dz,palm:district==='solara',s:rng.range(1,1.75),tint:rng(),collide:true });
+            }
+          }
+        } else if (district === 'solara') {
           const t = rng.pick([0xf5bfac, 0xbfe7e1, 0xffe1b6, 0xefd7ce]);
           building('apt', 0, -9, rng.range(31, 41), 19, 3.2 * rng.int(4, 10), t, { balconies: true, storefront: true });
           building('mid', -12, 13, 17, 14, 6.4, 0xffead7, { storefront: true });
@@ -265,8 +281,10 @@ export class CityLayout {
         } else if (district === 'heights') {
           const h = (i === 3 && j === -2) ? 134.4 : 3.2 * rng.int(8, 27);
           const color = rng.pick([0x7593b0, 0xc6d6dd, 0x5a7f91, 0xa9abbe, 0x9cb8c4]);
-          building('tower', -8, -5, 22, rng.range(20, 30), h, color);
-          building('mid', 13, 9, 14, 22, 3.2 * rng.int(3, 8), 0xecdcca, { storefront: true });
+          const side = (i === 3 && j === -2) || rng() < 0.5 ? 1 : -1;
+          const wide = (i !== 3 || j !== -2) && rng() < 0.32;
+          building('tower', wide ? 0 : -8 * side, wide ? 0 : rng.range(-7, 6), wide ? 35 : rng.range(16,24), rng.range(18, 31), h, color);
+          if (!wide) building('mid', 14 * side, rng.range(-11,11), 14, rng.range(14,22), 3.2 * rng.int(3, 8), 0xecdcca, { storefront: true });
         } else if (district === 'port') {
           building('warehouse', -1, -10, 35, 20, rng.range(7, 12), rng.pick([0x8c9da3, 0xbda789, 0xa27865]));
           // Stacks double as collision volumes and map footprints.
@@ -282,6 +300,11 @@ export class CityLayout {
         }
         this._genStreetProps(b, rng);
       }
+    }
+    for (let n = 0; n < 890; n++) {
+      const x=rng.range(-697,697), z=rng.range(-700,200);
+      if (Math.abs(x)<444 && z>-510 || (x>-65 && x<472 && z>-554) || onByway(x,z,12) || insideChannel(x,z,4)) continue;
+      this.trees.push({x,z,s:rng.range(1.15,2.2),palm:z>115,tint:rng(),collide:true});
     }
     for (const sign of [-1, 1]) {
       for (let i = 0; i < 12; i++) {
@@ -304,6 +327,7 @@ export class CityLayout {
   }
 
   districtAt(x, z) {
+    if (Math.abs(x)>455 || z < -551 || (x < -50 && z < -500)) return DISTRICT_META.vista;
     if (z < lineC(GRID.north) - 7 && x >= RUNWAY.x0) return DISTRICT_META.aviation;
     if (Math.abs(x - lineC(NB)) < HWY_W / 2 && z < 217) return DISTRICT_META.highway;
     if (z >= 210) return x < -210 ? DISTRICT_META.solara : x > 221 ? DISTRICT_META.port : DISTRICT_META.harbor;
@@ -731,7 +755,7 @@ export class CityLayout {
 
   // ---- queries -------------------------------------------------------------
   inWater(x, z) {
-    return z > SHORE_Z;
+    return this.surfaceAt(x,z)==='water';
   }
 
   onDriveway(block, x, z) {
@@ -745,7 +769,9 @@ export class CityLayout {
     if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return 'wood';
     const mp = this.beach?.marinaPier;
     if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return 'wood';
-    if (z > SHORE_Z) return 'water';
+    if (z > shoreAt(x)) return 'water';
+    if (insideChannel(x,z) && !onByway(x,z) && !(z>=217 && z<=224)) return 'water';
+    if (x>=-371 && x<=-346 && z>=235 && z<=253) return 'wood';
     if (z >= 217 && z <= 224) return 'wood';
     if (z > 224) return (x >= 225 && x <= 420) || (x >= -276 && x <= -250 && z <= 261) ? 'concrete' : 'sand';
     if (this.isGrass(x, z)) return 'grass';
@@ -762,14 +788,15 @@ export class CityLayout {
     if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return p.y;
     const mp = this.beach?.marinaPier;
     if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return mp.y;
+    if (x>=-371 && x<=-346 && z>=235 && z<=253) return 0.073;
     if (z >= 217 && z <= 224) return 0.1;
     const b = this.blockAt(x, z);
     if (b) {
       return this.onDriveway(b, x, z) ? 0.085 : CURB_H;
     }
     if (this.onRoad(x, z)) return 0.04;
-    if (z > 224 && z <= SHORE_Z + 8) {
-      if (x >= 225 && x <= 420 && z <= SHORE_Z) return 0.057;
+    if (z > 224 && z <= shoreAt(x) + 8) {
+      if (x >= 225 && x <= 420 && z <= shoreAt(x)) return 0.057;
       if (x >= -276 && x <= -250 && z <= 261) return 0.045;
       return 0.02;
     }
@@ -778,8 +805,8 @@ export class CityLayout {
 
   /** True when (x,z) sits on grass (park, residential lawns, outer greenbelt). */
   isGrass(x, z) {
-    if (z >= 216) return false;
-    if (Math.abs(x - lineC(NB)) < HWY_W / 2 + 2) return false;
+    if (z >= 216 || insideChannel(x,z)) return false;
+    if (Math.abs(x - lineC(NB)) < HWY_W / 2 + 2 && z>-500) return false;
     const b = this.blockAt(x, z);
     if (b) {
       const L = b.lot;
@@ -811,6 +838,7 @@ export class CityLayout {
     return false;
   }
   onRoad(x, z) {
+    if ((Math.abs(x)>414 || z<-483) && onByway(x,z)) return true;
     if (z < lineC(GRID.north) - 7) {
       return (Math.abs(z - RUNWAY.z) <= RUNWAY.halfWidth && x >= RUNWAY.x0 && x <= RUNWAY.x1)
         || (z >= RUNWAY.z && RUNWAY.links.some(link => Math.abs(x - link) <= 7));

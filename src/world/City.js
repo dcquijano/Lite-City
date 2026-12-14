@@ -1,3 +1,6 @@
+import { channelGeometry } from './Waterways.js';
+import { BeachClub } from './BeachClub.js';
+import { buildByways, shoreAt } from './CoastRoad.js';
 import * as THREE from 'three';
 import { DistrictLandmarks } from './DistrictLandmarks.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
@@ -103,6 +106,7 @@ export class City {
     progress(0.55, 'Decorating districts & harbor…');
     decorateSpecials(ctxG, layout);
     decorateBeach(ctxG, layout);
+    this.club = new BeachClub(this,ctxG);
     this.landmarks = new DistrictLandmarks(this, ctxG);
     this._boats();
     this._horizon();
@@ -146,27 +150,42 @@ export class City {
     const g = new GeoBuilder().flat(-740, -740, 740, 217, 0, 0xffffff, 1 / 12);
     this._mesh(g, M.grass, 'grass', { receive: true });
 
-    // Dry beach sand (boardwalk -> wet-sand edge)
-    const sand = new GeoBuilder().flat(-740, 217, 740, SHORE_Z - 5.5, 0.02, 0xffffff, 1 / 9);
+    const sand = new GeoBuilder(), wet = new GeoBuilder();
+    for (let x=-740; x<740; x+=10) {
+      const a=shoreAt(x), b=shoreAt(x+10);
+      function band(builder,z0,z1,z2,z3) {
+        const pts=[[x,0.02,z0],[x+10,0.02,z1],[x+10,0.02,z2],[x,0.02,z3]];
+        builder.quad(...pts,0xffffff,pts.flatMap(([u,,v])=>[u/9,v/9]));
+      }
+      band(sand,a-5.5,b-5.5,217,217);
+      band(wet,a+18,b+18,b-5.5,a-5.5);
+    }
     this._mesh(sand, M.sand, 'sand', { receive: true });
-
-    // Wet shoreline sand strip (dark, glossy low-roughness sheen right at water edge)
-    const wet = new GeoBuilder().flat(-740, SHORE_Z - 5.5, 740, SHORE_Z + 18, 0.02, 0xffffff, 1 / 8);
     this._mesh(wet, M.wetSand, 'wetSand', { receive: true });
 
     // Subdivided ocean plane for smooth waves, scrolling normal maps, Fresnel & shore foam
-    const wGeo = new THREE.PlaneGeometry(1800, 680, 90, 40);
+    const wGeo = new THREE.PlaneGeometry(1800, 680, 180, 40);
     wGeo.rotateX(-Math.PI / 2);
-    const uv = wGeo.attributes.uv;
+    const {uv,position} = wGeo.attributes;
+    const depth=new Float32Array(position.count);
+    for (let i=0; i<position.count; i++) {
+      depth[i]=position.getZ(i)+340;
+      position.setZ(i,position.getZ(i)+shoreAt(position.getX(i))-SHORE_Z);
+    }
+    wGeo.setAttribute('coastDepth',new THREE.BufferAttribute(depth,1));
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 75, uv.getY(i) * 32);
     const water = new THREE.Mesh(wGeo, M.water);
     water.name = 'water';
-    water.position.set(0, 0.09, SHORE_Z + 338);
+    water.position.set(0, 0.09, SHORE_Z + 340);
     water.matrixAutoUpdate = false;
     water.updateMatrix();
     water.renderOrder = 1;
     this.root.add(water);
     this.water = water;
+    const river = new THREE.Mesh(channelGeometry(),M.water);
+    river.name='Vista waterways';
+    river.renderOrder=1;
+    this.root.add(river);
 
     // Ground collider + world bounds
     this.physics.addStaticBox(0, -0.5, 0, 740, 0.5, 740);
@@ -222,6 +241,14 @@ export class City {
       C.box(b.cx, 0.02, b.z1 - cw / 2, b.w, CURB_H - 0.015, cw, curbCol, { noBottom: true });
       C.box(b.x0 + cw / 2, 0.02, b.cz, cw, CURB_H - 0.015, b.d - cw * 2, curbCol, { noBottom: true });
       C.box(b.x1 - cw / 2, 0.02, b.cz, cw, CURB_H - 0.015, b.d - cw * 2, curbCol, { noBottom: true });
+    }
+    buildByways(R,ctx);
+    for (const b of layout.blocks) {
+      if (b.type !== 'park' || b === layout.specials.park) continue;
+      const L=b.lot;
+      ctx.G.flat(L.x0,L.z0,L.x1,L.z1,0.147,0xffffff,1/9);
+      ctx.D.flat(b.cx-2.4,L.z0,b.cx+2.4,L.z1,0.15,0xe3d2b1);
+      ctx.D.flat(L.x0,b.cz-2.4,L.x1,b.cz+2.4,0.151,0xe3d2b1);
     }
     this._mesh(R, this.assets.mat.road, 'roads', { receive: true });
     this._mesh(S, this.assets.mat.pavement, 'sidewalks', { receive: true });
@@ -705,7 +732,7 @@ export class City {
     const H = new GeoBuilder();
     // Rolling coastal ridge ring encircling West, North, and East (opening to South ocean)
     const segs = 56;
-    const rIn = 750, rMid = 855, rOut = 960;
+    const rIn = 1010, rMid = 1080, rOut = 1160;
     const ridgeY = (ang) => {
       const sz = Math.sin(ang); // +1 = South (ocean)
       const mask = THREE.MathUtils.clamp((0.26 - sz) / 0.38, 0, 1);
@@ -727,6 +754,14 @@ export class City {
       H.quad(p00, p10, p11, p01, h0 > 48 ? colRidge : colBase);
       H.quad(p01, p11, p12, p02, colFar);
     }
+    // Closer foothills are outside the play boundary, visible over the parkway.
+    for (let i=0; i<25; i++) {
+      const k=hash2(i,9), r=65+75*k, h=26+56*hash2(i,21);
+      for(const side of [-1,1]) {
+        H.cyl(side*(702+r),-2,179-i*40,r,r*.16,h,9,side===1?colRidge:colBase);
+      }
+      H.cyl(-735+i*61,-2,-712-r,r,r*.26,h*1.34,10,colRidge);
+    }
     // Distant offshore headland silhouette on far SW horizon
     H.cyl(-420, -2, 540, 115, 24, 34, 9, 0x697d7e);
     H.cyl(460, -2, 560, 125, 20, 28, 9, 0x697d7e);
@@ -737,7 +772,7 @@ export class City {
     const cols = [0x7d8a98, 0x8996a4, 0x72808e, 0x919ca8];
     for (let k = 0; k < 28; k++) {
       const ang = -Math.PI * 0.92 + (k / 27) * Math.PI * 0.84; // NW -> N -> NE arc
-      const r = 750 + hash2(k, 1.3) * 65;
+      const r = 1025 + hash2(k, 1.3) * 65;
       const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
       const w = 16 + hash2(k, 2.7) * 22;
       const d = 14 + hash2(k, 4.1) * 18;
@@ -957,6 +992,7 @@ export class City {
   /** Update distance LOD, ambient animation, active streetlights and grass. */
   update(dt, camPos, time) {
     this.landmarks.update(dt, camPos);
+    this.club.update(dt,camPos,time);
     const q = settings.get('quality');
     const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
     this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist);

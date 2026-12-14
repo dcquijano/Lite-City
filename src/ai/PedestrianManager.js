@@ -4,7 +4,7 @@ import { clamp, dist2, rand, pick } from '../utils/math.js';
 import { CityLayout } from '../world/CityLayout.js';
 import * as THREE from 'three';
 
-const POOL = 28;
+const POOL = 40;
 const SPAWN_MIN = 45, SPAWN_MAX = 105, DESPAWN = 135;
 const _tmp = {};
 const _frustum = new THREE.Frustum();
@@ -33,7 +33,7 @@ export class PedestrianManager {
     return this.pool.filter((p) => p.active);
   }
   get targetCount() {
-    return Math.round(10 * settings.get('pedDensity') * settings.preset.maxPeds);
+    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 24 : 18) * settings.get('pedDensity') * settings.preset.maxPeds));
   }
 
   placeOnRing(p, ring, s, dir) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Drive through Bayside Harbor, explore nine districts and play twelve missions in Lite City." />
+  <meta name="description" content="Drive through Bayside Harbor, explore ten districts and play sixteen missions in Lite City." />
   <title>Lite City — Bayside Harbor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles/main.css" />
@@ -30,6 +30,7 @@
           <span id="hud-cash-delta"></span>
         </div>
         <div id="hud-stars" aria-label="Wanted level 0"></div>
+        <div id="hud-life"></div>
         <div id="hud-clock"><span id="clock-val">09:00</span><span id="weather-val"></span></div>
       </div>
 
@@ -119,6 +120,11 @@
       </div>
       <div class="harbor-light">
         <div class="harbor-label"><span id="harbor-pin"></span>Bayside Harbor</div>
+        <div class="start-hours car-choice" role="group" aria-label="Starting car">
+          <button id="starter-prev" aria-label="Previous car">‹</button>
+          <strong id="starter-model" aria-live="polite">Volta R</strong>
+          <button id="starter-next" aria-label="Next car">›</button>
+        </div>
         <div class="start-hours driver-choice" role="group" aria-label="New game driver">
           <span>Driver</span>
           <button data-driver="kai" aria-pressed="true">Kai</button>
@@ -140,6 +146,7 @@
           <div class="pause-tabs" id="pause-tabs" role="tablist" aria-label="Pause menu">
             <button class="ptab" role="tab" id="btn-pause-map" data-pane="map" aria-controls="pane-map">Map</button>
             <button class="ptab" role="tab" id="btn-missions" data-pane="missions" aria-controls="pane-missions">Missions</button>
+            <button class="ptab" role="tab" id="btn-life" data-pane="life" aria-controls="pane-life">City life</button>
             <button class="ptab" role="tab" id="btn-pause-shop" data-pane="shop" aria-controls="pane-shop">Shop</button>
             <button class="ptab active" role="tab" id="btn-pause-stats" data-pane="stats" aria-controls="pane-stats" aria-selected="true">Stats</button>
             <button class="ptab" role="tab" id="btn-pause-settings" data-pane="settings" aria-controls="pane-settings">Settings</button>
@@ -155,6 +162,7 @@
             </div>
             <div id="mission-list" class="mission-list"></div>
           </div>
+          <div class="pause-pane hidden" id="pane-life" role="tabpanel" aria-labelledby="btn-life"></div>
           <div class="pause-pane hidden" id="pane-shop" role="tabpanel" aria-labelledby="btn-pause-shop"><div class="shop-dir" id="shop-directory"></div></div>
           <div class="pause-pane" id="pane-stats" role="tabpanel" aria-labelledby="btn-pause-stats"><div class="stats-grid" id="pause-stats"></div></div>
           <div class="pause-pane hidden" id="pane-settings" role="tabpanel" aria-labelledby="btn-pause-settings"></div>

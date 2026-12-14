@@ -358,6 +358,30 @@ function pTrack(bone, times, positions) {
   return new THREE.VectorKeyframeTrack(`${bone}.position`, times, vals);
 }
 
+// Two bars of side steps and a mirrored arm wave at 120 BPM.
+function danceClip(name,mirror) {
+  const times=Array.from({length:33},(_,i)=>i/8);
+  const pose=fn=>times.map(t=>fn(mirror*Math.sin(t*Math.PI), Math.cos(t*2*Math.PI), Math.sin(t*Math.PI/2)));
+  const tracks=[
+    pTrack('Hips',times,pose((s,b)=>[.125*s,.906-.034*b,.025*b])),
+    qTrack('Hips',times,pose((s,b)=>[.075+.035*b,.25*s,-.12*s])),
+    qTrack('Chest',times,pose((s,b,w)=>[.065*b,-.42*s+.12*w,.22*s])),
+    qTrack('Head',times,pose((s,b,w)=>[.13*b,.24*w,-.12*s])),
+  ];
+  for(const sign of [-1,1]) {
+    const side=sign>0?'L':'R';
+    const swing=(s,w)=>Math.max(0,sign*(mirror===1?w:s));
+    tracks.push(
+      qTrack('UpperArm'+side,times,pose((s,b,w)=>[-.45-.32*b,.1*s,sign*(.63+1.83*swing(s,w))])),
+      qTrack('ForeArm'+side,times,pose((s,b,w)=>[-.91+.47*s*sign,.3*w,.21*sign*b])),
+      qTrack('Thigh'+side,times,pose((s,b)=>[-.16-.22*Math.max(0,s*sign)-.12*b,0,.19*sign-.12*s])),
+      qTrack('Shin'+side,times,pose((s,b)=>[.26+.36*Math.max(0,s*sign)+.19*b,0,0])),
+      qTrack('Foot'+side,times,pose((s,b)=>[-.1-.07*b,.085*s*sign,0]))
+    );
+  }
+  return new THREE.AnimationClip(name,4,tracks);
+}
+
 function buildWalkCycle(name, dur, stride, knee, armSwing, lean, bounce, hipY = 0.94) {
   const t = [0, dur * 0.25, dur * 0.5, dur * 0.75, dur];
   const s = stride, a = armSwing;
@@ -548,6 +572,7 @@ export function getCharacterClips() {
   ]);
 
   _clips = {
+    dance:danceClip('dance',1), wave:danceClip('wave',-1),
     idle, walk, run, sprint, crouchIdle, crouchWalk,
     jumpStart, jumpAir, jumpLand, reload,
     melee1, melee2, meleeSwing, hit, death, drive, ride, enterVeh,

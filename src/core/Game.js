@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
+import { CityLife } from '../social/CityLife.js';
 import { Input, bindingLabel } from './Input.js';
 import { settings } from './Settings.js';
 import { Assets } from './Assets.js';
@@ -149,6 +150,7 @@ export class Game {
     this.police = new PoliceManager(this);
     this.mission = new MissionSystem(this);
     this.hud = new HUD(this);
+    this.life = new CityLife(this);
 
     tickP(0.82, 'Spawning citizens & traffic…');
     await tick();
@@ -288,15 +290,21 @@ export class Game {
     this.police.reset();
     this.pickups.clearDrops();
     this.shopOpen = false;
-    if (p.inVehicle) p.exitVehicle(p.x, p.z, 0);
-    for (const v of [...this.vehicles.list]) if (v.owned || v.mission) this.vehicles.remove(v);
+    this.life.reset(save?.life);
+    if (p.inVehicle) {
+      p.inVehicle.driver=null;
+      p.exitVehicle(p.x, p.z, 0);
+      this.audio.stopEngine();
+    }
+    for (const v of [...this.vehicles.list]) if (v.owned || v.mission || v.role==='depot') this.vehicles.remove(v);
     if (save) {
       this.economy.fromJSON(save.economy);
       this.mission.fromJSON(save.missions);
       this.pickups.applyCollected(save.collected || []);
     } else {
       this.economy.reset(this.opening.driver);
-      Object.assign(this.economy.vehicles[0], HARBOR);
+      const starter = this.opening.car;
+      Object.assign(this.economy.vehicles[0], HARBOR, { type: starter.typeId, color: starter.color, health: starter.maxHealth });
       this.mission.fromJSON({});
       this.pickups.applyCollected([]);
       this.pickups.resetCollectibles();
@@ -358,6 +366,7 @@ export class Game {
       time: this.env.time,
       drivingUid: v?.owned?.uid ?? null,
       weather: this.env.captureWeather(),
+      life: this.life.toJSON(),
       missions: this.mission.toJSON(),
       collected: this.pickups.foundIds,
     };
@@ -374,6 +383,8 @@ export class Game {
   }
 
   quitToMenu() {
+    this.life.stopDance();
+    this.life.detach();
     if (this.player.alive && this.state !== 'menu') this.saveGame(true);
     this.mission.abort(true);
     this.police.reset();
@@ -475,6 +486,13 @@ export class Game {
       if (this.state === 'paused') return this.resume();
       return;
     }
+    if (this.input.matches('life',code) && !event?.target?.matches('input, select')) {
+      if (this.state==='paused' && ui.stack.at(-1)==='pause') return this.resume();
+      if (this.canControl && this.player.alive) {
+        this.pause();
+        return ui.selectPause('life');
+      }
+    }
     if (this.state === 'paused' && ui.stack.at(-1) === 'pause' && this.input.matches('map', code)) {
       if (!event?.target?.matches('input, select, canvas')) ui.selectPause('map');
       return;
@@ -500,6 +518,7 @@ export class Game {
       return;
     }
     if (ui.modalOpen || !this.player.alive) return;
+    if (this.input.matches('dance',code)) return this.life.toggleDance();
     if (this.input.matches('vehicle', code)) {
       if (this.player.inVehicle) this.vehicles.exit();
       else {
@@ -538,6 +557,7 @@ export class Game {
       this.mission.start(m.id);
       return;
     }
+    if (this.life.interact()) return;
     if (shop && p.inVehicle) this.hud.toast('Get out of the vehicle to enter this shop', 'warn', 1500);
   }
 
@@ -547,10 +567,11 @@ export class Game {
     const shop = this.nearShop();
     const mission = this.mission.active || (shop && !p.inVehicle) ? null : this.mission.nearbyStart();
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
-    const interact = shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
+    const social = !shop && !mission && this.life.nearby();
+    const interact = social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
     const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
       ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
-    const target = interact ? (mission?.start ?? shop?.pos) : enter ? vehicle : null;
+    const target = interact ? (mission?.start ?? shop?.pos ?? social) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
     if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
@@ -679,6 +700,7 @@ export class Game {
     const def = this.failedMission;
     if (!def) return;
     this.respawn();
+    if (def.bus) return this.life.driveBus(true);
     if (def.needsVehicle) {
       const { x, z } = def.start;
       const vehicle = this.vehicles.nearestVehicle(x, z, 28, (v) => !v.driver)
@@ -882,6 +904,7 @@ export class Game {
         this.combat.update(dt);
         this.police.update(dt);
         this.mission.update(dt);
+        this.life.update(dt);
         this.pickups.update(dt);
         this.economy.stats.playTime += dt;
         if (player.alive && player.inVehicle) this.economy.stats.distance += Math.abs(player.inVehicle.speed) * dt;

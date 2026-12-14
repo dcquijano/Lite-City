@@ -172,6 +172,9 @@ export class CharacterModel {
     if (st.dead) {
       desired = 'death';
       fade = 0.12;
+    } else if (st.dance) {
+      desired = st.dance === 2 ? 'wave' : 'dance';
+      fade = 0.24;
     } else if (st.ride) {
       desired = 'ride';
       fade = 0.14;

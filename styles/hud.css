@@ -361,3 +361,6 @@
   #hud-stars.chase i.on { animation: none; color: var(--col-wanted-blue); }
   #hud-stars.cooldown i.on { animation: none; opacity: 0.6; }
 }
+
+#hud-life { margin: 7px 0 0 auto; width: max-content; padding: 4px 9px; border-radius: 6px;
+  color: #ffb2c2; background: #12101ccb; font: 600 14px var(--font); white-space: pre; letter-spacing: .45px; }

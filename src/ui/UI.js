@@ -1,3 +1,4 @@
+import { renderCityLife } from './LifePanel.js';
 import { settings, PRESETS } from '../core/Settings.js';
 import { SaveSystem } from '../economy/SaveSystem.js';
 import { getShop, SHOP_META } from '../economy/Shops.js';
@@ -56,7 +57,7 @@ export class UI {
     for (const el of document.querySelectorAll('.screen')) this.screens[el.id.replace('screen-', '')] = el;
     this.menuInput = new MenuInput(game);
     this.pauseTabs = [...$('pause-tabs').querySelectorAll('[data-pane]')];
-    for (const tab of this.pauseTabs) tab.insertAdjacentHTML('afterbegin', uiIcon(tab.dataset.pane === 'missions' ? 'mission' : tab.dataset.pane));
+    for (const tab of this.pauseTabs) tab.insertAdjacentHTML('afterbegin', uiIcon(({missions:'mission',life:'heart'})[tab.dataset.pane] || tab.dataset.pane));
     if (!game.renderer) {
       for (const el of document.querySelectorAll('#preset-seg button, [data-setting="ibl"], [data-setting="antialias"], [data-setting="postfx"], [data-setting="shadows"]')) {
         el.disabled = true;
@@ -80,6 +81,8 @@ export class UI {
       'btn-main-controls': 'controls', 'btn-main-credits': 'credits',
     })) $(id).insertAdjacentHTML('afterbegin', uiIcon(icon));
     $('harbor-pin').innerHTML = uiIcon('pin');
+    on('starter-prev', () => g.opening.changeCar(-1));
+    on('starter-next', () => g.opening.changeCar(1));
     const drivers = document.querySelectorAll('[data-driver]');
     for (const btn of drivers) btn.addEventListener('click', () => {
       g.opening.selectDriver(btn.dataset.driver);
@@ -282,6 +285,7 @@ export class UI {
     }
     if (name === 'map') this.drawMap();
     if (name === 'missions') this.renderMissions();
+    if (name === 'life') renderCityLife(this.game,$('pane-life'));
     if (name === 'shop') this.renderShopDirectory();
     if (name === 'settings' || name === 'controls') {
       const panel = this.screens[name].querySelector('.panel');
@@ -373,9 +377,18 @@ export class UI {
       btn.textContent = 'Set waypoint';
       btn.onclick = () => { g.audio.click(); g.waypoint = { x: d.start.x, z: d.start.z }; g.hud.toast(`Waypoint set: ${d.name}`, 'good', 1500); };
       const meta = row.querySelector('.meta');
+      if(d.rivals && pr.completed) meta.append(' · '+(pr.wins||0)+' wins');
       const actions = document.createElement('div');
       actions.className = 'mission-actions';
       actions.appendChild(btn);
+      if (d.bus && !g.mission.active) {
+        const play=document.createElement('button');
+        play.className='btn inline primary';
+        play.textContent='Drive route';
+        play.disabled=!g.life.canTravel;
+        play.onclick=()=>{ if(!g.life.driveBus(true))play.textContent='Depot busy · Retry'; };
+        actions.appendChild(play);
+      }
       if (d.travel && !g.mission.active) {
         const play = document.createElement('button');
         play.className = 'btn inline primary';

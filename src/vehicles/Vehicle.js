@@ -14,10 +14,10 @@ function getShared() {
   if (!sharedMats) {
     sharedMats = {
       headOn: new THREE.MeshBasicMaterial({ color: 0xfff8dc }),
-      headOff: new THREE.MeshBasicMaterial({ color: 0x62666e }),
+      headOff: new THREE.MeshBasicMaterial({ color: 0xd4e8f7 }),
       tailDim: new THREE.MeshBasicMaterial({ color: 0x991616 }),
       tailBrake: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2424).multiplyScalar(2.5) }),
-      tailOff: new THREE.MeshBasicMaterial({ color: 0x4a1414 }),
+      tailOff: new THREE.MeshBasicMaterial({ color: 0xad1729 }),
       revOn: new THREE.MeshBasicMaterial({ color: 0xf4f8ff }),
       indOn: new THREE.MeshBasicMaterial({ color: 0xffa818 }),
       red: new THREE.MeshBasicMaterial({ color: 0xff2222 }),

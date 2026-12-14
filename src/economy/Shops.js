@@ -101,7 +101,7 @@ function garageShop(game) {
           },
         });
       }
-      if (r.type !== 'sedan' || eco.vehicles.length > 1) {
+      if (eco.vehicles.length > 1) {
         actions.push({
           label: `Sell ${fmtMoney(sellPrice)}`,
           run: () => {

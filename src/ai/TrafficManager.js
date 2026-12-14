@@ -38,7 +38,7 @@ export class TrafficManager {
 
   init() {
     for (let i = 0; i < POOL; i++) {
-      const t = pick(TRAFFIC_TYPES);
+      const t = i === 1 || i === 10 ? 'bus' : i === 2 ? 'spider' : i === 4 ? 'summit' : i === 6 ? 'volta' : pick(TRAFFIC_TYPES);
       const v = new Vehicle(this.game, t, pick(VEHICLE_TYPES[t].colors), 'traffic');
       v.pooled = true;
       v.setKinematic(true);
@@ -96,7 +96,7 @@ export class TrafficManager {
       const hw = n.highway && d % 2 === 1;
       v.aiData = {
         mode: 'lane', node: m, entry: B, d, path: null, pi: 0, disabled: false, disabledT: 0,
-        cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
+        cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'bus' ? 0.76 : v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
         dout: planExit(lay, m, d), signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
       };
       v.speed = v.aiData.cruise * 0.7;
@@ -226,7 +226,22 @@ export class TrafficManager {
         limit = Math.min(limit, approachSpeed(along, 6.2, wetF));
       }
       // traffic light stop
-      const stopDist = along - STOP_BACK;
+      const stopDist = along - STOP_BACK - (T.id === 'bus' ? 1.95 : 0);
+      // A stop belongs to the eastbound curb. Dwell once per block and
+      // leave the normal pedestrian and vehicle gap checks in effect.
+      if (T.id === 'bus' && a.d === 0 && a.served !== a.node.id) {
+        const stop = lay.props.busStops.find(s => Math.abs(s.z - B.z - 6.75) < 1 && Math.abs(s.x - B.x + 28) < 6);
+        if (stop) {
+          const gap = stop.x - v.x;
+          if (gap > 0.65) limit = Math.min(limit, approachSpeed(gap, 0, wetF));
+          else if (gap > -3.5) {
+            limit = 0;
+            waitingForLight = true;
+            a.dwell = (a.dwell || 0) + dt;
+            if (a.dwell >= 3.6) { a.served = a.node.id; a.dwell = 0; }
+          }
+        }
+      }
       const st = this._lightState(lay, a.node, a.d, time);
       if (st !== 0 && stopDist > -1.0) {
         const sp = Math.abs(v.speed);

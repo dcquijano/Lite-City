@@ -47,7 +47,7 @@ export class VehicleManager extends Emitter {
   spawnAmbient() {
     const { layout } = this.game;
     const S = layout.specials;
-    const types = ['sedan', 'sedan', 'pickup', 'sedan', 'sports', 'sedan', 'pickup'];
+    const types = ['sedan', 'spider', 'volta', 'summit', 'sports', 'sedan', 'pickup'];
     if (S.parking) {
       const slots = [...S.parking.slots].sort(() => Math.random() - 0.5).slice(0, 9);
       for (const s of slots) {
@@ -235,6 +235,11 @@ export class VehicleManager extends Emitter {
 
     if (pv && g.canControl) {
       const c = pv.controls;
+      if (g.mission?.active?.countdown>0) {
+        c.throttle=c.brake=c.steer=this.steerIn=0;
+        c.handbrake=true;
+        return;
+      }
       const W = inp.isActionDown('forward'), S = inp.isActionDown('back');
       const A = inp.isActionDown('left'), D = inp.isActionDown('right');
       c.throttle = W ? 1 : 0;

@@ -223,6 +223,17 @@ export class AudioManager {
     src.stop(t + dur + 0.05);
   }
 
+  clubBeat(tick,volume) {
+    if(!this.ok || volume<=0) return;
+    const note=[110,146.83,130.81,98][(tick>>3)%4], dest=this.music;
+    if(tick%2===0)this._tone(138,.18,{f1:42,gain:.39*volume,dest});
+    else this._tone(note*.5,.195,{type:'triangle',gain:.25*volume,dest});
+    if(tick%4===2)this._noise(.075,{type:'bandpass',f0:1800,q:.58,gain:.2*volume,dest});
+    if(tick%8===0 || tick%8===5)for(const step of [2,2.5,3])
+      this._tone(note*step,.37,{type:'triangle',gain:.063*volume,dest});
+    this._tone(note*[4,6,5,4,8,6,4,3][tick%8],.11,{gain:.045*volume,dest});
+  }
+
   _tone(freq, dur, { type = 'sine', gain = 0.2, f1 = null, attack = 0.005, dest = null, delay = 0 } = {}) {
     if (!this.ok) return;
     const ctx = this.ctx;

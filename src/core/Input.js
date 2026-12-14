@@ -37,6 +37,8 @@ export const ACTIONS = {
   horn: ['Horn', 'KeyH'],
   radio: ['Radio', 'KeyQ'],
   map: ['World map', 'KeyM'],
+  life: ['City life', 'KeyL'],
+  dance: ['Dance / stop', 'KeyG'],
 };
 
 export const WEAPON_ACTIONS = ['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5'];

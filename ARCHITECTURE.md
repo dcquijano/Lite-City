@@ -21,7 +21,7 @@ Traffic runs at the same fixed rate. A driver chooses an outgoing lane before ar
 
 ## Rendering choices
 
-- **WebGL 2** uses shared geometry and materials. Sedan and coupe cross sections in `vehicles/Coachwork.js` follow the axle and wheel dimensions in `VehicleTypes.js`. Changing quality replaces the paint material while retaining body damage.
+- **WebGL 2** uses shared geometry and materials. Sedan, convertible, SUV and coupe cross sections in `vehicles/Coachwork.js` follow the axle and wheel dimensions in `VehicleTypes.js`. Changing quality replaces the paint material while retaining body damage.
 - **Wet pavement** on High uses one mirrored camera over the road plane. The longer edge of its shared texture is 512 pixels. Captures update at most 20 times per second during steady camera sizing. The capture skips road surfaces, rain streaks, markers and shadow updates. A projection matrix stays paired with the captured texture. The target is released when the road dries or quality drops. Raised parking lots approximate the same plane.
 - **Buildings** use atlas-aligned window lighting and a view-dependent rear wall to suggest interior depth. These windows are visual details. Buildings have no walkable rooms.
 - **Software rendering** is loaded on demand if the canvas cannot supply WebGL 2. It clips triangles against the near plane, interpolates texture coordinates in perspective, tests reciprocal depth and draws sky into uncovered pixels. The pixel budget starts at 360,000 before resolution scaling. This path simplifies materials and distant objects and omits GPU post-processing, live planar reflections and the 3D shop preview. WebAssembly and Canvas 2D are still required.
@@ -34,15 +34,22 @@ Traffic runs at the same fixed rate. A driver chooses an outgoing lane before ar
 - `world/DistrictLandmarks.js` batches structural members, counter-rotates wheel cabins, and owns the aircraft and light-show sequences. The finale camera yields to player input and respects reduced motion.
 - `player/CharacterRig.js` connects elliptical profiles with shared normals and two-joint blends. Separate ankles roll through strides. A shared eye bone blinks. The character shader separates skin, hair and fabric within the same mesh. The software renderer shades the deformed normals of nearby characters.
 
+## Travel, races and social activities
+
+- `world/CoastRoad.js` samples interpolated centerlines and indexes segments in 48 m cells. The asphalt, road markings, navigation graph, atlas and race gates use these points. `world/Waterways.js` supplies river and lake banks to the map, mesh and physics queries. Bridge decks take priority over water. Wave amplitude uses per-vertex depth.
+- `ui/CityAtlas.js` draws terrain once. `Minimap.js` draws routes and separates overlapping pins at display time. Pointer hit testing maps each displaced pin to the underlying world coordinate.
+- `missions/Rivals.js` advances two non-contact drivers by arc length with turn-dependent speeds. They use disabled physics bodies outside the traffic pool. Completion, timeout and abort release both meshes and drivers. `world/Transit.js` shares the six stop positions between the bus mission and street furniture.
+- `social/CityLife.js` owns the companion, travel and activity state. `world/BeachClub.js` owns the venue, patrons and lights. The camera distance gates crowd updates. Dancing uses two skeletal animation clips and a local Web Audio rhythm. The companion changes parent when getting into a vehicle. A motorcycle has no passenger pose.
+
 ## Session and save compatibility
 
-`world/HarborStart.js` manages an isolated preview car with its physics body disabled. Starting a new game activates the player's owned sedan at the harbor. The time picker affects the preview and new games. Continuing uses the saved clock.
+`world/HarborStart.js` manages an isolated preview car with its physics body disabled. Starting a new game activates the player's chosen car at the harbor. The time picker affects the preview and new games. Continuing uses the saved clock.
 
-The existing `litecity.save.v1` record has three optional additions. `economy.driver` selects a character. Missing values select Kai while retaining equipped clothes. `drivingUid` refers to an available owned car. Missing or unavailable cars fall back to the saved player position. `weather` contains the weather state, time until the next transition and road moisture. A manual weather selection takes priority. Old records load without these fields. Saves remain scoped to one browser origin and are not synchronized between deployments.
+The existing `litecity.save.v1` record has four optional additions. `life` holds happiness, relationship, date count and companion presence. Session-only buses and race opponents are excluded. `economy.driver` selects a character. Missing values select Kai while retaining equipped clothes. `drivingUid` refers to an available owned car. Missing or unavailable cars fall back to the saved player position. `weather` contains the weather state, time until the next transition and road moisture. A manual weather selection takes priority. Old records load without these fields. Saves remain scoped to one browser origin and are not synchronized between deployments.
 
 ## Verification
 
-Run `npm ci`, `npm test` and `npm run build`. The test suite uses Node's built-in runner. It covers all five vehicle types, 143 intersections, all six coastal missions, cargo damage, routing, joint weights, character persistence, stationary queues, driveway heights, reverse camera thresholds, animation drift, weather restoration, reflection cleanup and software depth and clipping.
+Run `npm ci`, `npm test` and `npm run build`. The test suite uses Node's built-in runner. It covers all nine vehicle types, 143 intersections, all six coastal missions, the bus shift, social saves, parkway crossings, race gates, cargo damage, routing, joint weights, character persistence, stationary queues, driveway heights, reverse camera thresholds, animation drift, weather restoration, reflection cleanup and software depth and clipping.
 
 For a visual check use `npm run preview` with a disposable browser profile.
 

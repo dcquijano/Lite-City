@@ -209,6 +209,17 @@ export class ShadowRig {
       if (dx * dx + dz * dz > lim) continue;
       b.add(v.x, v.z, v.type.size[0] * 1.68, v.type.size[1] * 1.42, v.yaw, L.groundY(v.x, v.z) + 0.03);
     }
+    for (const {car} of g.mission?.active?.grid?.cars || []) {
+      if (car.group.visible) b.add(car.x,car.z,3.3,6.7,car.yaw,L.groundY(car.x,car.z)+.03);
+    }
+    if (g.life?.state.together && !p.inVehicle && g.life.lia.group.visible) {
+      const q=g.life.lia.group.position;
+      b.add(q.x,q.z,.92,.85,0,q.y+.03);
+    }
+    if (g.city?.club?.crowd.visible) for(const person of g.city.club.people) {
+      const q=person.group.position;
+      b.add(q.x,q.z,.92,.85,0,q.y+.03);
+    }
     const lim2 = 40 * 40;
     for (const q of g.peds.pool) {
       if (!q.active) continue;

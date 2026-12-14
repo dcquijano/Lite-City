@@ -1,6 +1,6 @@
 # Lite City
 
-Explore nine districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
+Explore ten districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
 
 ## Quick start
 
@@ -11,17 +11,34 @@ npm ci
 npm run dev
 ```
 
-Choose **Kai** or **Mira**, then **Day**, **Sunset** or **Night** and select **New game** to drive from Bayside Harbor in the red sedan. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
+Choose **Kai** or **Mira**, use the arrows to preview five starting cars, choose a time of day and select **New game**. The Volta R is the default car at Bayside Harbor. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
 
 Try **Settings → Graphics → Weather → Storm**, then return to clear weather. Watch the road dry and compare braking on the same stretch of road. The **High** preset adds reflections of nearby buildings and traffic in wet asphalt.
 
 Run `npm test` for automated checks and `npm run build` for the production bundle. Use `npm run preview` to serve it locally, or upload the contents of `dist/` to a static host. See [Architecture](ARCHITECTURE.md) for system boundaries, rendering tradeoffs and verification steps.
 
+## City life
+
+Press **L** or open **Esc → City life**. Use **Invite Lia** to bring your wife along on foot or in a passenger seat. Choose **Visit** to travel to Happiness, the juice bar or the marina. Choose **GPS** to drive there yourself. At Happiness, press **G** on foot to dance. At the counter press **E** to order a mango cooler for $10 per person. Walk to the end of the marina pier and press **E** for sunset. Your happiness, relationship, dates and invitation are saved. **Return to car** takes you back to an available owned car.
+
+**Drive bus** puts you behind the wheel for a free drive. **Start route** starts a paid shift. Hold the bus still for two seconds at each of the six waterfront stops. In a car, choose a race from City life or the mission list. Two non-contact rivals follow each course. You earn a $1,500 bonus for first place or $500 for second. Wins and best times persist. Quick travel is available between missions with a clear wanted level.
+
+| Event | Course | First base payout |
+| --- | --- | --- |
+| Coastliner 02 | Six stops from Happiness Beach to East Terminal | $1,800 |
+| Pacific Sprint | Runway acceleration challenge | $950 |
+| Solara Switchbacks | Western bends to the northern ridge | $1,900 |
+| Crown to Coast | Eastern parkway to Port Cobre | $2,300 |
+
+## Vista Parkway
+
+The 2.97 km parkway skirts the forest, crosses the river and winds around the airfield and Mirror Lake. Seven links connect it with the original grid. Press **M** to explore the map. Select a pin to navigate to its exact location, including when nearby pins have been moved apart.
+
 ## The coastal expansion
 
 Press **E** in your starting car to begin **Opening Night**. Follow the gold route, stop inside the blue ring, then use **F** to step out and walk to the green markers. The short finale shot ends when you move the mouse or press a key.
 
-For all six new missions, open **Esc → Missions** and choose **Travel & start** while driving with a clear wanted level. **Set waypoint** lets you drive to the starting line yourself. **M** opens the city map. Manual waypoints take priority over the automatic mission route.
+For the following six missions, open **Esc → Missions** and choose **Travel & start** while driving with a clear wanted level. **Set waypoint** lets you drive to the starting line yourself. **M** opens the city map. Manual waypoints take priority over the automatic mission route.
 
 | Mission | Objective | First base payout |
 | --- | --- | --- |
@@ -41,6 +58,8 @@ For all six new missions, open **Esc → Missions** and choose **Travel & start*
 | `Shift` | Sprint (uses stamina) |
 | `Space` | Jump · handbrake in a vehicle |
 | `C` / `Alt` | Crouch / walk slowly |
+| `L` | City life, spouse, visits, transit and races |
+| `G` | Dance on foot or stop dancing |
 | `F` | Enter / exit vehicle (hijack NPC cars) |
 | `E` | Interact — shops and mission starts |
 | `Left Mouse` / `Right Mouse` | Attack / aim |
@@ -57,8 +76,8 @@ arrow keys always rotate the camera.
 
 ## What is in the game
 
-* **City** – 12 × 10 block procedural city across nine districts (**Midtown** downtown, **Oakwood** residential,
-  **Eastside Industrial**, **Bayside Harbor** waterfront, **Eastway** highway, **Solara Beach**, **Port Cobre**, **Crown Heights**, and **Pacific Airfield**), encircled by distant coastal hills and
+* **City** – 12 × 10 block procedural city across ten districts (**Midtown** downtown, **Oakwood** residential,
+  **Eastside Industrial**, **Bayside Harbor** waterfront, **Eastway** highway, **Solara Beach**, **Port Cobre**, **Crown Heights**, **Pacific Airfield** and **Vista Parkway**), encircled by distant coastal hills and
   background skyline. Features PBR asphalt roads with macro-variation, lane arrows, crosswalks, manholes, and 14 cm granite
   curbs; modular buildings (plinth bases, recessed normal-mapped windows with per-window randomized night lighting, belt
   courses, parapets, cornices, balconies, AC units, rooftop HVAC/water towers, storefronts with awnings and a shared sign
@@ -70,7 +89,7 @@ arrow keys always rotate the camera.
   crossfade state machine (idle, walk, run, sprint, jump start/air/land, crouch, aim, shoot, reload, 3-hit melee combo,
   hit flinch, ragdoll death collapse, vehicle enter/drive/ride), head look-at, footsteps by surface (asphalt, concrete,
   grass, sand, wood, water), 6+ civilian & police/SWAT archetype variants, and 3-tier distance LOD.
-* **Vehicles** – 5 sculpted low-poly vehicles (sedan, sports car, police cruiser with working lightbar & real siren light,
+* **Vehicles** – 9 vehicles (Reef Spider, Volta R, Summit LX, Coastliner 02, sedan, sports car, police cruiser with working lightbar & real siren light,
   pickup truck with rollbar, motorcycle with leaning rider) with reflective cabin glass, side mirrors, `LC 4820` license
   plates, 4-channel lights (headlights + real `SpotLight` pool on Medium/High, taillights/brake boost, reverse, blinking
   indicators), vertex-displacement crash dents, cracked windshields, suspension heave/roll/pitch weight transfer,
@@ -83,7 +102,7 @@ arrow keys always rotate the camera.
 * **Wanted system** – 5 stars. Witnessed crimes raise your level; police investigate, pursue, deploy more cars and SWAT
   officers at higher levels. Break line-of-sight long enough and the stars drop. Getting arrested or killed respawns you
   at the police station / hospital with a fee.
-* **Missions** – The six coastal missions above plus Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
+* **Missions** – Sixteen missions including the three rival races, the bus route, the six coastal missions and Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
   challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.
 * **Economy** – cash, mission rewards, vehicles (buy/repair/sell/recover), healing, armor, weapons, ammunition and
@@ -117,6 +136,7 @@ src/
   physics/             Rapier world wrapper (fixed step, rays, character controller)
   world/               city layout + builder, landmarks, environment, markers, pickups
   player/              character model/animation, on-foot controller, third-person camera
+  social/              companion, dates, happiness and quick travel
   vehicles/            vehicle types, coachwork, road dynamics and vehicle ownership transitions
   ai/                  pedestrians (sidewalk rings, crossing, reactions) and lane traffic
   combat/              weapons + melee/hit-scan combat

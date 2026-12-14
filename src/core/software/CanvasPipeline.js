@@ -129,11 +129,12 @@ export class CanvasPipeline {
     const index = geo.index?.array, count = index ? index.length : n;
     const sun = this.light, gold = env.goldF;
     const base = 0.64 + 0.12 * env.dayF - 0.36 * env.nightF - 0.09 * env.overcastF + env.lightningF;
-    // Only nearby characters need smooth shading. Their unused UV channel
-    // carries light through the same perspective correction as textured geometry.
-    s.smooth = !!mesh.isSkinnedMesh && !!index && !s.tex && distance < 9;
-    if (s.smooth) this.lightCharacter(n, index, count, base, colors);
+    // Carry diffuse light and clear-coat reflections through unused UV channels.
     const road = m === assets.mat.road, glass = m === assets.mat.carGlass;
+    s.coat = (glass || !!m.userData.carPaint) && !s.tex && distance < 23 && !!attrs.normal;
+    s.smooth = s.coat || (!!mesh.isSkinnedMesh && !!index && !s.tex && distance < 9);
+    if (s.coat) this.lightPanels(n,attrs.normal.array,view,base,glass);
+    else if (s.smooth) this.lightCharacter(n, index, count, base, colors);
     const sky = this.raster.fog;
     for (let i = 0; i < count; i += 3) {
       const id = index ? index[i] : i;
@@ -152,7 +153,7 @@ export class CanvasPipeline {
       s.r = 255 * Math.sqrt(r * (colors ? colors[k] : 1)) * (ambient * (1 - 0.12 * env.nightF) + direct);
       s.g = 255 * Math.sqrt(g * (colors ? colors[k + 1] : 1)) * (ambient + direct * (1 - gold * 0.28));
       s.b = 255 * Math.sqrt(b * (colors ? colors[k + 2] : 1)) * (ambient * (1 + 0.14 * env.nightF) + direct * (1 - gold * 0.54));
-      if (glass || m.userData.carPaint) {
+      if (!s.coat && (glass || m.userData.carPaint)) {
         const toward = Math.min(1, Math.abs(facing) * inverse / Math.max(0.01, Math.hypot(a.x, a.y, a.z)));
         const up = Math.max(0, ny * inverse);
         const rim = (1 - toward) ** 3;
@@ -169,6 +170,30 @@ export class CanvasPipeline {
         s.b += (sky.b - s.b) * reflect;
       }
       this.raster.draw(a, v, c, s);
+    }
+  }
+
+  // Smooth the horizon reflection over the curved panels of nearby cars.
+  lightPanels(n,normals,view,base,glass) {
+    const sun=this.light, env=this.game.env;
+    const up=this.game.camera.matrixWorld.elements;
+    for(let i=0,k=0;i<n;i++,k+=3) {
+      const a=normals[k],b=normals[k+1],c=normals[k+2],p=this.vertices[i];
+      const nx=view[0]*a+view[4]*b+view[8]*c;
+      const ny=view[1]*a+view[5]*b+view[9]*c;
+      const nz=view[2]*a+view[6]*b+view[10]*c;
+      const inv=1/(Math.sqrt(p.x*p.x+p.y*p.y+p.z*p.z)||1);
+      const x=p.x*inv,y=p.y*inv,z=-p.z*inv;
+      const cosine=Math.min(1,Math.abs(x*nx+y*ny+z*nz));
+      const rx=x+2*cosine*nx,ry=y+2*cosine*ny,rz=z+2*cosine*nz;
+      const height=up[1]*rx+up[5]*ry+up[9]*rz;
+      const sky=Math.min(1,Math.max(0,height*4+.17));
+      const diff=Math.max(0,nx*sun.x+ny*sun.y+nz*sun.z);
+      const spec=Math.max(0,rx*sun.x+ry*sun.y+rz*sun.z)**32;
+      const edge=(1-cosine)**4;
+      const line=Math.max(0,1-Math.abs(height-.19)*5)**2;
+      p.u=base*(glass ? .69 : .78+.19*ny)+diff*env.lightIntensity*.122;
+      p.v=(glass ? .10 : .015)+sky*(glass ? .41 : .12)+line*.17+edge*.28+spec*env.dayF*.84;
     }
   }
 

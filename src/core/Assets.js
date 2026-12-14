@@ -116,7 +116,6 @@ export class Assets {
       uTime: { value: 0 },
       uWind: { value: 1 },
       uLampF: { value: 0 },
-      uShoreZ: { value: 268 },
       uSkyCol: { value: new THREE.Color(0x9ac6ee) },
       uRainF: { value: 0 },
       uWetF: { value: 0 },
@@ -928,17 +927,17 @@ export class Assets {
     });
     patchMaterial(m.water, 'waterFx', (shader) => {
       shader.uniforms.uTime = U.uTime;
-      shader.uniforms.uShoreZ = U.uShoreZ;
       shader.uniforms.uSkyCol = U.uSkyCol;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uShoreZ;\nvarying vec3 vWatWPos;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute float coastDepth;\nvarying vec3 vWatWPos;\nvarying float vShoreDistance;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec3 wTmp = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          float wDepth = clamp((wTmp.z - uShoreZ) / 14.0, 0.0, 1.0);
+          vShoreDistance = coastDepth;
+          float wDepth = clamp(vShoreDistance / 14.0, 0.0, 1.0);
           transformed.y += (sin(wTmp.x * 0.11 + uTime * 1.45) * cos(wTmp.z * 0.09 + uTime * 1.1) * 0.065) * wDepth;`)
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWatWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uShoreZ;\nuniform vec3 uSkyCol;\nvarying vec3 vWatWPos;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec3 uSkyCol;\nvarying vec3 vWatWPos;\nvarying float vShoreDistance;')
         .replace('#include <normal_fragment_maps>', `
           #if defined( USE_NORMALMAP_TANGENTSPACE )
             vec2 wUv1 = vNormalMapUv * 1.35 + vec2(uTime * 0.022, uTime * 0.014);
@@ -948,7 +947,7 @@ export class Assets {
             normal = normalize(tbn * mapN);
           #endif`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          float wDist = max(0.0, vWatWPos.z - uShoreZ);
+          float wDist = max(0.0, vShoreDistance);
           float depthF = smoothstep(0.0, 42.0, wDist);
           vec3 shallowCol = vec3(0.05, 0.32, 0.40);
           vec3 deepCol = vec3(0.014, 0.085, 0.19);
@@ -1037,9 +1036,9 @@ export class Assets {
 
   /** Car paint: standard PBR, upgraded to clear-coated physical material on High. */
   makeBodyMaterial(physical = false) {
-    const o = { vertexColors: true, roughness: 0.42, metalness: 0.32, envMapIntensity: 1.25 };
+    const o = { vertexColors: true, roughness: 0.27, metalness: 0.39, envMapIntensity: 1.54 };
     const paint = physical
-      ? new THREE.MeshPhysicalMaterial({ ...o, roughness: 0.31, clearcoat: 0.88, clearcoatRoughness: 0.08 })
+      ? new THREE.MeshPhysicalMaterial({ ...o, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.065 })
       : new THREE.MeshStandardMaterial(o);
     paint.userData.carPaint = true;
     return paint;

@@ -77,9 +77,9 @@
 .menu-note { position: absolute; bottom: 1.4vh; font-size: 13px; color: #d6d9e1; }
 .harbor-light {
   position: absolute; bottom: clamp(26px, 6vh, 74px); right: max(5vw, var(--safe-x));
-  display: grid; justify-items: end; gap: 13px;
+  display: grid; justify-items: stretch; gap: 6px;
 }
-.harbor-label { display: flex; align-items: center; gap: 8px; color: white; text-transform: uppercase;
+.harbor-label { display: flex; justify-content: end; align-items: center; gap: 8px; color: white; text-transform: uppercase;
   font: 600 18px var(--font); letter-spacing: 2.6px; text-shadow: 0 2px 8px #000; }
 #harbor-pin { color: var(--accent); display: flex; }
 .harbor-light svg { width: 19px; height: 19px; }
@@ -89,6 +89,9 @@
   min-height: 44px; border: 0; background: transparent; color: white; cursor: pointer; border-radius: 3px;
   text-transform: uppercase; font: 600 16px var(--font); letter-spacing: 1.2px;
 }
+.car-choice { align-items: center; justify-content: space-between; }
+.car-choice strong { font: 700 19px var(--font); text-align: center; text-transform: uppercase; min-width: 132px; letter-spacing: 1.6px; }
+.car-choice button { min-height: 38px; font-size: 29px; color: var(--accent); }
 .driver-choice { align-items: center; }
 .driver-choice span { padding: 0 13px; color: #d5dce5; font: 600 14px var(--font); text-transform: uppercase; letter-spacing: 2px; }
 .driver-choice button { min-width: 72px; min-height: 40px; }
@@ -107,7 +110,7 @@
 }
 @media (max-aspect-ratio: 1/1) {
   #screen-main { background: linear-gradient(95deg, #050916ad, transparent), linear-gradient(0deg, #060915c9, transparent 40%); }
-  #screen-main .menu-shell { width: 100%; padding: 33vh 6vw 165px; justify-content: flex-start; }
+  #screen-main .menu-shell { width: 100%; padding: 27vh 6vw 210px; justify-content: flex-start; }
   .title-mark { width: min(45vw, 190px); margin-bottom: 16px; }
   #screen-main .menu-list { width: min(58vw, 260px); gap: 0; }
   #screen-main .btn { min-height: 43px; font-size: 17px; }
@@ -527,3 +530,28 @@
 .gameover-card .menu-list { margin-top: 20px; }
 .gameover-card .btn { justify-content: center; text-align: center; }
 #screen-confirm { z-index: 90; }
+
+/* City life */
+.life-head, .life-grid { display: grid; gap: 12px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.life-head { align-items: center; padding: 18px 20px; border: 1px solid #f8a7bb47; border-radius: 14px;
+  background: radial-gradient(ellipse at 10% 105%, #9b3c5550, transparent 70%), #201e31; }
+.life-head h2 { font: 700 32px var(--font); margin: 0 0 2px; }
+.life-head p, .life-card p, .life-guide { margin: 0; color: var(--text-soft); font-size: 13px; line-height: 1.5; }
+.life-head button { justify-self: end; }
+.life-head button svg { width: 17px; height: 17px; }
+.life-meters { display: grid; gap: 10px; font: 600 15px var(--font); letter-spacing: .5px; }
+.life-meters b { float: right; }
+.life-meters progress { display: block; width: 100%; height: 9px; accent-color: #ff92af; }
+.life-meters label:first-child progress { accent-color: #68decc; }
+.life-guide, .life-title { margin: 15px 0 12px; }
+.life-card { display:flex; flex-direction:column; gap:4px; border-radius: 10px; padding: 14px; background:#ffffff08; border:1px solid #ffffff18; }
+.life-card h3 { margin: 0; font: 600 21px var(--font); }
+.life-card p { margin-bottom: 9px; }
+.life-card > div { margin-top:auto; display:flex; gap:6px; flex-wrap:wrap; }
+.life-card .btn { padding: 9px 12px; white-space:normal; }
+.life-card .btn:first-child { color: #78e7d3; }
+@media(max-width:760px) {
+  .life-grid,.life-head { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .life-head button { justify-self: start; grid-column: 1 / -1; }
+}
+@media(max-width:480px) { .life-grid { grid-template-columns: 1fr; } }

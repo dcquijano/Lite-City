@@ -17,7 +17,7 @@ const DEFAULTS = {
   postfx: false, // bloom + colour grading (High)
   ibl: true, // image-based lighting from the procedural sky
   antialias: true, // MSAA (applies after restart)
-  pedDensity: 1, // 1.0 == 10 active pedestrians
+  pedDensity: 1, // scaled by the graphics preset
   trafficDensity: 1, // 1.0 == 10 active traffic cars
   fpsLimit: 0, // 0 == display refresh rate
   showFps: false,

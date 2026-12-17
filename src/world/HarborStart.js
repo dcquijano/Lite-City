@@ -55,6 +55,7 @@ export class HarborStart {
     if (!Object.hasOwn(START_HOURS, period)) return;
     this.period = period;
     this.game.env.setTime(this.hour, true);
+    this.game.ambient.patrol.replay();
   }
 
   show() {

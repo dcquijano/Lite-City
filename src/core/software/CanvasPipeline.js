@@ -83,7 +83,7 @@ export class CanvasPipeline {
       const sphere = this.sphere.copy(geo.boundingSphere).applyMatrix4(this.matrix);
       if (sphere.radius < 1e-5 || !this.frustum.intersectsSphere(sphere)) continue;
       const d = sphere.center.distanceTo(this.game.camera.position) - sphere.radius;
-      if (d > this.game.scene.fog.far || (mesh.isInstancedMesh && d > 100)
+      if (d > this.game.scene.fog.far || (mesh.isInstancedMesh && d > (mesh.userData.softwareDistance ?? 100))
         || (mesh.isSkinnedMesh && d > 58) || (mesh.name === 'dec' && d > 42)) continue;
       this.drawGeometry(mesh, i, d);
     }

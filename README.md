@@ -1,6 +1,6 @@
 # Lite City
 
-Explore ten districts on foot or by car in this original, single-player 3D browser game. The city, vehicles, textures and audio are generated locally with Three.js, Rapier and Web Audio.
+Explore ten districts on foot or by car in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
 
 ## Quick start
 
@@ -12,6 +12,8 @@ npm run dev
 ```
 
 Choose **Kai** or **Mira**, use the arrows to preview five starting cars, choose a time of day and select **New game**. The Volta R is the default car at Bayside Harbor. **Continue** loads your saved time and progress. Saves are local to the browser and site address. A new game replaces the current save after confirmation.
+
+Select **Night** on the title screen to replay the helicopter flyby and see its beacon and searchlight. During play, watch from the end of the main pier. The helicopter circles the coast every 62 seconds. The flyby is hidden when your system requests reduced motion.
 
 Try **Settings → Graphics → Weather → Storm**, then return to clear weather. Watch the road dry and compare braking on the same stretch of road. The **High** preset adds reflections of nearby buildings and traffic in wet asphalt.
 
@@ -147,14 +149,20 @@ src/
   ui/                  HUD, minimap/world map, menus, shop UI
   utils/               math, geometry builder, pools, dispose helpers
 styles/                main.css, menu.css, hud.css
-public/assets/         models/ textures/ sounds/ (reserved for optional external assets)
+art/                   editable Blender source
+public/assets/         game-ready models and optional textures and sounds
 ```
 
-### About assets
+### Editing the helicopter
 
-Everything is generated in code, so `public/assets/*` is intentionally empty. If you want to extend the game with
-compressed textures (KTX2/Basis), glTF models or audio samples, drop them there and load them asynchronously from
-`core/Assets.js` — the asset pipeline is already asynchronous with a progress bar.
+The browser loads `public/assets/models/coast-patrol.glb` directly. Playing, testing and building the game do not require Blender. To change the model or rotor animation, edit `art/coast-patrol.blend` in Blender 4.5 LTS. Keep the three meshes and the four light mounts named as in the source. Save the scene and export from the repository root with Blender on your PATH.
+
+```bash
+blender --background art/coast-patrol.blend --python-exit-code 1 --python tools/export_patrol.py
+npm test
+```
+
+Commit both the Blender scene and the exported GLB when you change the aircraft.
 
 ## Debugging
 

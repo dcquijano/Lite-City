@@ -3,6 +3,7 @@ import { GeoBuilder } from '../utils/GeoBuilder.js';
 import { patchMaterial } from '../utils/patch.js';
 import { settings } from '../core/Settings.js';
 import { CURB_H } from './CityLayout.js';
+import { HarborPatrol } from './HarborPatrol.js';
 
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
@@ -104,6 +105,8 @@ export class AmbientLife {
     this._buildBirds();
     this._buildFlags();
     this._buildVents();
+    this.patrol = new HarborPatrol(game);
+    this.patrol.load(this.root);
   }
 
   _buildBirds() {
@@ -262,6 +265,7 @@ export class AmbientLife {
   }
 
   update(dt, camPos, time) {
+    this.patrol.update(time);
     const env = this.game.env;
     const q = settings.get('quality');
 
@@ -312,6 +316,7 @@ export class AmbientLife {
   }
 
   dispose() {
+    this.patrol.dispose();
     this.birdMesh?.geometry.dispose();
     this.birdMat?.dispose();
     this.flagMat?.dispose();

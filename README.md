@@ -56,6 +56,14 @@ node tools/generate_icon.mjs --android  # regenerate the launcher icons
 
 Release builds are signed with the key in the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets. Without them the workflow falls back to a throwaway debug key, and phones will refuse to install that APK over one signed with a different key.
 
+## SWAT, army and deep water
+
+At four stars, SWAT officers with SMGs and armored trucks join the pursuit. Five stars brings more trucks. At six stars, army rifle squads and two tanks arrive with SWAT support. Watch the response name beside the stars. Break line of sight to lower your wanted level.
+
+You can try both vehicles in the **Midtown Police Station** yard. Press **F** to enter. **H** or **HORN** toggles the SWAT truck's siren and lights. In the tank, turn the hull with **A/D**, look around to aim the turret, and use **left mouse** or **FIRE** for the cannon. It reloads automatically. **Urban Threads** sells matching vests, helmets, pants and boots. Uniforms are cosmetic.
+
+Walk into the river, lagoons or sea to wade. At 1.3 m the player swims automatically and the HUD shows water depth. Hold **Shift** or push the touch stick fully to swim faster. The river reaches 9 m and the sea reaches 34 m. Deep water floods vehicles and releases the driver. Use bridges for a dry crossing.
+
 ## City life
 
 Press **L** or open **Esc → City life**. Use **Invite Lia** to bring your wife along on foot or in a passenger seat. Choose **Visit** to travel to Happiness, the juice bar or the marina. Choose **GPS** to drive there yourself. At Happiness, press **G** on foot to dance. At the counter press **E** to order a mango cooler for $10 per person. Walk to the end of the marina pier and press **E** for sunset. Your happiness, relationship, dates and invitation are saved. **Return to car** takes you back to an available owned car.
@@ -104,7 +112,7 @@ For the following six missions, open **Esc → Missions** and choose **Travel & 
 | `Left Mouse` / `Right Mouse` | Attack / aim |
 | `R` | Reload |
 | `Tab` (or `1`-`5`, mouse wheel) | Weapon selection |
-| `H` | Horn |
+| `H` | Horn or toggle emergency siren |
 | `Q` | Radio on / next station / off |
 | `M` | World map (click to set a waypoint) |
 | `Esc` | Pause menu |
@@ -127,8 +135,8 @@ arrow keys always rotate the camera.
 * **Player & NPCs** – 17-bone rigged `SkinnedMesh` characters (1 draw call each) with a `THREE.AnimationMixer`
   crossfade state machine (idle, walk, run, sprint, jump start/air/land, crouch, aim, shoot, reload, 3-hit melee combo,
   hit flinch, ragdoll death collapse, vehicle enter/drive/ride), head look-at, footsteps by surface (asphalt, concrete,
-  grass, sand, wood, water), 6+ civilian & police/SWAT archetype variants, and 3-tier distance LOD.
-* **Vehicles** – 9 vehicles (Reef Spider, Volta R, Summit LX, Coastliner 02, sedan, sports car, police cruiser with working lightbar & real siren light,
+  grass, sand, wood, water), swimming, treading water, civilian, police, SWAT and army outfits, and 3-tier distance LOD.
+* **Vehicles** – 11 vehicles (Reef Spider, Volta R, Summit LX, Coastliner 02, sedan, sports car, police cruiser, SWAT armored truck, army tank,
   pickup truck with rollbar, motorcycle with leaning rider) with reflective cabin glass, side mirrors, `LC 4820` license
   plates, 4-channel lights (headlights + real `SpotLight` pool on Medium/High, taillights/brake boost, reverse, blinking
   indicators), vertex-displacement crash dents, cracked windshields, suspension heave/roll/pitch weight transfer,
@@ -138,8 +146,8 @@ arrow keys always rotate the camera.
   Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
   is spawned/despawned around the player and pooled.
 * **Combat** – fists, bat, pistol, SMG and shotgun with ammo, reloading, spread, recoil and hit-scan damage.
-* **Wanted system** – 5 stars. Witnessed crimes raise your level; police investigate, pursue, deploy more cars and SWAT
-  officers at higher levels. Break line-of-sight long enough and the stars drop. Getting arrested or killed respawns you
+* **Wanted system** – Six stars. Witnessed crimes raise your level. Police, SWAT and army units pursue you on foot and in vehicles.
+  Break line of sight long enough and the stars drop. Getting arrested or killed respawns you
   at the police station / hospital with a fee.
 * **Missions** – Sixteen missions including the three rival races, the bus route, the six coastal missions and Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration

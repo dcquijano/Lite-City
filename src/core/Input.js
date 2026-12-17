@@ -34,7 +34,7 @@ export const ACTIONS = {
   weapon3: ['Pistol', 'Digit3'],
   weapon4: ['SMG', 'Digit4'],
   weapon5: ['Shotgun', 'Digit5'],
-  horn: ['Horn', 'KeyH'],
+  horn: ['Horn / toggle siren', 'KeyH'],
   radio: ['Radio', 'KeyQ'],
   map: ['World map', 'KeyM'],
   life: ['City life', 'KeyL'],

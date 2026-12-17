@@ -1,6 +1,7 @@
 import { CharacterModel, DEFAULT_OUTFIT } from './CharacterModel.js';
 import { clamp, damp, dampAngle, angleDiff } from '../utils/math.js';
 import { CG_CHAR } from '../physics/PhysicsWorld.js';
+import { SWIM_DEPTH } from '../world/Waterways.js';
 
 const RADIUS = 0.35;
 const HALF = 0.5;
@@ -37,6 +38,9 @@ export class Player {
     this.crouch = false;
     this.sprinting = false;
     this.grounded = true;
+    this.swimming = false;
+    this.waterDepth = 0;
+    this.skipBed = col => col.handle !== game.physics.terrain?.handle;
     this.aiming = false;
     this.inVehicle = null;
     this.speedNow = 0;
@@ -61,9 +65,14 @@ export class Player {
   }
 
   teleport(x, z, yaw = this.yaw, y = 0) {
+    this.waterDepth = this.game.layout.waterDepthAt(x,z);
+    this.swimming = this.waterDepth >= SWIM_DEPTH && y <= 0;
+    if (this.waterDepth && y <= 0) y = -Math.min(this.waterDepth, SWIM_DEPTH);
+    this.grounded = !this.swimming && y <= 0;
+    this.wasGrounded = this.grounded;
     this.x = x; this.z = z; this.y = y; this.yaw = yaw;
     this.vy = 0;
-    this.sidewalkY = this.game.layout.groundY(x, z);
+    this.sidewalkY = Math.max(0, this.game.layout.groundY(x, z));
     this.body.setTranslation({ x, y: y + CENTER_Y + 0.05, z }, true);
     this.game.physics.world.propagateModifiedBodyPositionsToColliders?.();
     this.model.group.position.set(x, y + this.sidewalkY, z);
@@ -140,8 +149,9 @@ export class Player {
     const dl = Math.hypot(dx, dz);
     if (dl > 0) { dx /= dl; dz /= dl; }
 
-    if (ctl?.crouchToggle) this.crouch = !this.crouch;
-    this.aiming = !!ctl?.aim && !this.inVehicle && g.combat.currentWeapon.type === 'ranged';
+    if (this.waterDepth > .65) this.crouch = false;
+    else if (ctl?.crouchToggle) this.crouch = !this.crouch;
+    this.aiming = !!ctl?.aim && !this.swimming && !this.inVehicle && g.combat.currentWeapon.type === 'ranged';
     const wantSprint = ctl?.sprint && hasMove && !this.crouch && !this.exhausted && !this.aiming;
     this.sprinting = !!wantSprint && this.stamina > 0;
     let speed = 5.2;
@@ -150,7 +160,8 @@ export class Player {
     if (this.aiming) speed = Math.min(speed, 3.2);
     if (this.sprinting) speed = 8.6;
     if (this.energyBuff > 0) { speed *= 1.18; this.energyBuff -= dt; }
-    if (g.layout.inWater(this.x, this.z)) speed *= 0.55;
+    if (this.swimming) speed = this.sprinting ? 3.5 : 2.2;
+    else if (this.waterDepth > 0 && this.y <= 0) speed *= 1 - .55 * Math.min(1, this.waterDepth / SWIM_DEPTH);
     if (!hasMove) speed = 0;
 
     // stamina
@@ -168,7 +179,7 @@ export class Player {
     this.vz = damp(this.vz, dz * speed, accel * 0.5, dt);
 
     // jump
-    if (ctl?.jump && this.grounded && this.stamina >= 8 && !this.crouch) {
+    if (ctl?.jump && this.grounded && this.waterDepth < .65 && this.stamina >= 8 && !this.crouch) {
       this.vy = 8.0;
       this.stamina -= 8;
       this.grounded = false;
@@ -183,10 +194,30 @@ export class Player {
     desired.x = this.vx * dt;
     desired.y = this.vy * dt;
     desired.z = this.vz * dt;
-    this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR);
+    // In water, resolve the sloping bed analytically so steep banks can
+    // always be climbed. Walls, pier rails and vehicles stay solid.
+    this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR,
+      this.waterDepth ? this.skipBed : undefined);
     const mv = this.ctl.computedMovement();
-    this.grounded = this.ctl.computedGrounded();
-    const surf = g.layout.surfaceAt(this.x, this.z);
+    const t = this.body.translation();
+    const nx = t.x + mv.x, nz = t.z + mv.z;
+    const depth = g.layout.waterDepthAt(nx,nz);
+    const floor = CENTER_Y + .05 - Math.min(depth, SWIM_DEPTH);
+    // Follow a descending shelf without repeatedly switching into free fall.
+    const followBed = depth && this.grounded && this.vy <= 0 && t.y - floor < .2;
+    const ny = followBed ? floor : Math.max(t.y + mv.y, floor);
+    const surf = g.layout.surfaceAt(nx, nz);
+    const swimming = depth >= SWIM_DEPTH && ny <= floor + .001;
+    if (swimming && !this.swimming) {
+      g.fx.waterSplash(this.x, .12, this.z, 1.1);
+      g.audio.footstep(1, 'water');
+      this.crouch = this.aiming = false;
+      this.stepAcc = 0;
+    }
+    this.waterDepth = depth;
+    this.swimming = swimming;
+    this.grounded = !swimming && (this.ctl.computedGrounded() || ny <= floor + .001);
+    if (swimming) this.vy = 0;
     if (!this.wasGrounded && this.grounded && this.vy < -2.5) {
       this.landT = 0.22;
       g.audio.footstep(1.15, surf);
@@ -200,25 +231,23 @@ export class Player {
     if (this.enterT > 0) this.enterT = Math.max(0, this.enterT - dt);
     if (this.grounded && this.vy < 0) this.vy = 0;
     if (mv.y > desired.y + 0.0001 && this.vy > 0 && mv.y < desired.y * 0.5) this.vy = 0; // head bump
-    const t = this.body.translation();
-    const nx = t.x + mv.x, ny = t.y + mv.y, nz = t.z + mv.z;
     desired.x = nx;
     desired.y = ny;
     desired.z = nz;
     this.body.setTranslation(desired, true);
     g.physics.world.propagateModifiedBodyPositionsToColliders?.();
-    this.x = nx; this.z = nz; this.y = Math.max(0, ny - CENTER_Y - 0.05);
+    this.x = nx; this.z = nz; this.y = ny - (CENTER_Y + 0.05);
     this.speedNow = Math.hypot(mv.x, mv.z) / Math.max(dt, 0.0001);
 
     // facing
-    const firing = this.anim.attack >= 0 || this.aiming || ctl?.fire;
+    const firing = !swimming && (this.anim.attack >= 0 || this.aiming || ctl?.fire);
     if (firing) this.yaw = dampAngle(this.yaw, camYaw, 18, dt);
     else if (dl > 0 && this.speedNow > 0.4) this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 12, dt);
 
     // footsteps by surface + subtle dust/water feedback
     this.stepAcc += this.speedNow * dt;
-    const stride = this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
-    if (this.stepAcc > stride && this.grounded) {
+    const stride = swimming ? 1.25 : this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
+    if (this.stepAcc > stride && (this.grounded || swimming)) {
       this.stepAcc = 0;
       g.audio.footstep(this.sprinting ? 1 : 0.6, surf);
       if (surf === 'water') g.fx.waterSplash?.(this.x, 0.12, this.z, this.sprinting ? 0.9 : 0.45);
@@ -229,7 +258,7 @@ export class Player {
     if (g.time - this.lastDamageT > 12 && this.health < 35) this.health = Math.min(35, this.health + 1.0 * dt);
 
     // visual (align smoothly with real sidewalk curb height, boardwalk, piers, and lots)
-    const onSide = g.layout.groundY(this.x, this.z);
+    const onSide = Math.max(0, g.layout.groundY(this.x, this.z));
     this.sidewalkY = damp(this.sidewalkY, onSide, 20, dt);
     m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
     m.group.rotation.y = this.yaw;
@@ -238,7 +267,8 @@ export class Player {
     if (hasMove || ctl?.jump || ctl?.aim || ctl?.fire || ctl?.crouchToggle || this.hitT>0) g.life?.stopDance();
     state.dance = g.life?.dancing;
     state.speed = this.speedNow;
-    state.air = !this.grounded;
+    state.swim = swimming;
+    state.air = !this.grounded && !swimming;
     state.jumpPhase = state.air ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
     state.crouch = this.crouch;
     state.aim = this.aiming || (ranged && this.anim.attack >= 0);
@@ -259,6 +289,8 @@ export class Player {
 
   enterVehicle(v) {
     this.game.life?.stopDance();
+    this.waterDepth = 0;
+    this.swimming = false;
     this.inVehicle = v;
     this.body.setEnabled(false);
     this.crouch = false;
@@ -284,6 +316,7 @@ export class Player {
 
   exitVehicle(x, z, yaw) {
     const v = this.inVehicle;
+    v.siren = false;
     this.inVehicle = null;
     this.game.scene.add(this.model.group);
     this.model.group.visible = true;
@@ -293,7 +326,6 @@ export class Player {
     this.enterT = 0.24;
     this.teleport(x, z, yaw, 0);
     this.game.combat?.refreshWeaponState?.();
-    void v;
   }
 
   /** While driving, the player follows the car (for AI targeting, minimap…). */

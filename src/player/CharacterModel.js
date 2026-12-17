@@ -22,10 +22,21 @@ export function gunGeometry(kind) {
     b.box(0, -0.02, -0.02, 0.04, 0.065, 0.11, metal);
     b.box(0, -0.14, 0.068, 0.036, 0.22, 0.022, metal);
   } else if (kind === 'smg') {
-    b.box(0, -0.22, 0.04, 0.056, 0.42, 0.09, dark);
+    b.box(0, -0.36, 0.04, 0.056, 0.42, 0.09, dark);
     b.box(0, -0.04, -0.04, 0.048, 0.08, 0.14, metal);
     b.box(0, -0.24, -0.06, 0.032, 0.06, 0.16, dark); // magazine
     b.box(0, -0.45, 0.04, 0.026, 0.12, 0.026, metal); // barrel
+  } else if (kind === 'rifle') {
+    const olive = 0x76744e;
+    b.box(0, 0.043, 0.024, 0.052, 0.24, 0.098, olive); // stock
+    b.box(0, 0.28, 0.024, 0.06, 0.026, 0.115, dark);
+    b.box(0, -0.218, 0.044, 0.062, 0.27, 0.088, metal);
+    b.box(0, -0.015, -0.047, 0.043, 0.058, 0.105, dark);
+    b.box(0, -0.172, -0.066, 0.04, 0.081, 0.158, dark);
+    b.box(0, -0.454, 0.048, 0.065, 0.24, 0.076, olive);
+    b.box(0, -0.61, 0.048, 0.023, 0.18, 0.023, dark);
+    b.box(0, -0.629, 0.048, 0.037, 0.046, 0.037, metal);
+    b.box(0, -0.094, 0.113, 0.044, 0.11, 0.055, dark); // sight
   } else if (kind === 'shotgun') {
     b.box(0, -0.42, 0.05, 0.044, 0.68, 0.046, metal);
     b.box(0, -0.26, 0.015, 0.065, 0.26, 0.065, wood); // pump grip
@@ -160,8 +171,8 @@ export class CharacterModel {
     }
 
     const speed = st.speed || 0;
-    const ranged = this.weaponKind === 'pistol' || this.weaponKind === 'smg' || this.weaponKind === 'shotgun';
-    const twoHand = this.weaponKind === 'smg' || this.weaponKind === 'shotgun';
+    const twoHand = this.weaponKind === 'smg' || this.weaponKind === 'shotgun' || this.weaponKind === 'rifle';
+    const ranged = this.weaponKind === 'pistol' || twoHand;
 
     // 1. State machine selection (priority order)
     let desired = 'idle';
@@ -172,6 +183,10 @@ export class CharacterModel {
     if (st.dead) {
       desired = 'death';
       fade = 0.12;
+    } else if (st.swim) {
+      desired = speed > .3 ? 'swim' : 'tread';
+      timeScale = st.sprint ? 1.35 : 1;
+      fade = .25;
     } else if (st.dance) {
       desired = st.dance === 2 ? 'wave' : 'dance';
       fade = 0.24;
@@ -235,12 +250,15 @@ export class CharacterModel {
     this.headPose.copy(this.headBone.quaternion);
     this.neckPose.copy(this.neckBone.quaternion);
 
+    this.weaponMesh.visible = !st.swim && this.weaponKind !== 'none' && this.weaponKind !== 'fist';
+    if (st.swim) return;
     if (st.dead) return;
 
     // 2. Upper-body aim / weapon stance + recoil overlay (runs cleanly over walk/run/crouch!)
     this.aimBlend = damp(this.aimBlend, st.aim ? 1 : 0, 16, stepDt);
     const uL = this.bones[5], fL = this.bones[6];
     const uR = this.bones[7], fR = this.bones[8];
+    this.weaponMesh.rotation.set(0, 0, 0);
 
     if (st.armsUp) {
       uL.rotation.set(-2.75, 0, 0.32);
@@ -255,9 +273,19 @@ export class CharacterModel {
       uR.rotation.z = lerp(uR.rotation.z, -0.04, w);
       fR.rotation.x = lerp(fR.rotation.x, -0.14 - (st.recoil || 0) * 0.16, w);
       if (twoHand) {
-        uL.rotation.x = lerp(uL.rotation.x, aimX + 0.18, this.aimBlend);
-        uL.rotation.y = lerp(uL.rotation.y, -0.45, this.aimBlend);
-        fL.rotation.x = lerp(fL.rotation.x, -0.65, this.aimBlend);
+        // Bend the firing elbow to seat the stock and bring the support
+        // hand across the chest. Counter-rotate the socket to level the barrel.
+        const a = this.aimBlend;
+        uR.rotation.x = lerp(uR.rotation.x, -0.6 - (st.recoil || 0) * 0.19, a);
+        uR.rotation.y *= 1 - a;
+        uR.rotation.z = lerp(uR.rotation.z, 0.12, a);
+        fR.rotation.x = lerp(fR.rotation.x, -1.57, a);
+        fR.rotation.z = lerp(fR.rotation.z, 0.28, a);
+        uL.rotation.x = lerp(uL.rotation.x, -1.17, a);
+        uL.rotation.z = lerp(uL.rotation.z, -0.56, a);
+        fL.rotation.x = lerp(fL.rotation.x, -0.44, a);
+        fL.rotation.z = lerp(fL.rotation.z, -0.24, a);
+        this.weaponMesh.rotation.set(0.61 * a, -0.06 * a, -0.3 * a);
       }
     }
 

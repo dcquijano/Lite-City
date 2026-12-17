@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FLEET, coastliner } from './Fleet.js';
+import { swatTruck, armyTank, trackWheel } from './Armor.js';
 import { alloyWheel, coachwork } from './Coachwork.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 
@@ -23,8 +24,22 @@ export const VEHICLE_TYPES = {
     id: 'police', name: 'Police Cruiser', price: 0, mass: 1420, maxSpeed: 49, accel: 8.3, brake: 11.2, reverse: 10, turn: 2.05, grip: 7.8, driftGrip: 1.6, hp: 145,
     rollFactor: 0.012, pitchFactor: 0.0046, suspStiff: 32, suspDamp: 6.2,
     size: [1.88, 4.65], half: [0.94, 0.55, 2.32], wheel: { r: 0.35, w: 0.25, x: 0.85, zf: 1.46, zr: -1.44 }, engine: 1.1,
-    exhaust: [0.54, 0.28, -2.32],
+    exhaust: [0.54, 0.28, -2.32], sirenMount: [1.66, -0.15],
     desc: 'Heavy-duty patrol interceptor with bull bar and lightbar.', colors: [0xffffff],
+  },
+  swat: {
+    id: 'swat', name: 'SWAT Armored Truck', price: 0, mass: 3800, maxSpeed: 42, accel: 7.4, brake: 10.2, reverse: 9, turn: 1.78, grip: 8, driftGrip: 2.6, hp: 300,
+    rollFactor: 0.011, pitchFactor: 0.004, suspStiff: 36, suspDamp: 7,
+    size: [2.3, 5.46], half: [1.15, 1, 2.73], wheel: { r: 0.46, w: 0.34, x: 0.99, zf: 1.78, zr: -1.62, spokes: 6, alloy: 0x555e68 },
+    engine: 0.66, exhaust: [0.8, 0.37, -2.67], cameraHeight: 2.35, headlightHeight: 1.05, sirenMount: [2.42, 0.72],
+    desc: 'Heavy armored response truck with a steel ram bar and roof strobes.', colors: [0x293749],
+  },
+  tank: {
+    id: 'tank', name: 'Army Tank', price: 0, mass: 12500, maxSpeed: 26, accel: 5.6, brake: 9.2, reverse: 8, turn: 1.42, grip: 10, driftGrip: 5, hp: 680,
+    rollFactor: 0.003, pitchFactor: 0.002, suspStiff: 46, suspDamp: 9,
+    size: [2.94, 5.5], half: [1.47, 0.84, 2.75], wheel: { r: 0.35, w: 0.48, x: 1.15, zf: 1.91, zr: -1.91, axles: 6, lift: 0.1 },
+    engine: 0.45, exhaust: [0.72, 0.78, -2.71], cameraHeight: 2.75, headlightHeight: 1.05, tracked: true, muzzle: [1.72, 3.9],
+    desc: 'Tracked army armor with a rotating cannon. Steer while stopped to pivot.', colors: [0x657448],
   },
   pickup: {
     id: 'pickup', name: 'Pickup Truck', price: 6000, mass: 1950, maxSpeed: 34, accel: 5.5, brake: 9.4, reverse: 8.5, turn: 1.65, grip: 6.0, driftGrip: 1.25, hp: 155,
@@ -48,6 +63,7 @@ const TRIM = 0x181b20, METAL = 0x9aa0a8, CHROME = 0xcfd4dc, DARK = 0x111317, BED
 const HEAD = 0xfff6d8, TAIL = 0xff2222, REV = 0xf4f8ff, AMBER = 0xffa818;
 const modelCache = new Map();
 const wheelCache = new Map();
+const modelParts = ['body', 'glass', 'plates', 'head', 'tail', 'rev', 'indL', 'indR', 'turret', 'tracks'];
 
 function addPlate(pl, x, y, z, w, h, facingBack = false) {
   const hw = w / 2, hh = h / 2;
@@ -82,8 +98,17 @@ function buildBodies(type, paint) {
   const rev = new GeoBuilder();
   const indL = new GeoBuilder();
   const indR = new GeoBuilder();
+  let turret = null, tracks = null;
 
   switch (type) {
+    case 'swat':
+      swatTruck(b, g, paint, head, tail, rev, indL, indR);
+      addPlate(pl, 0, 0.59, 2.74, 0.48, 0.16);
+      addPlate(pl, 0, 0.53, -2.735, 0.48, 0.16, true);
+      break;
+    case 'tank':
+      ({ turret, tracks } = armyTank(VEHICLE_TYPES.tank, b, paint, head, tail, rev));
+      break;
     case 'bus':
       coastliner(b, g, paint, head, tail, rev, indL, indR);
       addPlate(pl, 0, 0.574, 4.09, 0.52, 0.17);
@@ -203,6 +228,7 @@ function buildBodies(type, paint) {
 
   return {
     body: b.build(),
+    turret, tracks,
     glass: g.vertexCount ? g.build() : null,
     plates: pl.vertexCount ? pl.build() : null,
     head: head.vertexCount ? head.build() : null,
@@ -229,7 +255,7 @@ export function releaseModel(entry) {
   if (!entry) return;
   entry.refs--;
   if (entry.refs <= 0) {
-    for (const k of ['body', 'glass', 'plates', 'head', 'tail', 'rev', 'indL', 'indR']) entry[k]?.dispose();
+    for (const k of modelParts) entry[k]?.dispose();
     modelCache.delete(entry.key);
   }
 }
@@ -238,7 +264,8 @@ export function wheelGeometry(type) {
   if (wheelCache.has(type)) return wheelCache.get(type);
   const w = VEHICLE_TYPES[type].wheel;
   const b = new GeoBuilder();
-  alloyWheel(b, w);
+  if (VEHICLE_TYPES[type].tracked) trackWheel(b, w);
+  else alloyWheel(b, w);
   const g = b.build();
   wheelCache.set(type, g);
   return g;
@@ -246,7 +273,7 @@ export function wheelGeometry(type) {
 
 export function disposeVehicleCaches() {
   for (const e of modelCache.values()) {
-    for (const k of ['body', 'glass', 'plates', 'head', 'tail', 'rev', 'indL', 'indR']) e[k]?.dispose();
+    for (const k of modelParts) e[k]?.dispose();
   }
   modelCache.clear();
   for (const g of wheelCache.values()) g.dispose();

@@ -93,9 +93,10 @@ export class PedestrianManager {
 
   ejectDriver(v, wasCop) {
     const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
-    const x = v.x + cy * 1.6, z = v.z - sy * 1.6;
+    const offset = v.type.size[0] / 2 + 0.75;
+    const x = v.x + cy * offset, z = v.z - sy * offset;
     if (wasCop) {
-      this.game.police.spawnCopAt(x, z);
+      this.game.police.spawnCopAt(x, z, v.typeId === 'tank' ? 'army' : v.typeId);
     } else {
       this.spawnFleeing(x, z, this.game.player.x, this.game.player.z);
     }

@@ -175,6 +175,22 @@ test('touch buttons hold and release the bound action, and the overlay follows t
   assert.equal(ui.root.classList.contains('hidden'), true);
 });
 
+test('only a tank gets the driving FIRE control and leaving releases it', () => {
+  const { input, ui, button, fire } = makeTouchUi();
+  ui.game.player = { inVehicle: {} };
+  const cannon = button('FIRE', 'veh');
+  ui.sync(true, true);
+  assert.ok(cannon.classList.contains('hidden'));
+  ui.game.player.inVehicle = { turret: {} };
+  ui.sync(true, true);
+  assert.ok(!cannon.classList.contains('hidden'));
+  fire(cannon, 'pointerdown');
+  assert.equal(input.isActionDown('attack'), true);
+  ui.game.player.inVehicle = null;
+  ui.sync(true, false);
+  assert.equal(input.isActionDown('attack'), false);
+});
+
 test('the floating joystick maps to movement keys, sprints at full tilt and clears on release', () => {
   const { input, ui, movePad, fire } = makeTouchUi();
   ui.sync(true, false);

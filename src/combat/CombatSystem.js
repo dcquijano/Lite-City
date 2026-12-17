@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from './Weapons.js';
 import { RAY_SOLID } from '../physics/PhysicsWorld.js';
 import { WEAPON_ACTIONS } from '../core/Input.js';
-import { clamp, dampAngle } from '../utils/math.js';
+import { angleDiff, clamp } from '../utils/math.js';
 
 const MAX_TRACERS = 18;
+const CANNON_RELOAD = 2.4;
+const CANNON_RANGE = 165;
 
 /** Melee + hitscan shooting, reloading, ammo and weapon switching. */
 export class CombatSystem {
@@ -34,6 +36,7 @@ export class CombatSystem {
     game.scene.add(this.tracers);
     this._o = {};
     this._d = new THREE.Vector3();
+    this._impact = new THREE.Vector3();
   }
 
   get eco() {
@@ -116,6 +119,8 @@ export class CombatSystem {
       }
     }
 
+    // Interrupted attacks cannot land after entering a vehicle or swimming.
+    if (p.swimming || p.inVehicle) this.attackT = -1;
     // melee animation
     if (this.attackT >= 0) {
       this.attackT += dt;
@@ -130,7 +135,19 @@ export class CombatSystem {
       }
     } else p.anim.attack = -1;
 
-    if (!g.canControl || p.inVehicle || !p.alive) {
+    if (g.canControl && p.alive && p.inVehicle?.turret) {
+      const tank = p.inVehicle;
+      tank.turret.rotation.y = g.cam.yaw - tank.yaw;
+      if ((inp.isActionDown('attack') || inp.wasActionPressed('attack')) && this.cannonReady(tank)) {
+        const aim = g.cam.getAimRay(this._o);
+        // Converge on the crosshair, then recheck from the hull for close cover.
+        const hit = g.physics.raycast(aim.ox, aim.oy, aim.oz, aim.dx, aim.dy, aim.dz, CANNON_RANGE, RAY_SOLID, tank.collider);
+        const ped = this.firstPedHit(aim.ox, aim.oy, aim.oz, aim.dx, aim.dy, aim.dz, hit?.t ?? CANNON_RANGE);
+        const t = ped?.distance ?? hit?.t ?? CANNON_RANGE;
+        this.fireCannon(tank, aim.ox + aim.dx * t, aim.oy + aim.dy * t, aim.oz + aim.dz * t, 'player', !!(hit || ped));
+      }
+    }
+    if (!g.canControl || p.inVehicle || p.swimming || !p.alive) {
       p.aiming = false;
       return;
     }
@@ -148,6 +165,67 @@ export class CombatSystem {
     } else if (lmb && this.cooldown <= 0 && !this.reloading) {
       if (w.auto || lmbP) this.fire();
     } else if (lmbP && this.reloading) g.audio.empty();
+  }
+
+  cannonReady(tank) {
+    return !tank.wrecked && (tank.nextShell ?? 0) <= this.game.time;
+  }
+
+  get cannonCharge() {
+    const remaining = (this.game.player.inVehicle?.nextShell ?? 0) - this.game.time;
+    return clamp(1 - remaining / CANNON_RELOAD, 0, 1);
+  }
+
+  trackTankTarget(tank, x, z, dt) {
+    const g = this.game, p = g.player;
+    const d = Math.hypot(x - tank.x, z - tank.z);
+    const yaw = Math.atan2(x - tank.x, z - tank.z);
+    const diff = angleDiff(tank.yaw + tank.turret.rotation.y, yaw);
+    tank.turret.rotation.y += clamp(diff, -1.45 * dt, 1.45 * dt);
+    if (!p.alive || g.state !== 'playing' || !g.police.seenNow || Math.abs(diff) > 0.04 ||
+        d < 15 || d > 64 || !this.cannonReady(tank)) return;
+    if (!g.physics.lineOfSight(tank.x, tank.type.muzzle[0], tank.z, x, 1, z)) return;
+    this.fireCannon(tank, x, 0.85, z, 'cop', true);
+  }
+
+  fireCannon(tank, x, y, z, source, impact) {
+    const g = this.game, player = source === 'player';
+    const [height, reach] = tank.type.muzzle;
+    const ox = tank.x, oy = tank.group.position.y + height, oz = tank.z;
+    const dir = this._d.set(x - ox, y - oy, z - oz);
+    const range = dir.length();
+    if (range < 0.01) return;
+    dir.normalize();
+    const hit = g.physics.raycast(ox, oy, oz, dir.x, dir.y, dir.z, range, RAY_SOLID, tank.collider);
+    // The physics ray reaches the bed. Shells should splash at the surface.
+    const surface = dir.y < 0 ? (0.08 - oy) / dir.y : Infinity;
+    const splash = surface > 0 && surface < (hit?.t ?? range) &&
+      g.layout.inWater(ox + dir.x * surface, oz + dir.z * surface);
+    const travel = splash ? surface : hit?.t ?? range;
+    if (!player && (travel < 10 || hit?.owner?.driver === 'cop')) return;
+    tank.nextShell = g.time + (player ? CANNON_RELOAD : 5);
+    const muzzle = Math.min(travel, reach);
+    const mx = ox + dir.x * muzzle, my = oy + dir.y * muzzle, mz = oz + dir.z * muzzle;
+    const end = this._impact.set(ox, oy, oz).addScaledVector(dir, travel);
+    this.addTracer(mx, my, mz, end.x, end.y, end.z);
+    g.effects?.flashMuzzle(mx, my, mz);
+    g.fx.sparks(mx, my, mz, 9, 0xffbd56);
+    g.audio.gunshot('shotgun', g.camera.position.distanceTo(tank.group.position), tank.group.position);
+    if (player) {
+      this.lastShotT = g.time;
+      g.cam.addShake(0.45);
+      g.police.reportCrime('gunfire', ox, oz);
+    }
+    if (splash) {
+      g.fx.waterSplash(end.x, end.y, end.z, 2);
+      return;
+    }
+    if (!hit && !impact) return;
+    g.fx.explosion(end.x, end.y, end.z);
+    g.audio.explosion(g.camera.position.distanceTo(end), end);
+    // Area damage is planar, so a hit high on a building must stay cosmetic.
+    if (end.y > 5) return;
+    g.onExplosion(end.x, end.z, player ? 7 : 5, player ? 145 : 42, tank, source);
   }
 
   // ---- melee -----------------------------------------------------------------------------------------
@@ -251,25 +329,17 @@ export class CombatSystem {
     if (st.mag === 0 && st.reserve > 0) this.startReload();
   }
 
-  /**
-   * Generic hitscan. Damages peds / vehicles. Returns {hit, px,py,pz}.
-   * source: 'player' or 'cop' (cops shoot the player separately).
-   */
-  hitscan(ox, oy, oz, dx, dy, dz, range, damage, source) {
+  // Pedestrians are animated meshes without Rapier colliders.
+  firstPedHit(ox, oy, oz, dx, dy, dz, range) {
     const g = this.game;
     let tBest = range;
-    let victim = null, vehicleHit = null, head = false;
-    const wr = g.physics.raycast(ox, oy, oz, dx, dy, dz, range, RAY_SOLID, g.player.collider);
-    if (wr) {
-      tBest = wr.t;
-      if (wr.owner && wr.owner.isVehicle) vehicleHit = wr.owner;
-    }
+    let victim = null, head = false;
+    const a = dx * dx + dz * dz;
+    if (a < 1e-6) return null;
     for (const t of g.getTargets()) {
       if (!t.alive) continue;
       // ray vs vertical cylinder (xz circle) with y-range check
       const cx = t.x - ox, cz = t.z - oz;
-      const a = dx * dx + dz * dz;
-      if (a < 1e-6) continue;
       const b = cx * dx + cz * dz;
       const tc = b / a;
       if (tc < 0 || tc > tBest + 1) continue;
@@ -280,26 +350,36 @@ export class CombatSystem {
       const th = Math.sqrt((R * R - dist2) / a);
       const tHit = tc - th;
       if (tHit < 0 || tHit > tBest) continue;
-      const y = oy + dy * tHit;
+      const y = oy + dy * tHit - g.layout.characterY(t.x, t.z);
       if (y < 0 || y > 1.9) continue;
       tBest = tHit;
       victim = t;
-      vehicleHit = null;
       head = y > 1.5;
     }
+    return victim ? { victim, head, distance: tBest } : null;
+  }
+
+  /** Generic hitscan. Damages peds / vehicles. Returns {hit, px,py,pz}. */
+  hitscan(ox, oy, oz, dx, dy, dz, range, damage, source) {
+    const g = this.game;
+    const wr = g.physics.raycast(ox, oy, oz, dx, dy, dz, range, RAY_SOLID, g.player.collider);
+    const ped = this.firstPedHit(ox, oy, oz, dx, dy, dz, wr?.t ?? range);
+    const tBest = ped?.distance ?? wr?.t ?? range;
     const px = ox + dx * tBest, py = oy + dy * tBest, pz = oz + dz * tBest;
-    if (victim) {
+    if (ped) {
+      const { victim, head } = ped;
       victim.damage(damage * (head ? 2.2 : 1), source, dx, dz);
       g.fx.sparks(px, py, pz, 3, 0xff5a3a);
       if (victim.role === 'civ' && victim.alive) g.peds.notify('attack', victim.x, victim.z, 20, source);
       return { hit: true, px, py, pz };
     }
-    if (vehicleHit) {
+    if (wr?.owner?.isVehicle) {
+      const vehicleHit = wr.owner;
       g.vehicles.lastImpactSource = source;
       vehicleHit.damage(damage * 0.5, source);
       g.fx.sparks(px, py, pz, 4, 0xffd070);
       if (source === 'player') {
-        if (vehicleHit.role === 'police' || vehicleHit.typeId === 'police') g.police.reportCrime('shoot_cop_car', vehicleHit.x, vehicleHit.z);
+        if (vehicleHit.role === 'police' || vehicleHit.type.sirenMount || vehicleHit.turret) g.police.reportCrime('shoot_cop_car', vehicleHit.x, vehicleHit.z);
         else if (vehicleHit.driver === 'npc') g.police.reportCrime('shoot_vehicle', vehicleHit.x, vehicleHit.z);
         if (vehicleHit.aiData && !vehicleHit.aiData.disabled) g.traffic.knock(vehicleHit, null);
       }
@@ -328,4 +408,3 @@ export class CombatSystem {
     this.game.scene.remove(this.tracers);
   }
 }
-export const _da = dampAngle;

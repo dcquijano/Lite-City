@@ -88,6 +88,12 @@
   margin-top: 4px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px;
   transition: opacity 220ms var(--ease);
 }
+#hud-stars[data-unit]:not([data-unit=""])::before {
+  content: attr(data-unit); margin-right: 3px; padding: 4px 6px;
+  border-radius: 3px; background: rgba(14, 22, 34, .88); color: #f8faff;
+  font: 700 13px/1 var(--font); letter-spacing: 1.5px;
+}
+#hud-stars[data-unit="ARMY"]::before { background: #34432b; }
 #hud-stars i {
   display: inline-flex; width: 22px; height: 22px;
   color: rgba(16, 20, 28, 0.55); filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.45));

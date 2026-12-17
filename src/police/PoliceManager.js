@@ -1,15 +1,14 @@
-import { Vehicle } from '../vehicles/Vehicle.js';
+import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
 import { Pedestrian } from '../ai/Pedestrian.js';
-import { RAY_STATIC } from '../physics/PhysicsWorld.js';
-import { clamp, dist2, rand, pick, angleDiff, wrapAngle } from '../utils/math.js';
+import { ARMY_OUTFIT, SWAT_OUTFIT } from '../player/CharacterRig.js';
+import { DISPATCH, MAX_WANTED } from './Dispatch.js';
+import { clamp, dist2, rand, pick, angleDiff } from '../utils/math.js';
 import { DIRS } from '../world/CityLayout.js';
+import { SWIM_DEPTH } from '../world/Waterways.js';
+import { BYWAYS } from '../world/CoastRoad.js';
 import * as THREE from 'three';
 
-const CAR_POOL = 8;
-const COP_POOL = 8;
-const CARS_BY_STARS = [0, 1, 2, 3, 5, 7];
-const COPS_BY_STARS = [0, 2, 2, 3, 5, 6];
-const SPEED_FRAC = [0, 0.55, 0.75, 0.88, 0.97, 1.0];
+const COP_POOL = DISPATCH[MAX_WANTED].officers + 2;
 
 const CRIMES = {
   gunfire: { min: 1, witness: 'cop', add: 0 },
@@ -31,15 +30,17 @@ const _v3 = new THREE.Vector3();
 const _tmp = {};
 
 const COP_OUTFIT = {
+  id: 'police',
   skin: 0xe0ac86, hair: 0x2b1d14, shirt: 0x24509e, pants: 0x151c2e, shoes: 0x111111,
-  hat: 'cap', hatColor: 0x151c2e, style: 'police', build: [1.03, 1.02],
+  hat: 'cap', hatColor: 0x151c2e, style: 'police', backpack: false, build: [1.03, 1.02],
 };
-const SWAT_OUTFIT = {
-  skin: 0xc68a64, hair: 0x111111, shirt: 0x1a1d22, pants: 0x1a1d22, shoes: 0x0a0a0a,
-  hat: 'helmet', hatColor: 0x23272e, style: 'swat', backpack: true, build: [1.08, 1.04],
+const UNITS = {
+  police: { outfit: COP_OUTFIT, weapon: 'pistol', hp: 70, range: 19, delay: 0.9, damage: 7, accuracy: 0.38, speed: 5.2 },
+  swat: { outfit: SWAT_OUTFIT, weapon: 'smg', hp: 130, range: 24, delay: 0.28, damage: 6.5, accuracy: 0.42, speed: 6.2 },
+  army: { outfit: ARMY_OUTFIT, weapon: 'rifle', hp: 160, range: 32, delay: 0.38, damage: 9, accuracy: 0.48, speed: 6.6 },
 };
 
-/** Five-star wanted system, police cars and foot officers. */
+/** Six-star wanted system, pursuit vehicles and foot officers. */
 export class PoliceManager {
   constructor(game) {
     this.game = game;
@@ -60,13 +61,15 @@ export class PoliceManager {
   }
 
   init() {
-    for (let i = 0; i < CAR_POOL; i++) {
-      const v = new Vehicle(this.game, 'police', 0xffffff, 'police');
-      v.pooled = true;
-      v.setActive(false);
-      v.ai = null;
-      this.game.vehicles.list.push(v);
-      this.cars.push(v);
+    // One spare of each type keeps dispatch working when a unit is stolen.
+    for (const type of Object.keys(DISPATCH[MAX_WANTED].fleet)) {
+      const count = Math.max(...DISPATCH.map(tier => tier.fleet[type] || 0));
+      for (let i = 0; i <= count; i++) {
+        const v = this.game.vehicles.create(type, VEHICLE_TYPES[type].colors[0], 'police');
+        v.pooled = true;
+        v.setActive(false);
+        this.cars.push(v);
+      }
     }
     for (let i = 0; i < COP_POOL; i++) {
       const p = new Pedestrian(this.game, 'cop', COP_OUTFIT);
@@ -78,6 +81,9 @@ export class PoliceManager {
 
   reset() {
     this.wanted = 0;
+    this._seeCache.clear();
+    this.seenNow = false;
+    this.spawnT = 0;
     this.sirenDist = -1;
     this.sirenVehicle = null;
     this.evadeT = 0;
@@ -126,16 +132,20 @@ export class PoliceManager {
   }
 
   setWanted(n) {
-    n = clamp(Math.round(n), 0, 5);
+    n = clamp(Math.round(n), 0, MAX_WANTED);
     if (n === this.wanted) return;
     const up = n > this.wanted;
     this.wanted = n;
+    this.spawnT = 0;
     this.evadeT = 0;
     this.arrestT = 0;
     const g = this.game;
     if (up) {
+      this.lastKnown.x = g.player.x;
+      this.lastKnown.z = g.player.z;
       g.audio.wantedUp();
-      g.hud?.toast(`Wanted level ${n} ★`, 'warn', 1800);
+      const response = n === 6 ? ' · Army and tanks deployed' : n === 4 ? ' · SWAT deployed' : n === 5 ? ' · SWAT reinforcements' : '';
+      g.hud?.toast(`Wanted level ${n} ★${response}`, 'warn', 2200);
     } else {
       g.audio.wantedDown();
       if (n === 0) g.hud?.toast('Wanted level cleared — you lost the police', 'good', 2600);
@@ -208,12 +218,12 @@ export class PoliceManager {
       }
       if (!seen) {
         for (const v of this.cars) {
-          if (!v.active || v.wrecked || v.driver !== 'cop') continue;
+          if (!v.active || v.wrecked || v.driver !== 'cop' || !DISPATCH[stars].fleet[v.typeId]) continue;
           if (this.canSee(v, p.x, p.z, 70)) { seen = true; break; }
         }
       }
     }
-    for (const v of this.cars) {
+    for (const v of g.vehicles.list) {
       if (v.active && v.siren && !v.wrecked) {
         const d = Math.sqrt(dist2(v.x, v.z, p.x, p.z));
         if (this.sirenDist < 0 || d < this.sirenDist) {
@@ -238,7 +248,7 @@ export class PoliceManager {
     // --- spawning
     this.spawnT -= dt;
     if (this.spawnT <= 0) {
-      this.spawnT = 1.1;
+      this.spawnT = this.wanted >= 4 ? 0.8 : 1.1;
       this.maintainUnits();
     }
 
@@ -271,61 +281,94 @@ export class PoliceManager {
   maintainUnits() {
     const g = this.game, p = g.player;
     const stars = this.wanted;
-    const wantCars = CARS_BY_STARS[stars];
-    const wantCops = COPS_BY_STARS[stars];
-    let aliveCars = 0, aliveCops = 0;
+    const { fleet, officers, unit } = DISPATCH[stars];
+    const active = { police: 0, swat: 0, tank: 0 };
+    let aliveCops = 0;
     for (const v of [...this.cars]) {
-      if (!v.active) continue;
+      if (!v.active || v.driver === 'player') continue;
       const d2 = dist2(v.x, v.z, p.x, p.z);
-      if (v.driver === 'cop' && !v.wrecked) aliveCars++;
-      // recycle units no longer needed or far away
-      if (stars === 0 || d2 > 260 * 260) {
-        if (v.driver !== 'player' && !this.inView(v.x, v.z) && (stars === 0 ? d2 > 45 * 45 : true)) this._releaseCar(v);
-      } else if (v.wrecked === false && v.driver === 'cop' && d2 > 230 * 230) this._releaseCar(v);
+      const pursuing = v.driver === 'cop' && !v.wrecked;
+      const surplus = pursuing && active[v.typeId] >= (fleet[v.typeId] || 0);
+      if ((d2 > 230 ** 2 || surplus || (!pursuing && d2 > 55 ** 2)) && !this.inView(v.x, v.z)) {
+        this._releaseCar(v);
+      } else if (pursuing) active[v.typeId]++;
     }
     for (const c of this.cops) {
       if (!c.active) continue;
       const d2 = dist2(c.x, c.z, p.x, p.z);
-      if (c.alive) aliveCops++;
       if (!c.alive && c.deadT > 12) c.despawn();
-      else if (stars === 0 && !this.inView(c.x, c.z)) c.despawn();
-      else if (d2 > 190 * 190 && !this.inView(c.x, c.z)) c.despawn();
+      else if ((!stars || d2 > 190 ** 2 || (c.alive && (c.unit !== unit || aliveCops >= officers))) && !this.inView(c.x, c.z)) c.despawn();
+      else if (c.alive) aliveCops++;
     }
-    // count traffic police commandeered cars as units
-    if (stars > 0) {
-      if (aliveCars < Math.ceil(wantCars)) this.spawnCar();
-      if (aliveCops < wantCops) this.spawnCop();
+    for (const [type, count] of Object.entries(fleet)) {
+      if (active[type] < count && this.spawnCar(type)) break;
     }
+    if (aliveCops < officers) this.spawnCop();
   }
 
-  spawnCar() {
+  spawnCar(type = Object.keys(DISPATCH[this.wanted].fleet)[0]) {
     const g = this.game, lay = g.layout, p = g.player;
-    const v = this.cars.find((c) => !c.active);
-    if (!v) return;
-    for (let tries = 0; tries < 20; tries++) {
-      const n = pick(lay.nodes);
+    const v = this.cars.find(c => !c.active && c.typeId === type && !g.traffic.pool.includes(c));
+    if (!v) return false;
+    const nearby = lay.nodes.filter(n => dist2(n.x, n.z, p.x, p.z) < 215 ** 2);
+    for (let tries = 0; nearby.length && tries < 36; tries++) {
+      const n = pick(nearby);
       const d = Math.floor(Math.random() * 4);
       const m = lay.neighbor(n, d);
       if (!m) continue;
+      const a = lay.exitPoint(n, d), b = lay.entryPoint(m, d);
       const t = rand(0.2, 0.8);
-      const x = n.x + (m.x - n.x) * t + (d % 2 ? 3.5 : 0), z = n.z + (m.z - n.z) * t + (d % 2 ? 0 : 3.5);
+      const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
       const d2 = dist2(x, z, p.x, p.z);
       if (d2 < 85 * 85 || d2 > 170 * 170) continue;
       if (this.inView(x, z)) continue;
-      v.setActive(true);
-      v.resetState();
-      v.setKinematic(false);
-      v.driver = 'cop';
-      v.stolen = false;
-      v.place(x, z, Math.atan2(DIRS[(d + 2) % 4][0], DIRS[(d + 2) % 4][1]));
-      v.siren = true;
-      v.body.setLinearDamping(0.05);
-      this.initCarAI(v);
-      return;
+      if (g.vehicles.list.some(o => o.active && dist2(o.x, o.z, x, z) < 8 ** 2)) continue;
+      this.deployVehicle(v, x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
+      return true;
     }
+    const spot = this.bywaySpawn(85, 170, false);
+    if (!spot) return false;
+    this.deployVehicle(v, spot.x, spot.z, spot.yaw);
+    return true;
+  }
+
+  // The coast and outer riverbanks extend beyond the downtown street grid.
+  bywaySpawn(min, max, onFoot) {
+    const g = this.game, p = g.player;
+    const spots = [];
+    for (const road of BYWAYS) {
+      for (let i = 1; i < road.length; i++) {
+        const { x, z } = road[i];
+        const d = dist2(x, z, p.x, p.z);
+        if (d < min * min || d > max * max || this.inView(x, z)) continue;
+        if (g.vehicles.list.some(v => v.active && dist2(v.x, v.z, x, z) < 8 ** 2)) continue;
+        const dx = x - road[i - 1].x, dz = z - road[i - 1].z;
+        const reverse = dx * (p.x - x) + dz * (p.z - z) < 0;
+        const yaw = Math.atan2(dx, dz) + (reverse ? Math.PI : 0);
+        const offset = onFoot ? 5.5 : 2.8;
+        spots.push({ x: x - Math.cos(yaw) * offset, z: z + Math.sin(yaw) * offset, yaw });
+      }
+    }
+    return pick(spots);
+  }
+
+  deployVehicle(v, x, z, yaw) {
+    this._seeCache.delete(v);
+    v.setActive(true);
+    v.resetState();
+    v.setKinematic(false);
+    v.driver = 'cop';
+    v.place(x, z, yaw);
+    v.siren = !!v.type.sirenMount;
+    v.body.setLinearDamping(0.05);
+    this.initCarAI(v);
   }
 
   initCarAI(v) {
+    if (v.turret) {
+      v.turret.rotation.y = 0;
+      v.nextShell = this.game.time + 2;
+    }
     v.ai = { path: null, pi: 0, repathT: 0, stuckT: 0, reverseT: 0, mode: 'chase', idleT: 0, ram: 0 };
   }
 
@@ -356,33 +399,38 @@ export class PoliceManager {
     }
   }
 
-  spawnCop(swat = this.wanted >= 4 && Math.random() < 0.6) {
+  spawnCop() {
     const g = this.game, lay = g.layout, p = g.player;
     const c = this.cops.find((x) => !x.active);
     if (!c) return;
-    for (let tries = 0; tries < 14; tries++) {
-      const ring = pick(lay.rings);
+    const nearby = lay.rings.filter(r => r.x0 < p.x + 110 && r.x1 > p.x - 110 && r.z0 < p.z + 110 && r.z1 > p.z - 110);
+    for (let tries = 0; nearby.length && tries < 30; tries++) {
+      const ring = pick(nearby);
       lay.ringPoint(ring, Math.random() * ring.P, _tmp);
       const d2 = dist2(_tmp.x, _tmp.z, p.x, p.z);
       if (d2 < 48 * 48 || d2 > 110 * 110) continue;
       if (this.inView(_tmp.x, _tmp.z)) continue;
-      this.initCop(c, _tmp.x, _tmp.z, swat);
+      this.initCop(c, _tmp.x, _tmp.z);
       return;
     }
+    const spot = this.bywaySpawn(48, 110, true);
+    if (spot) this.initCop(c, spot.x, spot.z);
   }
 
-  spawnCopAt(x, z) {
+  spawnCopAt(x, z, unit) {
     const c = this.cops.find((q) => !q.active);
     if (!c) return;
-    this.initCop(c, x, z, false);
+    this.initCop(c, x, z, unit);
   }
 
-  initCop(c, x, z, swat) {
-    c.model.setOutfit(swat ? SWAT_OUTFIT : COP_OUTFIT);
-    c.swat = swat;
-    c.maxHealth = swat ? 130 : 70;
+  initCop(c, x, z, unit = DISPATCH[this.wanted].unit) {
+    const spec = UNITS[unit];
+    this._seeCache.delete(c);
+    c.model.setOutfit(spec.outfit);
+    c.unit = unit;
+    c.maxHealth = spec.hp;
     c.spawn(x, z, 0);
-    c.model.setWeapon(swat ? 'smg' : 'pistol');
+    c.model.setWeapon(spec.weapon);
     c.state = 'approach';
     c.fireT = rand(0.4, 1.0);
     c.stuckT = 0;
@@ -404,12 +452,14 @@ export class PoliceManager {
     const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
     const c = v.controls;
 
-    // wanted dropped to zero: just coast to a stop
-    if (this.wanted === 0) {
-      c.throttle = 0; c.brake = 0.7; c.steer = 0; v.siren = false;
+    // Stand down while in view when this vehicle's tier is no longer active.
+    if (!DISPATCH[this.wanted].fleet[v.typeId]) {
+      c.throttle = c.brake = c.steer = 0; c.handbrake = true; v.siren = false;
       return;
     }
-    v.siren = stars >= 2 || this.seenNow;
+    c.handbrake = false;
+    v.siren = !!T.sirenMount && (stars >= 2 || this.seenNow);
+    if (v.turret) g.combat.trackTankTarget(v, tx0, tz0, dt);
 
     // stuck handling (reverse out)
     if (ai.reverseT > 0) {
@@ -427,12 +477,13 @@ export class PoliceManager {
 
     // on-foot player close: stop and deploy officers
     if (!p.inVehicle && dToTarget < 15 && this.seenNow && stars >= 1) {
-      c.throttle = 0; c.brake = 1; c.steer = 0;
+      c.throttle = c.brake = c.steer = 0; c.handbrake = true;
+      ai.stuckT = 0;
       ai.idleT += dt;
-      if (ai.idleT > 0.8 && !ai.deployed && this.activeCops.length < COPS_BY_STARS[stars] + 1) {
+      if (ai.idleT > 0.8 && !ai.deployed && this.activeCops.length < DISPATCH[stars].officers + 1) {
         ai.deployed = true;
-        const sy2 = Math.sin(v.yaw), cy2 = Math.cos(v.yaw);
-        this.spawnCopAt(v.x + cy2 * 1.8, v.z - sy2 * 1.8);
+        const offset = T.size[0] / 2 + 0.85;
+        this.spawnCopAt(v.x + cy * offset, v.z - sy * offset);
       }
       return;
     }
@@ -440,12 +491,14 @@ export class PoliceManager {
 
     // waypoint selection
     let wx = tx0, wz = tz0;
-    const direct = dToTarget < 50 && g.physics.lineOfSight(v.x, 1.0, v.z, tx0, 1.0, tz0);
+    const node = lay.nearestNode(tx0, tz0);
+    const outlying = dist2(node.x, node.z, tx0, tz0) > 60 ** 2;
+    const direct = (dToTarget < 50 || outlying) && g.physics.lineOfSight(v.x, 1.0, v.z, tx0, 1.0, tz0);
     if (!direct) {
       ai.repathT -= dt;
       if (!ai.path || ai.repathT <= 0) {
         ai.repathT = 1.5;
-        ai.path = this.graphPath(lay.nearestNode(v.x, v.z), lay.nearestNode(tx0, tz0));
+        ai.path = this.graphPath(lay.nearestNode(v.x, v.z), node);
         ai.pi = 0;
         // skip nodes behind us
         while (ai.pi < ai.path.length - 1) {
@@ -461,7 +514,7 @@ export class PoliceManager {
 
     const want = Math.atan2(wx - v.x, wz - v.z);
     const diff = angleDiff(v.yaw, want);
-    const maxSp = T.maxSpeed * SPEED_FRAC[stars] * (this.seenNow ? 1 : 0.8);
+    const maxSp = T.maxSpeed * DISPATCH[stars].speed * (this.seenNow ? 1 : 0.8);
     let desired = maxSp * clamp(1 - Math.abs(diff) / 1.9, 0.22, 1);
     if (dToTarget < 12 && p.inVehicle) desired = maxSp;
     c.steer = clamp(-diff * 1.9, -1, 1);
@@ -481,28 +534,31 @@ export class PoliceManager {
     c.cd -= dt;
     c.fireT -= dt;
     const stars = this.wanted;
+    const spec = UNITS[c.unit];
     const dx = p.x - c.x, dz = p.z - c.z;
     const d = Math.hypot(dx, dz);
     const sees = this.canSee(c, p.x, p.z, 55);
-    const wantsToShoot = stars >= 2 || (stars >= 1 && p.alive && g.combat.lastShotT > g.time - 6);
+    const wantsToShoot = (stars >= 2 || (stars >= 1 && g.combat.lastShotT > g.time - 6))
+      && g.layout.waterDepthAt(c.x, c.z) < SWIM_DEPTH;
     c.aimPose = false;
     c.speed = 0;
     if (!p.alive || stars === 0) {
       c.state = 'idle';
-    } else if (sees && d < (c.swat ? 24 : 19) && wantsToShoot) {
+    } else if (sees && d < spec.range && wantsToShoot) {
       // stand and shoot
       c.state = 'shoot';
       c.faceTo(p.x, p.z, 12, dt);
       c.aimPose = true;
       if (c.fireT <= 0) {
-        const burst = c.swat ? 0.28 : 0.9;
-        c.fireT = burst + rand(0, 0.4);
-        const w = c.swat ? { dmg: 5, acc: 0.42 } : { dmg: 7, acc: 0.38 };
+        c.fireT = spec.delay + rand(0, 0.4);
         const moving = p.inVehicle ? Math.abs(p.inVehicle.speed) > 8 : p.speedNow > 3;
-        const hit = Math.random() < w.acc * (moving ? 0.5 : 1) * clamp(1.1 - d / 30, 0.3, 1);
+        const hit = Math.random() < spec.accuracy * (moving ? 0.5 : 1) * clamp(1.1 - d / 30, 0.3, 1);
         g.combat.addTracer(c.x + Math.sin(c.yaw) * 0.6, 1.4, c.z + Math.cos(c.yaw) * 0.6, p.x + (hit ? 0 : rand(-1.5, 1.5)), 1.1, p.z + (hit ? 0 : rand(-1.5, 1.5)));
-        g.audio.gunshot(c.swat ? 'smg' : 'pistol', g.camera.position.distanceTo(c.model.group.position), c.model.group.position);
-        if (hit) p.takeDamage(w.dmg * (stars >= 4 ? 1.3 : 1), 'cop', c.x, c.z);
+        g.audio.gunshot(spec.weapon, g.camera.position.distanceTo(c.model.group.position), c.model.group.position);
+        if (hit) {
+          if (p.inVehicle?.typeId === 'tank' || p.inVehicle?.typeId === 'swat') p.inVehicle.damage(spec.damage * 0.5, 'cop');
+          else p.takeDamage(spec.damage, 'cop', c.x, c.z);
+        }
       }
     } else {
       // approach target (player if seen else last known)
@@ -512,7 +568,7 @@ export class PoliceManager {
       const tdx = tx - c.x, tdz = tz - c.z;
       const td = Math.hypot(tdx, tdz);
       if (td > 1.2) {
-        const sp = (stars >= 4 ? 6.2 : 5.2) * (sees ? 1 : 0.8);
+        const sp = spec.speed * (sees ? 1 : 0.8);
         let hx = tdx / td, hz = tdz / td;
         const lay = g.layout;
         if (c.detour > 0) {
@@ -546,5 +602,3 @@ export class PoliceManager {
 
   dispose() {}
 }
-export const _w = wrapAngle;
-export const _rs = RAY_STATIC;

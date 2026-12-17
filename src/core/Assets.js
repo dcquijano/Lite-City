@@ -933,7 +933,7 @@ export class Assets {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec3 wTmp = (modelMatrix * vec4(transformed, 1.0)).xyz;
           vShoreDistance = coastDepth;
-          float wDepth = clamp(vShoreDistance / 14.0, 0.0, 1.0);
+          float wDepth = clamp(vShoreDistance / 8.0, 0.0, 1.0) * smoothstep(0.025, 0.09, wTmp.y);
           transformed.y += (sin(wTmp.x * 0.11 + uTime * 1.45) * cos(wTmp.z * 0.09 + uTime * 1.1) * 0.065) * wDepth;`)
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWatWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
@@ -948,16 +948,16 @@ export class Assets {
           #endif`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float wDist = max(0.0, vShoreDistance);
-          float depthF = smoothstep(0.0, 42.0, wDist);
-          vec3 shallowCol = vec3(0.05, 0.32, 0.40);
-          vec3 deepCol = vec3(0.014, 0.085, 0.19);
+          float depthF = smoothstep(0.0, 8.0, wDist);
+          vec3 shallowCol = vec3(0.055, 0.42, 0.43);
+          vec3 deepCol = mix(vec3(0.012, 0.085, 0.18), vec3(0.004, 0.023, 0.072), smoothstep(8.0, 28.0, wDist));
           vec3 baseWater = mix(shallowCol, deepCol, depthF);
           float fres = pow(1.0 - max(dot(normalize(vViewPosition), normalize(vNormal)), 0.0), 3.2);
           baseWater = mix(baseWater, uSkyCol * 0.52, fres * 0.38);
-          float waveLap = sin(wDist * 1.9 - uTime * 2.5 + sin(vWatWPos.x * 0.16) * 2.0);
-          float shoreFoam = (1.0 - smoothstep(0.0, 3.8, wDist)) * smoothstep(0.15, 0.78, waveLap + (1.0 - wDist * 0.22));
+          float waveLap = sin(wDist * 7.5 - uTime * 2.5 + sin(vWatWPos.x * 0.16) * 2.0);
+          float shoreFoam = (1.0 - smoothstep(0.0, 0.95, wDist)) * smoothstep(0.15, 0.78, waveLap + (1.0 - wDist));
           diffuseColor.rgb = mix(baseWater, vec3(0.88, 0.93, 0.96), clamp(shoreFoam, 0.0, 0.92));
-          diffuseColor.a = mix(0.45, 0.94, smoothstep(0.0, 4.5, wDist));`);
+          diffuseColor.a = mix(0.44, 0.99, smoothstep(0.0, 2.8, wDist));`);
     });
 
     // ---- Power line material ----

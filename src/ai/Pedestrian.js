@@ -1,4 +1,5 @@
 import { inBounds } from '../world/CityLayout.js';
+import { SWIM_DEPTH } from '../world/Waterways.js';
 import { CharacterModel, SKIN_TONES, NPC_VARIANTS } from '../player/CharacterModel.js';
 import { angleDiff, dampAngle, pick, rand } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
@@ -97,6 +98,7 @@ export class Pedestrian {
   /** Move with simple building collision (axis separated sliding). */
   move(dx, dz) {
     const lay = this.game.layout;
+    if (lay.waterDepthAt(this.x,this.z) >= SWIM_DEPTH) { dx *= .5; dz *= .5; }
     const r = this.radius;
     const nx = this.x + dx;
     if (!lay.insideBuilding(nx, this.z, r) && inBounds(nx, this.z, 3)) this.x = nx;
@@ -139,7 +141,7 @@ export class Pedestrian {
     m.group.visible = vis;
     if (!vis) return;
     if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
-    m.group.position.set(this.x, this.game.layout.groundY(this.x, this.z), this.z);
+    m.group.position.set(this.x, this.game.layout.characterY(this.x, this.z), this.z);
     m.group.rotation.y = this.yaw;
     if (this.alive && this.speed > 0.4 && d2 < 15 ** 2 && this.game.audio.ok) {
       this.stepDistance += this.speed * dt;
@@ -169,6 +171,7 @@ export class Pedestrian {
       }
     }
     const state = this.animationState;
+    state.swim = m.group.position.y <= -SWIM_DEPTH;
     state.speed = this.speed;
     state.aim = this.aimPose;
     state.attack = this.attackAnim;

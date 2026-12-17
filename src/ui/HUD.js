@@ -3,6 +3,7 @@ import { fmtMoney, fmtTime, clamp } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
 import { Minimap } from './Minimap.js';
 import { uiIcon, weaponIcon } from './icons.js';
+import { DISPATCH, MAX_WANTED } from '../police/Dispatch.js';
 
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
@@ -33,7 +34,7 @@ export class HUD {
       lowHealth: $('hud-lowhp'), dirDamage: $('hud-dir-dmg'), subtitle: $('hud-subtitle'),
       cross: $('crosshair'), hit: $('hitmarker'), wp: $('hud-waypoint'), hint: $('hud-pickup-hint'),
     };
-    this.el.stars.innerHTML = ('<i>' + uiIcon('star') + '</i>').repeat(5);
+    this.el.stars.innerHTML = ('<i>' + uiIcon('star') + '</i>').repeat(MAX_WANTED);
     this.root.querySelector('.bar-ico.hp').innerHTML = uiIcon('heart');
     this.root.querySelector('.bar-ico.armor').innerHTML = uiIcon('shield');
     this.root.querySelector('.bar-ico.stamina').innerHTML = uiIcon('bolt');
@@ -157,8 +158,11 @@ export class HUD {
   setWanted(n, pursuing, cooldownFraction = 0) {
     if (n !== this._stars) {
       this._stars = n;
-      for (let i = 0; i < 5; i++) this.el.stars.children[i].classList.toggle('on', i < n);
-      this.el.stars.setAttribute('aria-label', `Wanted level ${n}`);
+      const unit = DISPATCH[n].unit;
+      const label = unit === 'police' ? '' : unit.toUpperCase();
+      for (let i = 0; i < MAX_WANTED; i++) this.el.stars.children[i].classList.toggle('on', i < n);
+      this.el.stars.dataset.unit = label;
+      this.el.stars.setAttribute('aria-label', `Wanted level ${n} of ${MAX_WANTED} ${label}`.trim());
     }
     this.el.stars.classList.toggle('chase', !!pursuing && n > 0);
     this.el.stars.classList.toggle('cooldown', !pursuing && n > 0);
@@ -201,6 +205,29 @@ export class HUD {
   updateWeapon() {
     const g = this.game;
     if (!g.combat) return;
+    if (g.player.swimming) {
+      if (this._weaponKey !== 'depth') {
+        this._weaponKey = 'depth';
+        this.el.wIcon.innerHTML = uiIcon('water');
+        this.el.wName.textContent = 'Water depth';
+        this.el.wAmmo.classList.remove('empty');
+        this._depth = null;
+      }
+      const depth = Math.round(g.player.waterDepth * 10);
+      if (depth !== this._depth) {
+        this._depth = depth;
+        this.el.wAmmo.textContent = (depth / 10).toFixed(1) + ' m';
+      }
+      return;
+    }
+    if (g.player.inVehicle?.turret) {
+      this._weaponKey = 'cannon';
+      this.el.wIcon.innerHTML = weaponIcon('cannon');
+      this.el.wName.textContent = 'Tank cannon';
+      this.el.wAmmo.classList.remove('empty');
+      this.el.wAmmo.textContent = '∞';
+      return;
+    }
     const w = g.combat.currentWeapon, st = g.combat.state;
     const key = `${w.id}:${st?.mag}:${st?.reserve}`;
     if (key === this._weaponKey) return;
@@ -224,7 +251,9 @@ export class HUD {
       e.innerHTML = html || '';
       e.classList.toggle('hidden', !html);
     }
-    const hasAnchor = !!html && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z);
+    // Keep the cannon sight clear, including when parked near an interaction.
+    const hasAnchor = !!html && !this.game.player.inVehicle?.turret &&
+      Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z);
     if (hasAnchor) this._promptProjection.set(x, y, z).project(this.game.camera);
     const projected = this._promptProjection;
     const visible = hasAnchor && projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < 0.65 && Math.abs(projected.y) < 0.78;
@@ -308,15 +337,19 @@ export class HUD {
 
     // crosshair
     const w = g.combat.currentWeapon;
-    const showCross = !v && p.alive && w.type === 'ranged' && g.state === 'playing' && !g.ui.modalOpen;
+    const cannon = !!v?.turret;
+    const showCross = (cannon || (!v && !p.swimming && w.type === 'ranged')) && p.alive && g.state === 'playing' && !g.ui.modalOpen;
     e.cross.classList.toggle('on', showCross);
     e.cross.classList.toggle('aim', p.aiming);
     if (showCross) {
-      const gap = Math.round((p.aiming ? 3 : 6) + w.spread * 80 + Math.min(8, p.speedNow * 1.2) + (p.grounded ? 0 : 5));
+      const gap = cannon ? Math.round(5 + 12 * (1 - g.combat.cannonCharge))
+        : Math.round((p.aiming ? 3 : 6) + w.spread * 80 + Math.min(8, p.speedNow * 1.2) + (p.grounded ? 0 : 5));
       if (gap !== this._gap) { this._gap = gap; e.cross.style.setProperty('--cross-gap', `${gap}px`); }
     }
-    e.reload.classList.toggle('hidden', !g.combat.reloading);
-    if (g.combat.reloading) this._reloadFill.style.width = `${clamp(1 - g.combat.reloadT / w.reload, 0, 1) * 100}%`;
+    if (p.swimming || this._weaponKey === 'depth') this.updateWeapon();
+    const loading = cannon ? g.combat.cannonCharge < 1 : !p.swimming && g.combat.reloading;
+    e.reload.classList.toggle('hidden', !loading);
+    if (loading) this._reloadFill.style.width = `${(cannon ? g.combat.cannonCharge : clamp(1 - g.combat.reloadT / w.reload, 0, 1)) * 100}%`;
 
     if (this._damageDirectionTime > 0) {
       this._damageDirectionTime -= dt;

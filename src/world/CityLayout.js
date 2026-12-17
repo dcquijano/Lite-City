@@ -1,4 +1,4 @@
-import { insideChannel } from './Waterways.js';
+import { bedDepth, insideChannel, SWIM_DEPTH } from './Waterways.js';
 import { COAST_STOPS } from './Transit.js';
 import { onByway, shoreAt } from './CoastRoad.js';
 import { makeRng, clamp } from '../utils/math.js';
@@ -755,7 +755,30 @@ export class CityLayout {
 
   // ---- queries -------------------------------------------------------------
   inWater(x, z) {
-    return this.surfaceAt(x,z)==='water';
+    return this.waterDepthAt(x,z)>0;
+  }
+
+  // Water beneath a bridge, pier or the lighthouse causeway is inaccessible.
+  waterDepthAt(x,z) {
+    if (z<224 && Math.abs(x)<430) return 0;
+    const depth=bedDepth(x,z);
+    if (!depth || onByway(x,z) || (z>=217 && z<=224)) return 0;
+    return this.deckY(x,z) ? 0 : depth;
+  }
+
+  deckY(x,z) {
+    const p = this.beach?.pier;
+    if (p && Math.abs(x-p.x)<=p.w/2 && z>=p.z0 && z<=p.z1) return p.y;
+    const mp = this.beach?.marinaPier;
+    if (mp && Math.abs(x-mp.x)<=mp.w/2 && z>=mp.z0 && z<=mp.z1) return mp.y;
+    const lh = this.beach?.lighthouse;
+    if (lh && Math.abs(x-lh.x)<=4.25 && z>=SHORE_Z-4 && z<=lh.z+4) return .6;
+    return 0;
+  }
+
+  // NPCs move in the horizontal plane and float once they lose their footing.
+  characterY(x,z) {
+    return Math.max(-SWIM_DEPTH,this.groundY(x,z));
   }
 
   onDriveway(block, x, z) {
@@ -765,12 +788,8 @@ export class CityLayout {
 
   /** Ground material for footsteps, dust, splashes and grip. */
   surfaceAt(x, z) {
-    const p = this.beach?.pier;
-    if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return 'wood';
-    const mp = this.beach?.marinaPier;
-    if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return 'wood';
-    if (z > shoreAt(x)) return 'water';
-    if (insideChannel(x,z) && !onByway(x,z) && !(z>=217 && z<=224)) return 'water';
+    if (this.deckY(x,z)) return x>175 ? 'concrete' : 'wood';
+    if (this.inWater(x,z)) return 'water';
     if (x>=-371 && x<=-346 && z>=235 && z<=253) return 'wood';
     if (z >= 217 && z <= 224) return 'wood';
     if (z > 224) return (x >= 225 && x <= 420) || (x >= -276 && x <= -250 && z <= 261) ? 'concrete' : 'sand';
@@ -784,10 +803,10 @@ export class CityLayout {
 
   /** Visual surface Y at (x,z): accounts for curbs, drive-in lots, boardwalk, and piers. */
   groundY(x, z) {
-    const p = this.beach?.pier;
-    if (p && Math.abs(x - p.x) <= p.w / 2 && z >= p.z0 && z <= p.z1) return p.y;
-    const mp = this.beach?.marinaPier;
-    if (mp && Math.abs(x - mp.x) <= mp.w / 2 && z >= mp.z0 && z <= mp.z1) return mp.y;
+    const deck=this.deckY(x,z);
+    if (deck) return deck;
+    const depth=this.waterDepthAt(x,z);
+    if (depth) return -depth;
     if (x>=-371 && x<=-346 && z>=235 && z<=253) return 0.073;
     if (z >= 217 && z <= 224) return 0.1;
     const b = this.blockAt(x, z);

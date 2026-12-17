@@ -3,6 +3,10 @@ const wWrap = (body) => `<svg viewBox="0 0 120 48" xmlns="http://www.w3.org/2000
 const iWrap = (body, vb = '0 0 24 24') => `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const WEAPON_SVG = {
+  cannon: wWrap(
+    '<path d="M7 26h13l9-13h12V8h14v5h6l7 4h35v-2h11v9h-11v-2H69l-3 4h16l9 7H5z"/>' +
+    '<path d="M9 35h78L76 44H20z"/><path d="M23 39h51" stroke="#000" stroke-opacity=".35" stroke-width="3"/>',
+  ),
   fist: wWrap(
     '<path d="M30 30c0-8 2-14 8-16 2-5 8-6 11-3 3-3 9-3 12 1 4-2 9 0 10 5 6 1 9 6 8 13l-2 9c-1 4-4 6-8 6H42c-8 0-12-6-12-15z"/>' +
     '<path d="M44 14v10M56 12v11M68 14v10" stroke="#000" stroke-opacity=".35" stroke-width="1.6" fill="none"/>',
@@ -23,6 +27,8 @@ export const WEAPON_SVG = {
 };
 
 export const UI_SVG = {
+  water: '<svg viewBox="0 0 108 42" fill="none" stroke="#81e2fa" stroke-width="3.5" stroke-linecap="round" aria-hidden="true">' +
+    '<path d="M46 10q6 6 12 0t12 0 12 0 12 0 12 0M46 21q6 6 12 0t12 0 12 0 12 0 12 0M46 32q6 6 12 0t12 0 12 0 12 0 12 0"/></svg>',
   play: iWrap('<path d="M6 4.8a1 1 0 0 1 1.5-.9l12 7.2a1 1 0 0 1 0 1.8l-12 7.2a1 1 0 0 1-1.5-.9Z" fill="currentColor"/>'),
   resume: iWrap('<path d="M4 5v5h5"/><path d="M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2"/>'),
   credits: iWrap('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.25"/>'),

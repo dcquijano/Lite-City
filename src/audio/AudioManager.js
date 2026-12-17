@@ -335,6 +335,9 @@ export class AudioManager {
     if (kind === 'shotgun') {
       this._noise(0.35, { type: 'lowpass', f0: 4500, f1: 200, gain: 0.8 * a, dest });
       this._tone(95, 0.25, { type: 'sine', gain: 0.6 * a, f1: 35, dest });
+    } else if (kind === 'rifle') {
+      this._noise(0.17, { type: 'bandpass', f0: 4500, f1: 650, q: 0.85, gain: 0.64 * a, dest });
+      this._tone(180, 0.14, { type: 'sine', gain: 0.46 * a, f1: 42, dest });
     } else if (kind === 'smg') {
       this._noise(0.12, { type: 'bandpass', f0: 3200, f1: 800, q: 0.7, gain: 0.45 * a, dest });
       this._tone(150, 0.08, { type: 'sine', gain: 0.3 * a, f1: 60, dest });

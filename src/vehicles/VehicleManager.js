@@ -5,6 +5,7 @@ import { VEHICLE_TYPES } from './VehicleTypes.js';
 import { clamp, damp, pick, rand } from '../utils/math.js';
 import { Emitter } from '../core/Emitter.js';
 import { settings } from '../core/Settings.js';
+import { bindingLabel } from '../core/Input.js';
 
 /** Owns every vehicle in the world and the player's enter/exit/driving logic. */
 export class VehicleManager extends Emitter {
@@ -58,8 +59,9 @@ export class VehicleManager extends Emitter {
       }
     }
     if (S.police) {
-      for (const s of S.police.slots) {
-        const v = this.create('police', 0xffffff, 'parked');
+      const fleet = ['swat', 'police', 'police', 'tank'];
+      for (const [i, s] of S.police.slots.entries()) {
+        const v = this.create(fleet[i] ?? 'police', null, 'parked');
         v.place(s.x, s.z, s.yaw);
         v.body.sleep();
       }
@@ -151,6 +153,12 @@ export class VehicleManager extends Emitter {
     v.aiData = null;
     this.steerIn = 0;
     p.enterVehicle(v);
+    if (v.turret) {
+      g.hud.updateWeapon();
+      g.hud.hint(`Look to aim · ${g.input.touch ? 'Tap FIRE' : bindingLabel('attack')} for cannon`, 3500);
+    } else if (v.type.sirenMount) {
+      g.hud.hint(`${g.input.touch ? 'HORN' : bindingLabel('horn')} toggles the siren`, 2500);
+    }
     g.cam.snap = true;
     g.audio.doorClose();
     g.audio.startEngine(v.typeId, v.type.engine);
@@ -251,9 +259,10 @@ export class VehicleManager extends Emitter {
       const rate = target === 0 ? 7 : 5.5;
       this.steerIn = damp(this.steerIn, target * lim, rate, dt);
       c.steer = this.steerIn;
-      // horn
-      if (inp.isActionDown('horn')) {
-        if (!this.hornOn) { this.hornOn = true; g.audio.hornStart(pv.typeId === 'police' ? 1.2 : pv.typeId === 'motorcycle' ? 1.6 : 1); }
+      // Emergency vehicles toggle the lightbar and siren with the horn button.
+      if (pv.type.sirenMount && inp.wasActionPressed('horn')) pv.siren = !pv.siren;
+      if (!pv.type.sirenMount && inp.isActionDown('horn')) {
+        if (!this.hornOn) { this.hornOn = true; g.audio.hornStart(pv.typeId === 'motorcycle' ? 1.6 : 1); }
         g.police.onPlayerHonk?.(pv);
       } else if (this.hornOn) {
         this.hornOn = false;
@@ -289,7 +298,7 @@ export class VehicleManager extends Emitter {
       const sy = Math.sin(pv.yaw), cy = Math.cos(pv.yaw);
       const halfL = pv.type.size[1] * 0.48;
       const offX = pv.typeId === 'motorcycle' ? 0 : pv.type.size[0] * 0.34;
-      const gy = g.layout.groundY(pv.x, pv.z) + 0.72;
+      const gy = g.layout.groundY(pv.x, pv.z) + (pv.type.headlightHeight ?? 0.72);
       for (let i = 0; i < 2; i++) {
         const sp = this.headSpots[i];
         if (pv.typeId === 'motorcycle' && i === 1) { sp.intensity = 0; continue; }
@@ -307,7 +316,9 @@ export class VehicleManager extends Emitter {
     if (allowReal && nearestSiren) {
       const ph = Math.floor(g.time * 7.5) % 2;
       this.sirenLight.color.setHex(ph === 0 ? 0xff2424 : 0x2468ff);
-      this.sirenLight.position.set(nearestSiren.x, g.layout.groundY(nearestSiren.x, nearestSiren.z) + 2.45, nearestSiren.z);
+      const [height, offset] = nearestSiren.type.sirenMount;
+      this.sirenLight.position.set(nearestSiren.x + Math.sin(nearestSiren.yaw) * offset,
+        nearestSiren.group.position.y + height + 0.79, nearestSiren.z + Math.cos(nearestSiren.yaw) * offset);
       this.sirenLight.intensity = 9;
     } else {
       this.sirenLight.intensity = 0;

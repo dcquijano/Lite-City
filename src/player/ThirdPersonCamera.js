@@ -85,9 +85,9 @@ export class ThirdPersonCamera {
       const speedFrac = clamp(sp / T.maxSpeed, 0, 1);
       const gy = g.layout.groundY(v.x, v.z);
       tx = v.x;
-      ty = gy + (v.typeId === 'bus' ? 2.7 : v.typeId === 'summit' ? 1.64 : v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3);
+      ty = gy + (T.cameraHeight ?? (v.typeId === 'bus' ? 2.7 : v.typeId === 'summit' ? 1.64 : v.typeId === 'pickup' ? 1.55 : v.typeId === 'sports' ? 1.12 : 1.3));
       tz = v.z;
-      const freeLook = this.idleT < 1.1;
+      const freeLook = !!v.turret || this.idleT < 1.1;
       if (v.speed < -3.5) this.reverseView = true;
       else if (v.speed > 1.0 || this.snap) this.reverseView = false;
       const heading = v.yaw + (this.reverseView ? Math.PI : 0);
@@ -97,13 +97,13 @@ export class ThirdPersonCamera {
       this.lookAhead = damp(this.snap ? 0 : this.lookAhead, freeLook ? 0 : speedFrac * 1.75, 5, dt);
       tx += Math.sin(heading) * this.lookAhead;
       tz += Math.cos(heading) * this.lookAhead;
-      dist = (v.typeId === 'bus' ? 7.1 : 4.5) + T.size[1] * 0.35 + this.lookAhead + speedFrac * 1.1 + this.impactKick * 0.65;
+      dist = (v.typeId === 'bus' ? 7.1 : T.cameraHeight ? 6 : 4.5) + T.size[1] * 0.35 + this.lookAhead + speedFrac * 1.1 + this.impactKick * 0.65;
       fovT = baseFov - 4 + speedFrac * 15 + this.impactKick * 5;
       const surf = g.layout.surfaceAt(v.x, v.z);
       speedVib = speedFrac ** 2 * 0.012 + ((surf === 'sand' || surf === 'grass') ? speedFrac * 0.036 : 0);
       if (this.snap) {
         this.yaw = heading;
-        this.pitch = 0.155;
+        this.pitch = v.turret ? 0.055 : 0.155;
       } else if (!freeLook) {
         this.yaw = dampAngle(this.yaw, heading + lead, sp > 1.5 ? 3.8 + speedFrac * 1.6 : 0.8, dt);
         this.pitch = damp(this.pitch, 0.15 + speedFrac * 0.035, 2.5, dt);
@@ -113,6 +113,11 @@ export class ThirdPersonCamera {
       const aim = p.aiming;
       tx = p.x;
       ty = p.y + p.sidewalkY + (p.crouch ? 1.15 : 1.58);
+      if (p.waterDepth) {
+        // Keep the spring arm above the waves while looking toward shore.
+        ty = Math.max(ty, .66);
+        this.pitch = Math.max(this.pitch, -.04);
+      }
       tz = p.z;
       dist = aim ? 2.45 : p.sprinting ? 4.65 : 4.05;
       shoulder = aim ? 0.68 : 0.16;

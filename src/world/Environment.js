@@ -414,7 +414,8 @@ export class Environment {
       this.splashNext = (this.splashNext + 1) % limit;
       sp.x = sx;
       sp.z = sz;
-      sp.y = lay.groundY(sx, sz) + 0.03;
+      const ground = lay.groundY(sx, sz);
+      sp.y = (ground < 0 ? 0.09 : ground) + 0.03;
       sp.maxLife = 0.18 + Math.random() * 0.12;
       sp.life = sp.maxLife;
     }

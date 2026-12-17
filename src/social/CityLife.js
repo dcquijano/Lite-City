@@ -1,6 +1,7 @@
 import { CharacterModel } from '../player/CharacterModel.js';
 import { bindingLabel } from '../core/Input.js';
 import { BAR, CLUB, PIER } from '../world/BeachClub.js';
+import { SWIM_DEPTH } from '../world/Waterways.js';
 import { DEPOT } from '../world/Transit.js';
 import { clamp, dampAngle } from '../utils/math.js';
 
@@ -221,11 +222,11 @@ export class CityLife {
     const snap=changed || d>12;
     const t=snap?1:Math.min(1,dt*4.8);
     const u=pos.x+(x-pos.x)*t,w=pos.z+(z-pos.z)*t;
-    if(!g.layout.insideBuilding(u,w,.3))pos.set(u,g.layout.groundY(u,w),w);
-    else pos.set(x,g.layout.groundY(x,z),z);
+    if(!g.layout.insideBuilding(u,w,.3))pos.set(u,g.layout.characterY(u,w),w);
+    else pos.set(x,g.layout.characterY(x,z),z);
     const moving=!snap && d>.19;
     const yaw=moving?Math.atan2(x-pos.x,z-pos.z):Math.atan2(p.x-pos.x,p.z-pos.z);
     group.rotation.y=snap?yaw:dampAngle(group.rotation.y,yaw,8,dt);
-    model.update(dt,{speed:moving?d*4:0,dance:this.dancing?2:0});
+    model.update(dt,{speed:moving?d*4:0,dance:this.dancing?2:0,swim:pos.y<=-SWIM_DEPTH});
   }
 }

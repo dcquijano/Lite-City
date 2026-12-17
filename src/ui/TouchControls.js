@@ -37,6 +37,7 @@ const PAD = [
   { mode: 'veh', label: 'USE', action: 'interact', size: 56, r: 88, b: 112, hint: true },
   { mode: 'veh', label: 'HORN', action: 'horn', size: 48, r: 156, b: 108, small: true },
   { mode: 'veh', label: 'RADIO', action: 'radio', size: 48, r: 18, b: 194, small: true },
+  { mode: 'veh', label: 'FIRE', action: 'attack', size: 62, r: 80, b: 178, cls: 'primary cannon' },
 ];
 
 const TOP = [
@@ -92,6 +93,7 @@ export class TouchControls {
     for (const def of PAD) {
       const el = this.makeButton(def, 'touch-btn' + (def.cls ? ` ${def.cls}` : '') + (def.small ? ' small' : ''));
       el.dataset.mode = def.mode;
+      if (def.mode === 'veh' && def.action === 'attack') this.cannon = el;
       el.style.width = el.style.height = `${def.size}px`;
       el.style.right = `calc(${def.r}px + env(safe-area-inset-right, 0px))`;
       el.style.bottom = `calc(${def.b}px + env(safe-area-inset-bottom, 0px))`;
@@ -241,6 +243,9 @@ export class TouchControls {
 
   /** Called every frame: shown only while playing with no menu open. */
   sync(active, inVehicle) {
+    const cannon = !!this.game.player?.inVehicle?.turret;
+    if (!cannon) this.cannon.releaseNow();
+    this.cannon.classList.toggle('hidden', !cannon);
     const mode = inVehicle ? 'veh' : 'foot';
     if (mode !== this.mode) {
       this.releaseAll();

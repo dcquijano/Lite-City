@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
 import { integrateDrive } from './RoadDynamics.js';
+import { SWIM_DEPTH } from '../world/Waterways.js';
 import { clamp, damp } from '../utils/math.js';
 import { G_PROP, G_VEHICLE, RAPIER } from '../physics/PhysicsWorld.js';
 import { settings } from '../core/Settings.js';
@@ -98,6 +99,17 @@ export class Vehicle {
     this.bodyMesh.castShadow = true;
     this.bodyMesh.receiveShadow = true;
     this.tilt.add(this.bodyMesh);
+    if (this.model.turret) {
+      this.turret = new THREE.Mesh(this.model.turret, this.bodyMat);
+      this.turret.castShadow = this.turret.receiveShadow = true;
+      this.tilt.add(this.turret);
+    }
+    if (this.model.tracks) {
+      // The belts stay on the road as the hull rocks above them.
+      const tracks = new THREE.Mesh(this.model.tracks, M.vertex);
+      tracks.castShadow = tracks.receiveShadow = true;
+      this.group.add(tracks);
+    }
 
     // Separate reflective cabin glass (swaps to cracked texture on damage)
     if (this.model.glass) {
@@ -139,22 +151,26 @@ export class Vehicle {
     this.wheels = [];
     const w = T.wheel;
     const wg = wheelGeometry(typeId);
-    const wpos = w.single ? [[0, w.zf, true], [0, w.zr, false]] : [[w.x, w.zf, true], [-w.x, w.zf, true], [w.x, w.zr, false], [-w.x, w.zr, false]];
-    for (const [px, pz, front] of wpos) {
-      const pivot = new THREE.Group();
-      pivot.position.set(px, w.r, pz);
-      const m = new THREE.Mesh(wg, M.vertex);
-      m.castShadow = true;
-      pivot.add(m);
-      (typeId === 'motorcycle' ? this.tilt : this.group).add(pivot);
-      this.wheels.push({ pivot, mesh: m, front, px, pz });
+    const axles = w.axles ?? 2;
+    for (let i = 0; i < axles; i++) {
+      const pz = w.zf + (w.zr - w.zf) * i / (axles - 1);
+      for (const px of w.single ? [0] : [w.x, -w.x]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(px, w.r + (w.lift ?? 0), pz);
+        const m = new THREE.Mesh(wg, M.vertex);
+        m.castShadow = true;
+        pivot.add(m);
+        (typeId === 'motorcycle' ? this.tilt : this.group).add(pivot);
+        this.wheels.push({ pivot, mesh: m, front: i === 0, rear: i === axles - 1, px, pz });
+      }
     }
 
-    if (typeId === 'police') {
+    if (T.sirenMount) {
+      const [height, z] = T.sirenMount;
       this.sirenR = new THREE.Mesh(sirenGeo, sh.red);
       this.sirenB = new THREE.Mesh(sirenGeo, sh.blue);
-      this.sirenR.position.set(0.32, 1.66, -0.15);
-      this.sirenB.position.set(-0.32, 1.66, -0.15);
+      this.sirenR.position.set(0.32, height, z);
+      this.sirenB.position.set(-0.32, height, z);
       this.tilt.add(this.sirenR, this.sirenB);
       this.sirenR.visible = this.sirenB.visible = false;
     }
@@ -179,7 +195,7 @@ export class Vehicle {
     // Subtle volumetric forward headlight cones at night / rain / fog (Medium & High)
     const coneGeo = typeId === 'motorcycle' ? game.assets.geo.bikeCone : game.assets.geo.headCone;
     this.headCone = new THREE.Mesh(coneGeo, M.headCone);
-    this.headCone.position.set(0, typeId === 'pickup' ? 0.82 : typeId === 'motorcycle' ? 0.80 : 0.62, T.size[1] * 0.51);
+    this.headCone.position.set(0, T.headlightHeight ?? (typeId === 'pickup' ? 0.82 : typeId === 'motorcycle' ? 0.80 : 0.62), T.size[1] * 0.51);
     this.headCone.visible = false;
     this.headCone.renderOrder = 3;
     this.tilt.add(this.headCone);
@@ -244,6 +260,7 @@ export class Vehicle {
   resetState() {
     this.health = this.maxHealth;
     this.wrecked = false;
+    this.flooded = false;
     this.wreckTimer = 0;
     this.burnT = 0;
     this.stolen = false;
@@ -251,6 +268,7 @@ export class Vehicle {
     this.controls.handbrake = false;
     this.braking = false;
     this.yawRate = this.prevSpeed = this.steerVis = this.pitchVis = this.lean = 0;
+    if (this.turret) this.turret.rotation.y = 0;
     this._clearDents();
     this.applyDamageTint();
   }
@@ -270,6 +288,7 @@ export class Vehicle {
     this.bodyMat = this.game.assets.makeBodyMaterial(high);
     this.game.shadowRig?.registerMaterial(this.bodyMat);
     this.bodyMesh.material = this.bodyMat;
+    if (this.turret) this.turret.material = this.bodyMat;
     previous.dispose();
     this.applyDamageTint();
   }
@@ -291,7 +310,7 @@ export class Vehicle {
 
   /** Crumple local body vertices inward near an impact point (only clones geo when damaged). */
   applyDent(lx, lz, strength) {
-    if (this.typeId === 'motorcycle') return;
+    if (this.typeId === 'motorcycle' || this.type.tracked) return;
     if (!this._dentGeo) {
       this._dentGeo = this.model.body.clone();
       this.bodyMesh.geometry = this._dentGeo;
@@ -393,8 +412,30 @@ export class Vehicle {
   }
 
   // ---- physics ------------------------------------------------------------------
+  flood() {
+    const g = this.game;
+    this.flooded = this.wrecked = true;
+    this.wreckTimer = 15;
+    this.lightsOn = this.siren = false;
+    this.health = 0;
+    if (this.owned) { this.owned.health = 0; this.owned.destroyed = true; }
+    this.body.setEnabled(false); // The planar car collider would block swimmers.
+    g.fx.waterSplash(this.x, .12, this.z, 2);
+    if (this.driver === 'player') {
+      g.vehicles.ejectPlayer(this, false);
+      g.hud?.toast('Engine flooded · Swim back to shore', 'warn', 2400);
+    }
+    this.driver = null;
+    this.speed = this.latSpeed = this.vx = this.vz = 0;
+    g.events.emit('vehicleWrecked', this, 'water');
+  }
+
   prePhysics(dt) {
-    if (!this.active || this.kinematic) return;
+    if (!this.active || this.kinematic || this.flooded) return;
+    if (!this.wrecked && this.game.layout.waterDepthAt(this.x,this.z) >= SWIM_DEPTH) {
+      this.flood();
+      return;
+    }
     const b = this.body;
     const v = b.linvel();
     if (this.impactCd > 0) this.impactCd -= dt;
@@ -442,7 +483,7 @@ export class Vehicle {
   }
 
   postPhysics() {
-    if (!this.active || this.kinematic) return;
+    if (!this.active || this.kinematic || this.flooded) return;
     const t = this.body.translation();
     const v = this.body.linvel();
     this.x = t.x; this.z = t.z;
@@ -478,7 +519,8 @@ export class Vehicle {
       this.burnT += dt;
     }
 
-    const gy = g.layout.groundY(this.x, this.z);
+    const ground = g.layout.groundY(this.x, this.z);
+    const gy = this.flooded ? Math.max(ground, this.lastGroundY - dt * 1.5) : ground;
     if (!vis && !this.wrecked) {
       this.group.position.set(this.x, gy, this.z);
       this.group.rotation.y = this.yaw;
@@ -513,8 +555,12 @@ export class Vehicle {
     this.steerVis = damp(this.steerVis, steerTarget, 12, dt);
     this.wheelSpin += (this.speed / T.wheel.r) * dt;
     for (const w of this.wheels) {
-      w.pivot.rotation.y = w.front ? this.steerVis : 0;
-      w.mesh.rotation.x = this.wheelSpin;
+      if (T.tracked) {
+        w.mesh.rotation.x += (this.speed - this.yawRate * w.px) * dt / T.wheel.r;
+      } else {
+        w.pivot.rotation.y = w.front ? this.steerVis : 0;
+        w.mesh.rotation.x = this.wheelSpin;
+      }
     }
 
     // 4. Suspension body roll, acceleration squat & brake dive
@@ -551,7 +597,7 @@ export class Vehicle {
       this.headCone.visible = lit && settings.get('quality') !== 'low' && (this.driver === 'player' || d2 < 55 * 55);
     }
 
-    if (this.siren && !this.wrecked) {
+    if (this.sirenR && this.siren && !this.wrecked) {
       const ph = Math.floor(g.time * 7.5) % 2;
       this.sirenR.visible = ph === 0;
       this.sirenB.visible = ph === 1;
@@ -571,14 +617,14 @@ export class Vehicle {
         } else if (surf === 'asphalt' && g.env.wetF > 0.25 && (sp > 7 || slipping)) {
           this.fxT = 0.14 - 0.08 * clamp(sp / 26, 0, 1);
           for (const w of this.wheels) {
-            if (!w.front) g.fx.spray(this.x + sy * w.pz + cy * w.px, gy + 0.08,
+            if (w.rear) g.fx.spray(this.x + sy * w.pz + cy * w.px, gy + 0.08,
               this.z + cy * w.pz - sy * w.px, this.vx, this.vz, g.env.wetF);
           }
         } else if (slipping) {
           this.fxT = 0.045;
           const intensity = clamp(Math.abs(this.latSpeed) / 9 + (this.controls.handbrake ? 0.5 : 0), 0.4, 1.2);
           for (const w of this.wheels) {
-            if (w.front) continue;
+            if (!w.rear) continue;
             const wx = this.x + sy * w.pz + cy * w.px;
             const wz = this.z + cy * w.pz - sy * w.px;
             if (surf === 'asphalt' || surf === 'concrete') {
@@ -607,7 +653,7 @@ export class Vehicle {
     }
 
     // 7. Damage smoke / fire
-    if (d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked)) {
+    if (!this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked)) {
       this.smokeT -= dt;
       if (this.smokeT <= 0) {
         this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : 0.2;

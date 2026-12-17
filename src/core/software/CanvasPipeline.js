@@ -164,7 +164,15 @@ export class CanvasPipeline {
         s.b = s.b + sky.b * glint;
       } else if (road || m === assets.mat.water) {
         const reflect = road ? 0.24 * env.wetF : 0.30;
-        if (m === assets.mat.water) { s.r *= 0.06; s.g *= 0.38; s.b *= 0.52; }
+        if (m === assets.mat.water) {
+          const depth=attrs.coastDepth.array;
+          const metres=(depth[id]+depth[index[i+1]]+depth[index[i+2]])/3;
+          const shelf=Math.min(1,metres/8), offshore=Math.min(1,metres/28);
+          s.r *= .12-.09*shelf;
+          s.g *= .58-.30*shelf-.16*offshore;
+          s.b *= .66-.21*shelf-.16*offshore;
+          s.alpha=.58+.41*Math.min(1,metres/3);
+        }
         s.r += (sky.r - s.r) * reflect;
         s.g += (sky.g - s.g) * reflect;
         s.b += (sky.b - s.b) * reflect;

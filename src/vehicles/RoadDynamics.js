@@ -50,7 +50,9 @@ export function integrateDrive(out, type, controls, forward, lateral, yawRate, s
   // Approximate a friction circle. At speed, applying full steering cannot
   // instantly turn a car as tightly as it can turn at a walking pace.
   const maxYaw = 1.22 * type.brake * grip * (1 - 0.32 * demand) / Math.max(1, speed);
-  const requested = -steer * type.turn * low * high * Math.sign(next) * steerGrip;
+  // Counter-rotating tracks let the hull pivot even with no forward input.
+  const steering = type.tracked ? (next < -0.1 ? -1 : 1) : low * Math.sign(next);
+  const requested = -steer * type.turn * steering * high * steerGrip;
   const yaw = clamp(requested, -maxYaw, maxYaw);
   out.forward = next;
   out.lateral = lateral * Math.exp(-lateralRate * grip * dt);

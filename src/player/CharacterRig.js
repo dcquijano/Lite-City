@@ -41,6 +41,17 @@ export const BONES = [
   { name: 'Eyes', parent: 4, pos: [0, 0.074, 0.10] },
 ];
 
+export const SWAT_OUTFIT = {
+  id: 'swat', style: 'swat', skin: 0xc68a64, hair: 0x151515, hairStyle: 'short',
+  shirt: 0x243045, pants: 0x1f2a3c, shoes: 0x15181f, hat: 'swatHelmet', hatColor: 0x343e50,
+  build: [1.08, 1.04], shorts: false, backpack: true,
+};
+export const ARMY_OUTFIT = {
+  id: 'army', style: 'army', skin: 0x9a6a46, hair: 0x271b12, hairStyle: 'short',
+  shirt: 0x687549, pants: 0x58673b, shoes: 0x725638, hat: 'armyHelmet', hatColor: 0x7d8654,
+  build: [1.1, 1.06], shorts: false, backpack: true,
+};
+
 /** Six+ distinct civilian & law-enforcement NPC archetype presets. */
 export const NPC_VARIANTS = [
   { id: 'casual', style: 'tee', hairStyle: 'short', build: [1.0, 1.0], shorts: false, backpack: false },
@@ -50,7 +61,7 @@ export const NPC_VARIANTS = [
   { id: 'beach', style: 'tank', hairStyle: 'long', build: [0.95, 0.97], shorts: true, backpack: false },
   { id: 'street', style: 'jacket', hairStyle: 'short', build: [1.0, 1.0], shorts: false, backpack: true },
   { id: 'police', style: 'police', hairStyle: 'short', build: [1.03, 1.02], shorts: false, backpack: false },
-  { id: 'swat', style: 'swat', hairStyle: 'short', build: [1.08, 1.04], shorts: false, backpack: true },
+  SWAT_OUTFIT, ARMY_OUTFIT,
 ];
 
 /** Small geometry builder that records skinIndex & skinWeight per vertex. */
@@ -84,7 +95,7 @@ class SkinnedGeoBuilder {
 
   // Connected elliptical cross sections. Intermediate rings share normals and blend
   // the two neighboring joints, so flexing a knee or elbow leaves no open seam.
-  profile(rows, color, bone, segments = 12) {
+  profile(rows, color, bone, segments = 12, camo = false) {
     _c.set(color);
     this.kind = color === this.skin ? 1 : color === this.hair ? 2 : 0;
     const start = this.pos.length / 3;
@@ -92,7 +103,13 @@ class SkinnedGeoBuilder {
       const base = this.pos.length / 3;
       for (let i = 0; i < segments; i++) {
         const angle = (i / segments) * Math.PI * 2;
-        this.vertex(x + rx * Math.sin(angle), y, z + rz * Math.cos(angle), bone, other, weight, tint);
+        const px = x + rx * Math.sin(angle), pz = z + rz * Math.cos(angle);
+        if (camo) {
+          // Fixed to the rest pose so the cloth pattern follows the joints.
+          const patch = Math.sin(27 * px - 23 * y + 16 * pz) + Math.cos(37 * y + 31 * pz + 8 * px);
+          _c.set(patch < -0.75 ? 0x334229 : patch > 1.15 ? 0xaea472 : patch > 0.45 ? 0x665033 : color);
+        }
+        this.vertex(px, y, pz, bone, other, weight, tint);
         if (base === start) continue;
         const a = base + i, b = base + (i + 1) % segments;
         this.idx.push(a - segments, b - segments, a, b - segments, b, a);
@@ -138,7 +155,82 @@ function shade(hex, mul) {
   return _c.getHex();
 }
 
+// Helmet, ear defenders and goggles are part of the head mesh, including
+// when a player pairs the helmet with a different shirt at Urban Threads.
+function tacticalHelmet(b, outfit, army) {
+  const shell = outfit.hatColor, strap = army ? 0x343823 : 0x141b27;
+  if (!army) {
+    b.profile([[1.49, 0.086, 0.075], [1.58, 0.072, 0.067], [1.64, 0.07, 0.07, 0, 0, 4, 0.6]], strap, 3);
+    b.profile([[1.59, 0.05, 0.063, 0.031], [1.623, 0.076, 0.094, 0.017],
+      [1.675, 0.091, 0.114, 0.011], [1.745, 0.097, 0.107]], 0x202736, 4, 16);
+    b.box(0, 1.677, 0.102, 0.179, 0.06, 0.052, 0x0e121c, 4);
+    b.box(0, 1.687, 0.127, 0.159, 0.04, 0.009, 0x345271, 4);
+    b.box(0, 1.718, 0.132, 0.152, 0.008, 0.002, 0x92bfda, 4);
+  }
+  b.profile([[1.731, 0.114, 0.136], [1.778, 0.109, 0.132], [1.823, 0.088, 0.107],
+    [1.854, 0.044, 0.062]], shell, 4, 16, army);
+  b.profile([[1.728, 0.118, 0.141], [1.747, 0.117, 0.14]], strap, 4, 16);
+  for (const s of [-1, 1]) {
+    b.oval(s * 0.097, 1.691, -0.002, 0.025, 0.056, 0.045, strap, 4);
+    b.oval(s * 0.114, 1.691, -0.002, 0.014, 0.041, 0.034, shell, 4);
+  }
+  if (army) {
+    b.box(0, 1.749, 0.117, 0.16, 0.051, 0.028, strap, 4);
+    for (const s of [-1, 1]) b.box(s * 0.038, 1.758, 0.132, 0.065, 0.033, 0.008, 0xb97a33, 4);
+  } else {
+    b.box(0, 1.743, 0.131, 0.051, 0.05, 0.025, strap, 4);
+  }
+}
+
+// Stencilled patches face outward on both the vest and the pack. Building
+// these from quads keeps the entire outfit on the same skinned draw call.
+const STENCILS = {
+  S: ['111', '100', '111', '001', '111'], W: ['101', '101', '101', '111', '101'],
+  A: ['111', '101', '111', '101', '101'], T: ['111', '010', '010', '010', '010'],
+  R: ['111', '101', '111', '110', '101'], M: ['101', '111', '101', '101', '101'],
+  Y: ['101', '101', '111', '010', '010'],
+};
+function unitPatch(b, face, army) {
+  const name = army ? 'ARMY' : 'SWAT', ink = army ? 0xf5db9a : 0xe1f1ff;
+  const z = face > 0 ? 0.179 : -0.272;
+  b.box(0, 1.353, z - face * 0.01, 0.242, 0.094, 0.017, army ? 0x413f2b : 0x101926, 2);
+  for (let i = 0; i < name.length; i++) {
+    STENCILS[name[i]].forEach((row, j) => {
+      for (const { index, 0: run } of row.matchAll(/1+/g)) {
+        const x = face * 0.014 * (i * 4 + index - 7.5), end = x + face * run.length * 0.014;
+        const y = 1.365 + (4 - j) * 0.014;
+        b.quad([x, y, z], [end, y, z], [end, y + 0.014, z], [x, y + 0.014, z], ink, 2);
+      }
+    });
+  }
+}
+
+function plateCarrier(b, army, backpack) {
+  const plate = army ? 0x777447 : 0x363f50, trim = army ? 0x494b2f : 0x1b2430;
+  const webbing = army ? 0xaba173 : 0x515e70;
+  b.profile([[1.113, 0.193, 0.136], [1.148, 0.204, 0.149], [1.352, 0.221, 0.155],
+    [1.43, 0.216, 0.146], [1.477, 0.163, 0.123]], plate, 2, 16);
+  b.box(0, 1.155, 0.134, 0.311, 0.305, 0.054, plate, 2);
+  for (const s of [-1, 1]) {
+    b.box(s * 0.122, 1.414, 0, 0.059, 0.119, 0.23, trim, 2);
+    b.box(s * 0.143, 0.955, 0.095, 0.081, 0.112, 0.071, trim, 0);
+    b.box(s * 0.145, 1.13, 0.163, 0.021, 0.217, 0.014, webbing, 2);
+  }
+  for (const x of [-0.084, 0, 0.084]) {
+    b.box(x, 1.16, 0.177, 0.075, 0.142, 0.055, trim, 2);
+    b.box(x, 1.234, 0.206, 0.072, 0.052, 0.012, webbing, 2);
+  }
+  unitPatch(b, 1, army);
+  if (backpack) {
+    b.box(0, 1.114, -0.19, 0.292, 0.361, 0.141, trim, 2);
+    b.box(0, 1.143, -0.278, 0.251, 0.16, 0.062, plate, 2);
+    for (const s of [-1, 1]) b.box(s * 0.082, 1.148, -0.311, 0.025, 0.149, 0.012, webbing, 2);
+    unitPatch(b, -1, army);
+  }
+}
+
 function sculptHead(b, outfit, skin, hair, mira) {
+  if (outfit.hat === 'swatHelmet') return tacticalHelmet(b, outfit, false);
   const jaw = mira ? 0.059 : 0.068;
   const stubble = outfit.driver === 'kai';
   const contour = shade(skin, 0.74);
@@ -175,6 +267,7 @@ function sculptHead(b, outfit, skin, hair, mira) {
     b.oval(side * 0.079, 1.739, 0.012, 0.013, 0.046, 0.047, hair, 4);
   }
   b.oval(0, 1.749, -0.047, 0.091, 0.082, 0.075, hair, 4, 14);
+  if (outfit.hat === 'armyHelmet') return tacticalHelmet(b, outfit, true);
   const hat = outfit.hat && outfit.hat !== 'none';
   b.profile([[1.756, 0.089, 0.109, -0.002], [1.788, 0.092, 0.113],
     [1.822, 0.071, 0.08, -0.002, 0, 0, 0, 1.12], [1.834, 0.035, 0.044]], hat ? outfit.hatColor : hair, 4, 16);
@@ -214,6 +307,9 @@ export function buildCharacterGeometry(outfit) {
   const pants = outfit.pants ?? 0x2f4d80;
   const shoes = outfit.shoes ?? 0x1c1c1c;
   const style = outfit.style || 'tee';
+  const army = style === 'army', tactical = army || style === 'swat';
+  const cargo = outfit.cargo ?? (tactical ? style : false);
+  const glove = tactical ? (army ? 0x49432c : 0x151920) : skin;
   const shorts = !!outfit.shorts;
   const shirtDark = shade(shirt, 0.78);
   const pantsDark = shade(pants, 0.82);
@@ -222,7 +318,7 @@ export function buildCharacterGeometry(outfit) {
   const innerShirt = style === 'blazer' ? 0xf2f4f8 : 0xf2eada;
   const waist = mira ? 0.142 : 0.168;
   b.profile([[0.829, 0.128, 0.09], [0.875, 0.183, 0.127, -0.009],
-    [0.945, 0.189, 0.125], [1.025, 0.167, 0.115]], pants, 0, 16);
+    [0.945, 0.189, 0.125], [1.025, 0.167, 0.115]], pants, 0, 16, cargo === 'army');
   b.profile([[0.96, 0.19, 0.127], [0.998, 0.18, 0.124]], 0x282326, 0, 16);
   b.box(0, 0.967, 0.126, 0.055, 0.026, 0.008, 0xbaa888, 0);
   const torso = [
@@ -234,7 +330,7 @@ export function buildCharacterGeometry(outfit) {
     [1.419, 0.218, 0.13, 0.003, 0, 2, 1], [1.478, 0.236, 0.109, 0, 0, 2, 1],
     [1.507, 0.207, 0.095, 0, 0, 2, 1], [1.547, 0.091, 0.079, 0, 0, 2, 1, 0.78],
   ];
-  b.profile(torso, shirt, 1, 20);
+  b.profile(torso, shirt, 1, 20, army);
   b.profile([[1.525, 0.116, 0.089], [1.549, 0.095, 0.082]], shirtDark, 2, 16);
   // Variant chest garments (lapels, ties, vests, hoodie pocket, backpack, police badge)
   if (style === 'blazer') {
@@ -266,40 +362,39 @@ export function buildCharacterGeometry(outfit) {
     b.box(0, 1.24, 0.136, 0.032, 0.22, 0.015, 0x10141c, 2); // tie
     b.box(0.15, 0.97, 0.08, 0.06, 0.08, 0.06, 0x16181c, 0); // duty belt pouch
     b.box(-0.15, 0.97, 0.08, 0.06, 0.08, 0.06, 0x16181c, 0);
-  } else if (style === 'swat') {
-    b.box(0, 1.14, 0, 0.44, 0.34, 0.31, 0x262b33, 2); // tactical plate carrier
-    b.box(0, 1.22, 0.16, 0.28, 0.12, 0.04, 0x181b20, 2); // mag pouches
+  } else if (tactical) {
+    plateCarrier(b, army, outfit.backpack);
   }
-  if (outfit.backpack) {
-    b.box(0, 1.12, -0.19, 0.28, 0.34, 0.14, style === 'swat' ? 0x1c2026 : 0x3a4654, 2);
+  if (outfit.backpack && !tactical) {
+    b.box(0, 1.12, -0.19, 0.28, 0.34, 0.14, 0x3a4654, 2);
   }
 
   sculptHead(b, outfit, skin, hair, mira);
   for (const side of [1, -1]) {
     const upper = side === 1 ? 5 : 7, elbow = upper + 1;
     const x = side * 0.24, shoulder = side * (mira ? 0.192 : 0.205);
-    const long = ['blazer', 'hoodie', 'jacket', 'swat'].includes(style);
+    const long = tactical || ['blazer', 'hoodie', 'jacket'].includes(style);
     const sleeve = long ? shirt : skin;
     b.profile([[0.941, 0.032, 0.038, 0, x], [1.02, 0.039, 0.044, 0, x],
       [1.125, 0.057, 0.061, -0.004, x], [1.175, 0.056, 0.056, -0.009, x, upper, 0.16],
       [1.22, 0.052, 0.055, -0.008, x, upper, 0.5, 0.76], [1.27, 0.057, 0.064, 0, x, upper, 0.88],
       [1.36, 0.058, 0.067, 0, x, upper, 1],
       ...(style === 'tank' ? [[1.45, 0.068, 0.078, 0, shoulder, upper, 1],
-        [1.503, 0.044, 0.062, 0, shoulder, upper, 1]] : [])], sleeve, elbow);
+        [1.503, 0.044, 0.062, 0, shoulder, upper, 1]] : [])], sleeve, elbow, 12, army);
     if (style !== 'tank') {
       b.profile([[1.318, 0.065, 0.073, 0, x, 0, 0, 0.76], [1.33, 0.068, 0.076, 0, x],
         [1.38, 0.071, 0.079, 0, x], [1.44, 0.077, 0.089, 0, shoulder + side * 0.016, 2, 0.13],
         [1.48, 0.072, 0.081, 0, shoulder, 2, 0.31],
-        [1.511, 0.036, 0.055, 0, shoulder - 0.023 * side, 2, 0.64]], shirt, upper);
+        [1.511, 0.036, 0.055, 0, shoulder - 0.023 * side, 2, 0.64]], shirt, upper, 12, army);
     }
     if (long || side === 1) {
       b.profile([[0.959, 0.039, 0.046, 0, x], [1, 0.043, 0.047, 0, x]], long ? shirtDark : 0x392c27, elbow);
-      if (side === 1) b.oval(x + 0.041, 0.978, 0, 0.01, 0.022, 0.022, 0xdeaf62, elbow);
+      if (side === 1 && !tactical) b.oval(x + 0.041, 0.978, 0, 0.01, 0.022, 0.022, 0xdeaf62, elbow);
     }
-    b.oval(x, 0.916, 0.004, 0.033, 0.063, 0.044, skin, elbow);
-    b.oval(x - side * 0.023, 0.893, 0.041, 0.015, 0.039, 0.017, skin, elbow, 6);
+    b.oval(x, 0.916, 0.004, 0.033, 0.063, 0.044, glove, elbow);
+    b.oval(x - side * 0.023, 0.893, 0.041, 0.015, 0.039, 0.017, glove, elbow, 6);
     for (let k = 0; k < 4; k++) {
-      b.oval(x, 0.849, 0.031 - k * 0.018, 0.018, k === 3 ? 0.028 : 0.038, 0.011, skin, elbow, 6);
+      b.oval(x, 0.849, 0.031 - k * 0.018, 0.018, k === 3 ? 0.028 : 0.038, 0.011, glove, elbow, 6);
     }
 
     const leg = side === 1 ? 9 : 11, shin = leg + 1, foot = side === 1 ? 14 : 15;
@@ -310,14 +405,22 @@ export function buildCharacterGeometry(outfit) {
       [0.448, 0.073, 0.078, 0.008, lx, leg, 0.36, 0.81], [0.48, 0.075, 0.079, 0.008, lx, leg, 0.65],
       [0.531, 0.076, 0.085, 0, lx, leg, 0.99], [0.68, 0.088, 0.099, 0, lx, leg, 1],
       [0.814, 0.101, 0.115, 0, lx, leg, 1], [0.933, 0.097, 0.115, 0, lx, leg, 1]],
-    shorts ? skin : pants, shin);
+    shorts ? skin : pants, shin, 12, cargo === 'army');
+    if (cargo) {
+      const pads = cargo === 'army' ? 0x4f452b : 0x161e2a;
+      b.oval(lx, 0.455, 0.07, 0.072, 0.091, 0.043, pads, shin);
+      b.box(side * 0.192, 0.628, 0, 0.06, 0.147, 0.152, pantsDark, leg);
+      b.box(side * 0.216, 0.735, 0, 0.025, 0.045, 0.155, pads, leg);
+    }
     if (shorts) b.profile([[0.56, 0.097, 0.107, 0, lx], [0.805, 0.105, 0.125, 0, lx],
       [0.944, 0.1, 0.12, 0, lx]], pants, leg);
     else b.profile([[0.122, 0.06, 0.066, 0, lx], [0.16, 0.064, 0.069, 0, lx]], pantsDark, shin);
-    b.profile([[0.008, 0.062, 0.139, 0.054, lx], [0.035, 0.068, 0.147, 0.054, lx]], 0xdad7ca, foot);
+    const boots = outfit.boots ?? tactical;
+    if (boots) b.profile([[0.086, 0.065, 0.072, 0, lx], [0.223, 0.068, 0.078, 0, lx]], shoes, shin);
+    b.profile([[0.008, 0.062, 0.139, 0.054, lx], [0.035, 0.068, 0.147, 0.054, lx]], boots ? 0x15161a : 0xdad7ca, foot);
     b.profile([[0.033, 0.068, 0.146, 0.054, lx], [0.067, 0.067, 0.14, 0.055, lx],
       [0.087, 0.064, 0.115, 0.037, lx], [0.129, 0.058, 0.068, 0, lx]], shoes, foot);
-    for (let k = 0; k < 3; k++) b.box(lx, 0.105 - k * 0.009, 0.09 + k * 0.019, 0.06, 0.007, 0.009, 0xece6d6, foot);
+    for (let k = 0; k < 3; k++) b.box(lx, 0.105 - k * 0.009, 0.09 + k * 0.019, 0.06, 0.007, 0.009, boots ? 0x454036 : 0xece6d6, foot);
   }
   return b.build();
 }
@@ -380,6 +483,35 @@ function danceClip(name,mirror) {
     );
   }
   return new THREE.AnimationClip(name,4,tracks);
+}
+
+// Breaststroke: reach, wide pull, gather, frog kick, glide. The neck counters
+// the body's pitch so the face stays above the water during the glide.
+function swimCycle(moving) {
+  const duration=moving ? 1.16 : 1.8;
+  const t=[0,.27,.48,.72,1].map(k=>duration*k);
+  const pitch=moving ? [1.18,.94,.7,.95,1.18] : [.14,.18,.12,.16,.14];
+  const tracks=[
+    pTrack('Hips',t,[0,.03,.055,.02,0].map(y=>[0,(moving?1.06:.94)+y,0])),
+    qTrack('Hips',t,pitch.map(a=>[a,0,0])),
+    qTrack('Spine',t,pitch.map(a=>[-a*.18,0,0])),
+    qTrack('Chest',t,pitch.map(a=>[-a*.14,0,0])),
+    qTrack('Neck',t,pitch.map(a=>[-a*.34,0,0])),
+    qTrack('Head',t,pitch.map(a=>[-a*.34,0,0])),
+  ];
+  for(const s of [-1,1]) {
+    const side=s>0?'L':'R';
+    const reach=moving ? -2.38 : -1.25, width=moving ? .14 : .87;
+    tracks.push(
+      qTrack('UpperArm'+side,t,[[reach,0,s*width],[-1.93,0,s*1.18],[-.47,0,s*.65],
+        [-1.5,0,s*.24],[reach,0,s*width]]),
+      qTrack('ForeArm'+side,t,[[-.08,0,0],[-.34,0,0],[-1.72,0,-s*.6],[-.9,0,-s*.26],[-.08,0,0]]),
+      qTrack('Thigh'+side,t,[[0,0,s*.07],[-.12,0,s*.16],[-.64,0,s*.41],[-.18,0,s*.45],[0,0,s*.07]]),
+      qTrack('Shin'+side,t,[[.07,0,0],[.42,0,0],[1.64,0,0],[.52,0,0],[.07,0,0]]),
+      qTrack('Foot'+side,t,[[.52,0,0],[.23,0,0],[-.32,s*.4,0],[.26,0,0],[.52,0,0]])
+    );
+  }
+  return new THREE.AnimationClip(moving?'swim':'tread',duration,tracks);
 }
 
 function buildWalkCycle(name, dur, stride, knee, armSwing, lean, bounce, hipY = 0.94) {
@@ -572,6 +704,7 @@ export function getCharacterClips() {
   ]);
 
   _clips = {
+    swim:swimCycle(true), tread:swimCycle(false),
     dance:danceClip('dance',1), wave:danceClip('wave',-1),
     idle, walk, run, sprint, crouchIdle, crouchWalk,
     jumpStart, jumpAir, jumpLand, reload,

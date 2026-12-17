@@ -57,6 +57,20 @@ export class PhysicsWorld {
     return col;
   }
 
+  addTerrain(builders) {
+    const vertices=[], indices=[];
+    for (const {pos,idx} of builders) {
+      const base=vertices.length/3;
+      for (const v of pos) vertices.push(v);
+      for (const i of idx) indices.push(base+i);
+    }
+    const flags=RAPIER.TriMeshFlags;
+    const shape=RAPIER.ColliderDesc.trimesh(new Float32Array(vertices),new Uint32Array(indices),
+      flags.FIX_INTERNAL_EDGES | flags.DELETE_DEGENERATE_TRIANGLES);
+    this.terrain=this.world.createCollider(shape.setCollisionGroups(CG_STATIC).setFriction(.2));
+    this.staticCount++;
+  }
+
   addStaticCylinder(x, y, z, hh, r) {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z));
     this.staticCount++;

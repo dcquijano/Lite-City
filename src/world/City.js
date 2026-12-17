@@ -1,4 +1,4 @@
-import { channelGeometry } from './Waterways.js';
+import { bedDepth, buildTerrain, channelGeometry } from './Waterways.js';
 import { BeachClub } from './BeachClub.js';
 import { buildByways, shoreAt } from './CoastRoad.js';
 import * as THREE from 'three';
@@ -146,20 +146,10 @@ export class City {
   // ---- ground, wet sand & ocean water -------------------------------------
   _ground() {
     const M = this.assets.mat;
-    // Grass ends cleanly at the boardwalk (z=217) so beach sand never fights the base terrain
-    const g = new GeoBuilder().flat(-740, -740, 740, 217, 0, 0xffffff, 1 / 12);
+    const g = new GeoBuilder(), sand = new GeoBuilder(), wet = new GeoBuilder();
+    buildTerrain(g,sand,wet);
+    this.physics.addTerrain([g,sand,wet]);
     this._mesh(g, M.grass, 'grass', { receive: true });
-
-    const sand = new GeoBuilder(), wet = new GeoBuilder();
-    for (let x=-740; x<740; x+=10) {
-      const a=shoreAt(x), b=shoreAt(x+10);
-      function band(builder,z0,z1,z2,z3) {
-        const pts=[[x,0.02,z0],[x+10,0.02,z1],[x+10,0.02,z2],[x,0.02,z3]];
-        builder.quad(...pts,0xffffff,pts.flatMap(([u,,v])=>[u/9,v/9]));
-      }
-      band(sand,a-5.5,b-5.5,217,217);
-      band(wet,a+18,b+18,b-5.5,a-5.5);
-    }
     this._mesh(sand, M.sand, 'sand', { receive: true });
     this._mesh(wet, M.wetSand, 'wetSand', { receive: true });
 
@@ -169,11 +159,14 @@ export class City {
     const {uv,position} = wGeo.attributes;
     const depth=new Float32Array(position.count);
     for (let i=0; i<position.count; i++) {
-      depth[i]=position.getZ(i)+340;
-      position.setZ(i,position.getZ(i)+shoreAt(position.getX(i))-SHORE_Z);
+      // Concentrate vertices on the wading shelf and the offshore drop-off.
+      const x=position.getX(i), t=(position.getZ(i)+340)/680;
+      const distance=680*t*t;
+      depth[i]=bedDepth(x,shoreAt(x)+distance);
+      position.setZ(i,distance-340+shoreAt(x)-SHORE_Z);
+      uv.setXY(i,uv.getX(i)*75,(1-t*t)*32);
     }
     wGeo.setAttribute('coastDepth',new THREE.BufferAttribute(depth,1));
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 75, uv.getY(i) * 32);
     const water = new THREE.Mesh(wGeo, M.water);
     water.name = 'water';
     water.position.set(0, 0.09, SHORE_Z + 340);
@@ -187,8 +180,7 @@ export class City {
     river.renderOrder=1;
     this.root.add(river);
 
-    // Ground collider + world bounds
-    this.physics.addStaticBox(0, -0.5, 0, 740, 0.5, 740);
+    // World bounds
     const { west, east, north, south } = BOUNDS;
     const x = (west + east) / 2, z = (north + south) / 2;
     for (const edge of [north - 5, south + 5]) this.physics.addStaticBox(x, 15, edge, east - x + 10, 15, 5);

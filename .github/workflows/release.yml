@@ -30,7 +30,43 @@ jobs:
       - name: Run automated tests
         run: npm test
 
-      - name: Build and publish Windows installer to GitHub Releases
+      - name: Build Windows installer and updater metadata
+        run: npm run dist:win
+
+      - name: Publish GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run dist:win:publish
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (node -p "require('./package.json').version").Trim()
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
+
+          $installer = (Get-Item "release\Lite-City-Setup-$version.exe").FullName
+          $blockmap = (Get-Item "release\Lite-City-Setup-$version.exe.blockmap").FullName
+          $manifest = (Get-Item "release\latest.yml").FullName
+
+          $releases = (gh api "repos/$env:GITHUB_REPOSITORY/releases") | ConvertFrom-Json
+          foreach ($rel in $releases) {
+            if ($rel.tag_name -eq $tag) {
+              Write-Host "Removing existing release $($rel.id) for tag $tag"
+              gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)"
+            }
+          }
+
+          $notes = @(
+            "## Lite City $tag (Windows x64)"
+            ""
+            "### Downloads"
+            "- **Lite-City-Setup-$version.exe** — Windows NSIS installer with Start Menu & Desktop shortcuts and built-in uninstaller."
+            "- **Lite-City-Setup-$version.exe.blockmap** & **latest.yml** — Self-updater differential update metadata."
+            ""
+            "### Features"
+            "- **Installer**: Choose install directory, create Desktop and Start Menu shortcuts, and launch after setup."
+            "- **Self-Updater**: Automatically checks GitHub Releases on launch with in-game download progress, release notes, SHA-512 verification, and one-click restart & install (**Main Menu** or **Settings -> Desktop**)."
+            "- **Uninstaller**: Uninstall directly from **Settings -> Desktop -> Uninstall**, the **Uninstall Lite City** Start Menu shortcut, or Windows **Settings -> Installed apps** (with an option to keep or remove save data)."
+          ) -join "`n"
+
+          gh release create $tag $installer $blockmap $manifest `
+            --title "Lite City $tag" `
+            --notes $notes

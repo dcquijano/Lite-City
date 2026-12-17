@@ -1,4 +1,7 @@
 import { uiIcon } from './icons.js';
+import { createAndroidBridge, isAndroidApp } from './AndroidApp.js';
+
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -54,6 +57,7 @@ export class DesktopPanel {
     this.ui = ui;
     this.game = ui.game;
     this.api = typeof window !== 'undefined' ? window.liteCityDesktop : null;
+    if (!this.api && isAndroidApp()) this.api = createAndroidBridge(APP_VERSION);
     this.info = null;
     this.state = null;
     this.unsubscribe = null;
@@ -65,7 +69,7 @@ export class DesktopPanel {
     const quitBtn = $('btn-quit-desktop');
     const desktopTabBtn = $('tab-btn-desktop');
     const mainBar = $('desktop-main-update');
-    if (quitBtn) {
+    if (quitBtn && this.api.canQuit !== false) {
       quitBtn.insertAdjacentHTML('afterbegin', uiIcon('power'));
       quitBtn.classList.remove('hidden');
       quitBtn.addEventListener('click', () => {
@@ -76,6 +80,11 @@ export class DesktopPanel {
     }
     desktopTabBtn?.classList.remove('hidden');
     mainBar?.classList.remove('hidden');
+    if (this.api.platform === 'android') {
+      $('btn-desktop-uninstall')?.closest('.row')?.classList.add('hidden');
+      // Quietly look for a newer APK shortly after launch.
+      setTimeout(() => void this.api.checkForUpdates({ silent: true }), 5000);
+    }
 
     const bindClick = (id, fn) => {
       const el = $(id);

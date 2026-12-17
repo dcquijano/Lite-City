@@ -135,10 +135,13 @@ const SKYLINE = [
   [52, 48],
 ];
 
-function sampleIcon(u, v) {
+function sampleIcon(u, v, mode = 'full') {
+  if (mode === 'foreground') return sampleForeground(u, v);
   const x = u * 64;
   const y = v * 64;
-  const d = roundedRectSdf(x, y, 32, 32, 30.5, 30.5, 11.5);
+  const d = mode === 'round'
+    ? Math.hypot(x - 32, y - 32) - 31
+    : roundedRectSdf(x, y, 32, 32, 30.5, 30.5, 11.5);
   if (d > 0.6) return [0, 0, 0, 0];
 
   const alpha = d <= -0.6 ? 1 : Math.max(0, Math.min(1, 0.5 - d / 1.2));
@@ -185,7 +188,20 @@ function sampleIcon(u, v) {
   ];
 }
 
-function renderIcon(size) {
+// Adaptive-icon foreground: just the emblem, scaled to sit inside the 66% safe zone.
+function sampleForeground(u, v) {
+  const k = 1.12;
+  const x = 32 + (u * 64 - 32) * k;
+  const y = 36 + (v * 64 - 32) * k;
+  if (pointInPoly(x, y, SKYLINE)) {
+    const t = Math.max(0, Math.min(1, (y - 20) / 28));
+    return [255, 220 - t * 66, 112 - t * 84, 255];
+  }
+  if (x >= 12 && x <= 52 && y >= 50.5 && y <= 53.2) return [92, 200, 224, 255];
+  return [0, 0, 0, 0];
+}
+
+function renderIcon(size, mode = 'full') {
   const rgba = Buffer.alloc(size * size * 4);
   const samples = size <= 48 ? 4 : 2;
   const inv = 1 / (samples * samples);
@@ -197,6 +213,7 @@ function renderIcon(size) {
           const [sr, sg, sb, sa] = sampleIcon(
             (x + (sx + 0.5) / samples) / size,
             (y + (sy + 0.5) / samples) / size,
+            mode,
           );
           r += sr * sa;
           g += sg * sa;
@@ -233,3 +250,19 @@ const frames = icoSizes.map((size) => {
 fs.writeFileSync(path.join(BUILD_DIR, 'icon.ico'), encodeIco(frames));
 
 console.log(`Generated build/icon.png (${png512.length} bytes) and build/icon.ico (${icoSizes.join(', ')} px).`);
+
+// `--android` also writes the launcher mipmaps into the Capacitor project.
+if (process.argv.includes('--android')) {
+  const res = path.resolve('android/app/src/main/res');
+  const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+  for (const [name, scale] of Object.entries(densities)) {
+    const dir = path.join(res, `mipmap-${name}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const launcher = Math.round(48 * scale);
+    const foreground = Math.round(108 * scale);
+    fs.writeFileSync(path.join(dir, 'ic_launcher.png'), encodePng(launcher, launcher, renderIcon(launcher, 'full')));
+    fs.writeFileSync(path.join(dir, 'ic_launcher_round.png'), encodePng(launcher, launcher, renderIcon(launcher, 'round')));
+    fs.writeFileSync(path.join(dir, 'ic_launcher_foreground.png'), encodePng(foreground, foreground, renderIcon(foreground, 'foreground')));
+  }
+  console.log('Generated Android launcher icons.');
+}

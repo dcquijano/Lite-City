@@ -3,3 +3,4 @@ dist
 release
 *.log
 *.blend[0-9]*
+android-signing/

@@ -42,6 +42,12 @@ Traffic runs at the same fixed rate. A driver chooses an outgoing lane before ar
 - `missions/Rivals.js` advances two non-contact drivers by arc length with turn-dependent speeds. They use disabled physics bodies outside the traffic pool. Completion, timeout and abort release both meshes and drivers. `world/Transit.js` shares the six stop positions between the bus mission and street furniture.
 - `social/CityLife.js` owns the companion, travel and activity state. `world/BeachClub.js` owns the venue, patrons and lights. The camera distance gates crowd updates. Dancing uses two skeletal animation clips and a local Web Audio rhythm. The companion changes parent when getting into a vehicle. A motorcycle has no passenger pose.
 
+## Touch and mobile
+
+- `ui/TouchControls.js` draws the floating joystick, look pad and action buttons. It does not read gameplay state. It calls `Input.virtualAction` and `Input.virtualKey`, which fill the same key and mouse sets as a keyboard, so rebinding, menus and every system behave identically. `Input.enableTouch` marks the session as touch. Look deltas then always apply and pointer lock is never requested.
+- `Game` shows the overlay only while playing with no menu open, and swaps the on-foot and driving button sets with the vehicle state. Held buttons are released whenever the layout changes.
+- The Android app is the same Vite bundle in a Capacitor WebView (`android/`). `MainActivity` locks landscape, enters immersive mode and maps the back button to the game's Escape handling. `ui/AndroidApp.js` exposes the same bridge as the Electron preload so **Settings → App** works on both. It reads the latest GitHub release and opens its APK in the browser.
+
 ## Session and save compatibility
 
 `world/HarborStart.js` manages an isolated preview car with its physics body disabled. Starting a new game activates the player's chosen car at the harbor. The time picker affects the preview and new games. Continuing uses the saved clock.

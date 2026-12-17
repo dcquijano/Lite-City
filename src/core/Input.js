@@ -79,6 +79,7 @@ export class Input extends Emitter {
     this.wheel = 0;
     this.locked = false;
     this.fallback = false; // pointer-lock unavailable => free look
+    this.touch = false; // on-screen controls drive input; there is no pointer to lock
     this.enabled = false; // gameplay input enabled
     this.gameplayContext = () => true;
     this.mx = 0;
@@ -148,8 +149,53 @@ export class Input extends Emitter {
     }
   }
 
+  /** Touch devices have no cursor: look deltas always apply and pointer lock is never requested. */
+  enableTouch() {
+    this.touch = true;
+    this.fallback = true;
+  }
+
+  /** Virtual key used by on-screen controls. Mirrors a physical key press, including the `keydown` event. */
+  virtualKey(code, isDown) {
+    if (!isDown) {
+      if (this.down.delete(code)) this.released.add(code);
+      return;
+    }
+    if (this.down.has(code)) return;
+    if (this.gameplayActive) {
+      this.pressed.add(code);
+      this.down.add(code);
+    }
+    this.emit('keydown', code, { code, shiftKey: false, repeat: false, target: null, preventDefault() {} });
+  }
+
+  /** Press or release whichever physical input is currently bound to `action`. */
+  virtualAction(action, isDown) {
+    const code = bindingCode(action);
+    if (code === 'Mouse0' || code === 'Mouse2') {
+      const button = code === 'Mouse0' ? 0 : 2;
+      if (isDown) {
+        if (!this.gameplayActive) return;
+        if (!this.mouseDown[button]) this.mousePressed[button] = true;
+        this.mouseDown[button] = true;
+      } else {
+        if (this.mouseDown[button]) this.mouseReleased[button] = true;
+        this.mouseDown[button] = false;
+      }
+      return;
+    }
+    this.virtualKey(code, isDown);
+  }
+
+  /** Camera drag from a touch look pad, in CSS pixels. */
+  addLook(dx, dy) {
+    if (!this.gameplayActive) return;
+    this.dx += dx;
+    this.dy += dy;
+  }
+
   requestLock() {
-    if (this.locked) return;
+    if (this.locked || this.touch) return;
     try {
       if (!this.target.requestPointerLock) { this.fallback = true; return; }
       const p = this.target.requestPointerLock();

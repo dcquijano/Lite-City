@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#07090d" />
   <meta name="description" content="Drive through Bayside Harbor, explore ten districts and play sixteen missions in Lite City." />
   <title>Lite City — Bayside Harbor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles/main.css" />
   <link rel="stylesheet" href="/styles/menu.css" />
   <link rel="stylesheet" href="/styles/hud.css" />
+  <link rel="stylesheet" href="/styles/touch.css" />
 </head>
 <body>
   <div id="app">
@@ -192,7 +194,7 @@
           <button class="tab active" data-tab="gfx">Graphics</button>
           <button class="tab" data-tab="audio">Audio</button>
           <button class="tab" data-tab="game">Gameplay</button>
-          <button class="tab hidden" id="tab-btn-desktop" data-tab="desktop">Desktop</button>
+          <button class="tab hidden" id="tab-btn-desktop" data-tab="desktop">App</button>
         </div>
         <div class="tab-body" id="tab-gfx">
           <div class="row"><label>Quality preset</label>

@@ -208,7 +208,7 @@ export class Minimap {
       <div class="map-canvas-wrap">
         <canvas tabindex="0" aria-label="City map. Arrow keys to pan, plus or minus to zoom, Enter sets a waypoint at the center."></canvas>
         <div class="map-reticle" aria-hidden="true"></div>
-        <div class="map-status">Drag to pan · Scroll to zoom · Click to set a waypoint</div>
+        <div class="map-status">${this.game.input?.touch ? 'Drag to pan · Use + and − to zoom · Tap to set a waypoint' : 'Drag to pan · Scroll to zoom · Click to set a waypoint'}</div>
       </div>
       <div class="map-legend">${LEGEND.map(({ color, icon, label }) => `<span><b style="background:${color}">${icon}</b>${label}</span>`).join('')}</div>`;
     const canvas = mount.querySelector('canvas');

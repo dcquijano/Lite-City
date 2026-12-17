@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
 import { CityLife } from '../social/CityLife.js';
 import { Input, bindingLabel } from './Input.js';
+import { TouchControls, detectTouch } from '../ui/TouchControls.js';
 import { settings } from './Settings.js';
 import { Assets } from './Assets.js';
 import { Particles } from './Particles.js';
@@ -86,6 +87,7 @@ export class Game {
     const tickP = (f, t) => this.ui?.setLoading(f, t);
     this.audio = new AudioManager();
     this.input = new Input(this.canvas);
+    if (detectTouch()) this.input.enableTouch();
 
     // renderer & scene
     const options = { antialias: !!settings.get('antialias'), powerPreference: 'high-performance', stencil: false };
@@ -151,6 +153,7 @@ export class Game {
     this.mission = new MissionSystem(this);
     this.hud = new HUD(this);
     this.life = new CityLife(this);
+    if (this.input.touch) this.touch = new TouchControls(this);
 
     tickP(0.82, 'Spawning citizens & traffic…');
     await tick();
@@ -231,7 +234,7 @@ export class Game {
     const r = this.renderer;
     const w = window.innerWidth, h = window.innerHeight;
     const scale = clamp(settings.get('resScale') * this.dynRes, 0.4, 1);
-    const ratio = Math.min(window.devicePixelRatio || 1, 2) * scale;
+    const ratio = Math.min(window.devicePixelRatio || 1, this.input?.touch ? 1.5 : 2) * scale;
     if (r && r.getPixelRatio() !== ratio) r.setPixelRatio(ratio);
     if (w !== this._canvasWidth || h !== this._canvasHeight) {
       this._canvasWidth = w;
@@ -983,6 +986,10 @@ export class Game {
       const lockHint = st === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback;
       this.hud.el.lock.classList.toggle('hidden', !lockHint);
     }
+    this.touch?.sync(
+      st === 'playing' && !this.ui.modalOpen && !!this.player?.alive,
+      !!this.player?.inVehicle,
+    );
   }
 
   fatal(err) {

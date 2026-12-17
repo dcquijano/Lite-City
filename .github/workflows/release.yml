@@ -1,4 +1,4 @@
-name: Release Windows Installer
+name: Release
 
 on:
   push:
@@ -10,63 +10,115 @@ permissions:
   contents: write
 
 jobs:
-  release-windows:
-    name: Build & Publish Windows Installer
+  windows:
+    name: Windows installer
     runs-on: windows-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run automated tests
-        run: npm test
-
-      - name: Build Windows installer and updater metadata
+      - run: npm ci
+      - run: npm test
+      - name: Build installer and updater metadata
         run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            release/Lite-City-Setup-*.exe
+            release/Lite-City-Setup-*.exe.blockmap
+            release/latest.yml
 
-      - name: Publish GitHub Release
-        shell: pwsh
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - run: npm run build
+      - name: Sync Capacitor project
+        run: npx cap sync android
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lite-city.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/lite-city.jks" >> "$GITHUB_ENV"
+            echo "Signing with the configured release keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. The APK is signed with a temporary debug key and cannot be installed over a build signed with a different key."
+          fi
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION=$(node -p "require('../package.json').version")
+          CODE=$(node -p "const [a,b,c]='$VERSION'.split('.').map(Number); a*10000+b*100+c")
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PappVersionName="$VERSION" -PappVersionCode="$CODE"
+          cp app/build/outputs/apk/release/app-release.apk "../Lite-City-$VERSION.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          if-no-files-found: error
+          path: Lite-City-*.apk
+
+  publish:
+    name: Publish GitHub release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (node -p "require('./package.json').version").Trim()
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="v$VERSION"; fi
+          ls -l dist-artifacts
 
-          $installer = (Get-Item "release\Lite-City-Setup-$version.exe").FullName
-          $blockmap = (Get-Item "release\Lite-City-Setup-$version.exe.blockmap").FullName
-          $manifest = (Get-Item "release\latest.yml").FullName
+          # Re-running a tag replaces its release so the updater metadata and installers always match.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id"); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
 
-          $releases = (gh api "repos/$env:GITHUB_REPOSITORY/releases") | ConvertFrom-Json
-          foreach ($rel in $releases) {
-            if ($rel.tag_name -eq $tag) {
-              Write-Host "Removing existing release $($rel.id) for tag $tag"
-              gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)"
-            }
-          }
+          cat > notes.md <<EOF
+          ## Lite City $TAG
 
-          $notes = @(
-            "## Lite City $tag (Windows x64)"
-            ""
-            "### Downloads"
-            "- **Lite-City-Setup-$version.exe** — Windows NSIS installer with Start Menu & Desktop shortcuts and built-in uninstaller."
-            "- **Lite-City-Setup-$version.exe.blockmap** & **latest.yml** — Self-updater differential update metadata."
-            ""
-            "### Features"
-            "- **Installer**: Choose install directory, create Desktop and Start Menu shortcuts, and launch after setup."
-            "- **Self-Updater**: Automatically checks GitHub Releases on launch with in-game download progress, release notes, SHA-512 verification, and one-click restart & install (**Main Menu** or **Settings -> Desktop**)."
-            "- **Uninstaller**: Uninstall directly from **Settings -> Desktop -> Uninstall**, the **Uninstall Lite City** Start Menu shortcut, or Windows **Settings -> Installed apps** (with an option to keep or remove save data)."
-          ) -join "`n"
+          ### Downloads
+          - **Android** — \`Lite-City-$VERSION.apk\`. Allow "Install unknown apps" for your browser, open the APK and play in landscape with the on-screen touch controls.
+          - **Windows (x64)** — \`Lite-City-Setup-$VERSION.exe\` installs with Start Menu and Desktop shortcuts and a built-in uninstaller.
+          - \`latest.yml\` and the \`.blockmap\` file feed the Windows self-updater and can be ignored.
 
-          gh release create $tag $installer $blockmap $manifest `
-            --title "Lite City $tag" `
-            --notes $notes
+          ### Updates
+          - Windows checks GitHub Releases on launch and updates in place (**Settings → App**).
+          - Android checks for a newer APK on launch and opens the download from **Settings → App**.
+          EOF
+
+          gh release create "$TAG" dist-artifacts/* --title "Lite City $TAG" --notes-file notes.md

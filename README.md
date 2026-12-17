@@ -24,8 +24,8 @@ Run `npm test` for automated checks and `npm run build` for the production bundl
 Download the latest Windows installer (`Lite-City-Setup-x.y.z.exe`) from [GitHub Releases](https://github.com/dcquijano/Lite-City/releases).
 
 * **Install** – Run the setup wizard to choose an install location and create Start Menu and Desktop shortcuts. Press **F11** or **Alt+Enter** in game to toggle fullscreen.
-* **Self-update** – Installed builds automatically check GitHub Releases for newer versions on launch and expose **Check for updates**, download progress, release notes and **Restart & install** directly in the main menu and **Settings → Desktop**. Updates use differential blockmaps and SHA-512 verification while preserving your saved progress.
-* **Uninstall** – Remove Lite City from **Settings → Desktop → Uninstall…**, the **Uninstall Lite City** Start Menu shortcut, or Windows **Settings → Installed apps**. Manual uninstall asks whether you want to keep or remove saved progress and local settings.
+* **Self-update** – Installed builds automatically check GitHub Releases for newer versions on launch and expose **Check for updates**, download progress, release notes and **Restart & install** directly in the main menu and **Settings → App**. Updates use differential blockmaps and SHA-512 verification while preserving your saved progress.
+* **Uninstall** – Remove Lite City from **Settings → App → Uninstall…**, the **Uninstall Lite City** Start Menu shortcut, or Windows **Settings → Installed apps**. Manual uninstall asks whether you want to keep or remove saved progress and local settings.
 
 To run or package the desktop app from source on Windows:
 
@@ -35,7 +35,26 @@ npm run electron:dev   # Vite dev server inside Electron
 npm run dist:win       # Builds release/Lite-City-Setup-<version>.exe, .blockmap and latest.yml
 ```
 
-Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) to test, build and publish the Windows installer and updater metadata directly to GitHub Releases.
+Pushing a version tag (`git tag v1.1.0 && git push origin v1.1.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) to test and build the Windows installer and the Android APK, then publish both, plus the updater metadata, to a single GitHub Release.
+
+## Android app
+
+Download `Lite-City-x.y.z.apk` from [GitHub Releases](https://github.com/dcquijano/Lite-City/releases), allow **Install unknown apps** for your browser or file manager, and open the file. The game runs fullscreen in landscape and needs Android 8.0 or newer. A recent phone is recommended. The first launch benchmarks your device and picks a graphics tier, and you can change it under **Settings → Graphics**.
+
+* **Move** – Touch and drag anywhere on the left half of the screen to get a floating joystick. Push it all the way out to sprint on foot.
+* **Look** – Drag on the right half of the screen.
+* **Actions** – Round buttons on the right: `FIRE`, `JUMP`, `USE` (E), `CAR` (F), `AIM`, `RELOAD`, `GUNS` and `DUCK` on foot; `GAS`, `BRAKE`, `DRIFT` (handbrake), `EXIT`, `USE`, `HORN` and `RADIO` while driving. `MAP`, `LIFE` and `PAUSE` sit along the top. The Android back button pauses and backs out of menus.
+* **Update** – The game checks GitHub Releases on launch. **Settings → App** shows a newer APK and opens its download in your browser. Uninstall by touching and holding the app icon.
+
+The touch controls also appear in any mobile browser, and on a desktop browser with `?touch=1` added to the address.
+
+```bash
+npm run android:sync                 # build the web bundle and copy it into android/
+cd android && gradlew assembleRelease # needs JDK 17+ and the Android SDK; the APK lands in android/app/build/outputs/apk/release
+node tools/generate_icon.mjs --android  # regenerate the launcher icons
+```
+
+Release builds are signed with the key in the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets. Without them the workflow falls back to a throwaway debug key, and phones will refuse to install that APK over one signed with a different key.
 
 ## City life
 

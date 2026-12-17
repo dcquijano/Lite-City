@@ -1,0 +1,10 @@
+{
+  "appId": "com.dcquijano.litecity",
+  "appName": "Lite City",
+  "webDir": "dist",
+  "backgroundColor": "#07090d",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

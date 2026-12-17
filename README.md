@@ -19,6 +19,24 @@ Try **Settings → Graphics → Weather → Storm**, then return to clear weathe
 
 Run `npm test` for automated checks and `npm run build` for the production bundle. Use `npm run preview` to serve it locally, or upload the contents of `dist/` to a static host. See [Architecture](ARCHITECTURE.md) for system boundaries, rendering tradeoffs and verification steps.
 
+## Windows desktop app, self-updater and uninstall
+
+Download the latest Windows installer (`Lite-City-Setup-x.y.z.exe`) from [GitHub Releases](https://github.com/dcquijano/Lite-City/releases).
+
+* **Install** – Run the setup wizard to choose an install location and create Start Menu and Desktop shortcuts. Press **F11** or **Alt+Enter** in game to toggle fullscreen.
+* **Self-update** – Installed builds automatically check GitHub Releases for newer versions on launch and expose **Check for updates**, download progress, release notes and **Restart & install** directly in the main menu and **Settings → Desktop**. Updates use differential blockmaps and SHA-512 verification while preserving your saved progress.
+* **Uninstall** – Remove Lite City from **Settings → Desktop → Uninstall…**, the **Uninstall Lite City** Start Menu shortcut, or Windows **Settings → Installed apps**. Manual uninstall asks whether you want to keep or remove saved progress and local settings.
+
+To run or package the desktop app from source on Windows:
+
+```bash
+npm ci
+npm run electron:dev   # Vite dev server inside Electron
+npm run dist:win       # Builds release/Lite-City-Setup-<version>.exe, .blockmap and latest.yml
+```
+
+Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) to test, build and publish the Windows installer and updater metadata directly to GitHub Releases.
+
 ## City life
 
 Press **L** or open **Esc → City life**. Use **Invite Lia** to bring your wife along on foot or in a passenger seat. Choose **Visit** to travel to Happiness, the juice bar or the marina. Choose **GPS** to drive there yourself. At Happiness, press **G** on foot to dance. At the counter press **E** to order a mango cooler for $10 per person. Walk to the end of the marina pier and press **E** for sunset. Your happiness, relationship, dates and invitation are saved. **Return to car** takes you back to an available owned car.

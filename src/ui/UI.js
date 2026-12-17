@@ -6,6 +6,7 @@ import { WEAPONS, WEAPON_ORDER } from '../combat/Weapons.js';
 import { fmtMoney, fmtTime } from '../utils/math.js';
 import { uiIcon, weaponIcon } from './icons.js';
 import { MenuInput } from './MenuInput.js';
+import { DesktopPanel } from './DesktopPanel.js';
 import { bindingLabel, WEAPON_ACTIONS } from '../core/Input.js';
 
 const $ = (id) => document.getElementById(id);
@@ -66,6 +67,7 @@ export class UI {
       $('shop-preview-stage').classList.add('hidden');
     }
     this.bind();
+    this.desktopPanel = new DesktopPanel(this);
   }
 
   get modalOpen() {
@@ -150,8 +152,9 @@ export class UI {
     for (const t of document.querySelectorAll('#settings-tabs .tab')) {
       t.addEventListener('click', () => {
         g.audio.click();
-        document.querySelectorAll('#settings-tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
-        for (const b of document.querySelectorAll('#screen-settings .tab-body')) b.classList.toggle('hidden', b.id !== 'tab-' + t.dataset.tab);
+        const panel = t.closest('.panel') || $('screen-settings');
+        panel.querySelectorAll('#settings-tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+        for (const b of panel.querySelectorAll('.tab-body')) b.classList.toggle('hidden', b.id !== 'tab-' + t.dataset.tab);
       });
     }
     // settings controls

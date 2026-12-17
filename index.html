@@ -113,9 +113,18 @@
           <button class="btn" id="btn-main-settings">Settings</button>
           <button class="btn" id="btn-main-controls">Controls</button>
           <button class="btn" id="btn-main-credits">Credits</button>
+          <button class="btn hidden" id="btn-quit-desktop">Quit to desktop</button>
         </nav>
         <div class="menu-save hidden" id="menu-save-info"></div>
         <button class="btn danger small hidden" id="btn-delete-save">Delete save</button>
+        <div class="desktop-update-bar hidden" id="desktop-main-update" role="status" aria-live="polite">
+          <div class="desktop-update-top">
+            <span class="desktop-ver" id="desktop-main-version"></span>
+            <span class="desktop-status" id="desktop-main-status"></span>
+            <button class="desktop-link-btn hidden" type="button" id="btn-main-update-action">Check updates</button>
+          </div>
+          <div class="desktop-progress hidden" id="desktop-main-progress"><i id="desktop-main-progress-fill"></i></div>
+        </div>
         <div class="menu-note" id="menu-note" role="status"></div>
       </div>
       <div class="harbor-light">
@@ -183,6 +192,7 @@
           <button class="tab active" data-tab="gfx">Graphics</button>
           <button class="tab" data-tab="audio">Audio</button>
           <button class="tab" data-tab="game">Gameplay</button>
+          <button class="tab hidden" id="tab-btn-desktop" data-tab="desktop">Desktop</button>
         </div>
         <div class="tab-body" id="tab-gfx">
           <div class="row"><label>Quality preset</label>
@@ -224,6 +234,36 @@
           <div class="row"><label>UI scale <output data-out="uiScale"></output></label><input type="range" min="0.8" max="1.2" step="0.05" data-setting="uiScale" /></div>
           <div class="row"><label>Subtitle size <output data-out="subtitleSize"></output></label><input type="range" min="12" max="28" step="1" data-setting="subtitleSize" /></div>
           <div class="row"><label>Colorblind-friendly palette</label><input type="checkbox" data-setting="colorblind" /></div>
+        </div>
+        <div class="tab-body hidden" id="tab-desktop">
+          <div class="row">
+            <label>Installed version</label>
+            <div class="desktop-inline"><strong id="desktop-version">v1.0.0</strong><span class="badge info" id="desktop-update-badge">Ready</span></div>
+          </div>
+          <div class="row desktop-col-row">
+            <div class="desktop-row-head">
+              <label>Updates</label>
+              <div class="desktop-actions">
+                <button class="btn inline" type="button" id="btn-desktop-check">Check for updates</button>
+                <button class="btn inline primary hidden" type="button" id="btn-desktop-download">Download update</button>
+                <button class="btn inline primary hidden" type="button" id="btn-desktop-install">Restart &amp; install</button>
+              </div>
+            </div>
+            <p class="desktop-note" id="desktop-update-msg" role="status" aria-live="polite">Updates are delivered from GitHub Releases.</p>
+            <div class="desktop-progress hidden" id="desktop-progress-wrap"><i id="desktop-progress-fill"></i></div>
+            <pre class="desktop-release-notes hidden" id="desktop-release-notes"></pre>
+          </div>
+          <div class="row">
+            <label>Release history</label>
+            <button class="btn inline" type="button" id="btn-desktop-releases">Open GitHub Releases</button>
+          </div>
+          <div class="row desktop-col-row">
+            <div class="desktop-row-head">
+              <label>Uninstall Lite City</label>
+              <button class="btn inline danger" type="button" id="btn-desktop-uninstall">Uninstall…</button>
+            </div>
+            <p class="desktop-note" id="desktop-uninstall-msg" role="status"></p>
+          </div>
         </div>
         <div class="panel-actions"><span id="settings-msg"></span><button class="btn primary" id="btn-settings-back">Back</button></div>
       </div>

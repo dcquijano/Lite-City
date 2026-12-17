@@ -555,3 +555,110 @@
   .life-head button { justify-self: start; grid-column: 1 / -1; }
 }
 @media(max-width:480px) { .life-grid { grid-template-columns: 1fr; } }
+
+/* ===== Desktop Updater & Uninstall UI ===== */
+.desktop-update-bar {
+  margin-top: 14px;
+  padding: 10px 12px;
+  width: min(308px, 100%);
+  border-radius: 4px;
+  background: rgba(8, 13, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.desktop-update-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+.desktop-ver {
+  font: 700 13px/1 var(--font);
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.desktop-status {
+  color: var(--text-soft);
+  flex: 1;
+  min-width: 110px;
+}
+.desktop-link-btn {
+  background: rgba(240, 180, 41, 0.16);
+  color: #ffe39b;
+  border: 1px solid rgba(240, 180, 41, 0.42);
+  border-radius: 3px;
+  padding: 4px 10px;
+  font: 700 12px/1.2 var(--font);
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.desktop-link-btn:hover, .desktop-link-btn:focus-visible {
+  background: var(--accent);
+  color: var(--accent-ink);
+  outline: none;
+}
+.desktop-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.desktop-col-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.desktop-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.desktop-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.desktop-actions .btn svg, #btn-desktop-uninstall svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.desktop-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.desktop-progress {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.desktop-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--accent), #ffd978);
+  transition: width 160ms var(--ease);
+}
+.desktop-release-notes {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  max-height: 130px;
+  overflow: auto;
+  border-radius: 3px;
+  background: rgba(6, 9, 15, 0.72);
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+  font: 400 12px/1.45 var(--font-body);
+  white-space: pre-wrap;
+}

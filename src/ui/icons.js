@@ -48,6 +48,11 @@ export const UI_SVG = {
   rain: iWrap('<path d="M17.5 15H7a4.2 4.2 0 0 1-.4-8.4A5.6 5.6 0 0 1 17.8 7.5 3.6 3.6 0 0 1 17.5 15z"/><line x1="8" y1="18" x2="7" y2="21"/><line x1="12.5" y1="18" x2="11.5" y2="21"/><line x1="17" y1="18" x2="16" y2="21"/>'),
   storm: iWrap('<path d="M17.5 14.5H7a4.2 4.2 0 0 1-.4-8.4A5.6 5.6 0 0 1 17.8 7 3.6 3.6 0 0 1 17.5 14.5z"/><polyline points="13 14.5 10.5 18.5 13.5 18.5 11 22"/>'),
   fog: iWrap('<path d="M17 13H7a4 4 0 0 1-.4-8A5.2 5.2 0 0 1 17.2 6 3.4 3.4 0 0 1 17 13z"/><line x1="4" y1="17" x2="20" y2="17"/><line x1="6" y1="20.5" x2="18" y2="20.5"/>'),
+  // Desktop actions
+  download: iWrap('<path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 19h16"/>'),
+  refresh: iWrap('<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/>'),
+  power: iWrap('<path d="M12 3v8"/><path d="M6.8 6.8a8 8 0 1 0 10.4 0"/>'),
+  trash: iWrap('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'),
 };
 
 export const weaponIcon = (id) => WEAPON_SVG[id] || WEAPON_SVG.fist;

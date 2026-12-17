@@ -1,20 +1,34 @@
 {
   "name": "lite-city-open-world",
   "version": "1.0.0",
-  "description": "LITE CITY - a lightweight browser-based 3D open-world action game (Three.js + Rapier + Vite).",
+  "description": "LITE CITY - a lightweight 3D open-world action game for browser and Windows desktop (Three.js + Rapier + Vite + Electron).",
   "private": true,
   "type": "module",
+  "main": "electron/main.js",
+  "author": "dcquijano",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dcquijano/Lite-City.git"
+  },
   "scripts": {
     "dev": "vite",
     "test": "node --test",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "icon:generate": "node tools/generate_icon.mjs",
+    "electron:dev": "node tools/electron_dev.mjs",
+    "electron:start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --config electron-builder.json --win nsis --x64 --publish never",
+    "dist:win:publish": "npm run build && electron-builder --config electron-builder.json --win nsis --x64 --publish always"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "electron-updater": "^6.8.11",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "vite": "^8.0.0"
   }
 }

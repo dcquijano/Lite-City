@@ -1,0 +1,54 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.dcquijano.litecity",
+  "productName": "Lite City",
+  "copyright": "Copyright © 2026 Lite City",
+  "directories": {
+    "buildResources": "build",
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "build/icon.ico",
+    "package.json",
+    "!node_modules/three/**/*",
+    "!node_modules/@dimforge/**/*"
+  ],
+  "asar": true,
+  "win": {
+    "icon": "build/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": true,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Lite City",
+    "menuCategory": "Lite City",
+    "uninstallDisplayName": "Lite City",
+    "deleteAppDataOnUninstall": false,
+    "runAfterFinish": true,
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico",
+    "installerHeaderIcon": "build/icon.ico",
+    "include": "build/installer.nsh",
+    "artifactName": "Lite-City-Setup-${version}.${ext}"
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "dcquijano",
+      "repo": "Lite-City",
+      "releaseType": "release"
+    }
+  ]
+}

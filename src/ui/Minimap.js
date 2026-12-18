@@ -182,8 +182,26 @@ export class Minimap {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
+    if (g.police?.searching) {
+      const lk = g.police.lastKnown;
+      const sx = D / 2 + ((lk.x - p.x) * cs - (lk.z - p.z) * sn) * k;
+      const sz = D / 2 + ((lk.x - p.x) * sn + (lk.z - p.z) * cs) * k;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(D / 2, D / 2, D / 2 - 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(sx, sz, 48 * k, 0, Math.PI * 2);
+      ctx.fillStyle = cvd ? 'rgba(86, 180, 233, 0.14)' : 'rgba(96, 143, 252, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = cvd ? '#56b4e9' : '#608ffc';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    }
     const color = flash ? (cvd ? '#56b4e9' : '#608ffc') : (cvd ? '#e69f00' : '#ff6171');
-    for (const b of police) drawBlip({ x: b.x, z: b.z, color, small: true }, false);
+    for (const b of police) drawBlip({ x: b.x, z: b.z, color, icon: b.icon, small: !b.icon }, false);
 
     // player arrow
     ctx.save();
@@ -375,7 +393,20 @@ export class Minimap {
     for(const b of DIVE_SITES) pin(b,10);
     for(const b of this.shopBlips()) pin(b,9);
     for(const b of blips) pin(b,b.small?5:10);
-    for(const b of g.getPoliceBlips()) pin({...b,color:POLICE.color},5);
+    if (g.police?.searching) {
+      const lk = g.police.lastKnown;
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(X(lk.x), Z(lk.z), Math.max(12, 48 * k), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(96, 143, 252, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = POLICE.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    for(const b of g.getPoliceBlips()) pin({...b,color:POLICE.color},b.icon?8:5);
     ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
     const boxes=[];
     function label(text,x,y,size,color) {

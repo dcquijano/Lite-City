@@ -17,11 +17,15 @@ export function traction(surface, wetness) {
 }
 
 /** One fixed step in vehicle-local space. Rapier resolves world contacts separately. */
-export function integrateDrive(out, type, controls, forward, lateral, yawRate, surface, wetness, health, dt) {
-  const grip = traction(surface, wetness);
+export function integrateDrive(out, type, controls, forward, lateral, yawRate, surface, wetness, health, dt, flat = 0, pull = 0) {
+  // Each shredded tire costs speed, traction and acceleration, and the car drags toward its bad side.
+  const flatF = clamp(flat, 0, 4) / 4;
+  const grip = traction(surface, wetness) * (1 - 0.3 * flatF);
   const resistance = (SURFACES[surface] || SURFACES.asphalt)[2];
-  const { throttle, brake, steer, handbrake } = controls;
-  const max = type.maxSpeed * (health < 0.3 ? 0.78 : 1)
+  const { throttle, brake } = controls;
+  const handbrake = controls.handbrake;
+  const steer = flatF ? clamp(controls.steer + pull * flatF * Math.min(1, Math.abs(forward) / 8), -1, 1) : controls.steer;
+  const max = type.maxSpeed * (health < 0.3 ? 0.78 : 1) * (1 - 0.62 * flatF)
     * (resistance >= 2 ? (type.id === 'pickup' ? 0.92 : 0.76) : 1);
   const speed = Math.abs(forward);
   // Longitudinal braking and cornering share the available tire force.

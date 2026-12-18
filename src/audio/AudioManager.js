@@ -58,6 +58,7 @@ export class AudioManager {
     this.cabin = false;
     this.paused = false;
     this.siren = null;
+    this.rotor = null;
     settings.on('change', (k) => {
       if (['master', 'sfx', 'music', 'ambient'].includes(k)) this._applyVolumes();
     });
@@ -591,6 +592,48 @@ export class AudioManager {
     s.o.frequency.setTargetAtTime(1000 * doppler, t, 0.055);
     s.sweep.gain.setTargetAtTime(315 * doppler, t, 0.055);
     s.g.gain.setTargetAtTime(0.16 * this._att(dist, 230), t, 0.075);
+  }
+
+  /** Chopping rotor loop for the pursuit helicopter. Pass a negative distance to silence it. */
+  updateRotor(dist, position = null, dt = 0, boost = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (dist < 0 || dist > 280) {
+      if (this.rotor) {
+        const r = this.rotor;
+        r.g.gain.setTargetAtTime(0, t, 0.2);
+        r.o.stop(t + 0.8);
+        r.lfo.stop(t + 0.8);
+        this.rotor = null;
+      }
+      return;
+    }
+    if (!this.ok) return;
+    if (!this.rotor) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 52;
+      const lfo = ctx.createOscillator(), chop = ctx.createGain();
+      lfo.type = 'square'; lfo.frequency.value = 12.5;
+      chop.gain.value = 0.5;
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 340; f.Q.value = 2.5;
+      const g = ctx.createGain(); g.gain.value = 0;
+      const amp = ctx.createGain(); amp.gain.value = 0.5;
+      const panner = this._newPanner(40);
+      lfo.connect(chop); chop.connect(amp.gain);
+      o.connect(f); f.connect(amp); amp.connect(g);
+      panner.connect(this.sfx);
+      g.connect(position ? panner : this.sfx);
+      o.onended = () => { o.disconnect(); f.disconnect(); amp.disconnect(); g.disconnect(); panner.disconnect(); };
+      lfo.onended = () => { lfo.disconnect(); chop.disconnect(); };
+      o.start(); lfo.start();
+      this.rotor = { o, g, lfo, panner, positioned: !!position };
+    }
+    const r = this.rotor;
+    if (position) positionAudio(r.panner, position, t);
+    r.lfo.frequency.setTargetAtTime(12.5 + boost * 4, t, 0.2);
+    r.g.gain.setTargetAtTime(0.34 * this._att(dist, 280), t, 0.12);
   }
 
   // ---- radio ----------------------------------------------------------------------------------------------

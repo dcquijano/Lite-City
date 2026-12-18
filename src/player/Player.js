@@ -315,8 +315,10 @@ export class Player {
     state.dive = this.diveDepth > .55;
     state.air = !this.grounded && !swimming;
     state.jumpPhase = state.air ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
-    state.crouch = this.crouch;
-    state.aim = this.aiming || (ranged && this.anim.attack >= 0);
+    const busted = g.state === 'dead' && g.deathKind === 'busted';
+    state.crouch = busted ? false : this.crouch;
+    state.armsUp = busted;
+    state.aim = !busted && (this.aiming || (ranged && this.anim.attack >= 0));
     state.sprint = this.sprinting;
     state.attack = this.anim.attack;
     state.attackKind = this.anim.attackKind;

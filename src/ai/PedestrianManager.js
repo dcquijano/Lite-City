@@ -49,6 +49,17 @@ export class PedestrianManager {
     p.speed = p.walkPace;
   }
 
+  pause(p, seconds) {
+    p.state = 'idle';
+    p.stateT = seconds;
+    p.speed = 0;
+    if (p.walkPace > 3.6) {
+      p.gesture = seconds >= 3.8 && Math.random() < .6 ? 'stretch' : 'wipeBrow';
+    } else {
+      p.gesture = pick(['checkWatch', 'checkWatch', seconds >= 3.8 ? 'stretch' : null, null]);
+    }
+  }
+
   // Opposing walkers pass on separate sides of the pavement, easing
   // back onto the crosswalk line at each corner.
   positionWalker(p) {
@@ -132,6 +143,7 @@ export class PedestrianManager {
         ped.spawn(x,z);
         ped.brave = Math.random() < .2;
         this.placeOnRing(ped,ring,s,Math.random()<.5 ? 1 : -1);
+        if (Math.random() < .16) this.pause(ped, rand(2.5, 6));
         added++;
         budget--;
       }
@@ -286,7 +298,10 @@ export class PedestrianManager {
         case 'idle':
           p.speed = 0;
           if (p.stateT <= 0) p.state = 'walk';
-          else if (p.friendly && dist2(p.x,p.z,player.x,player.z)<49) p.faceTo(player.x,player.z,4,dt);
+          else if (p.friendly && dist2(p.x,p.z,player.x,player.z) < 49) {
+            p.faceTo(player.x, player.z, 4, dt);
+            if (p.stateT > 1.2) p.gesture = 'greet';
+          }
           break;
         case 'wait': this._wait(p, dt, lay, time); break;
         case 'cross': this._cross(p, dt, lay, time); break;
@@ -367,8 +382,7 @@ export class PedestrianManager {
         }
       }
       if (Math.random() < 0.2) {
-        p.state = 'idle';
-        p.stateT = rand(2, 7);
+        this.pause(p, rand(2, 7));
         return;
       }
       if (Math.random() < 0.15) p.dir *= -1;
@@ -376,8 +390,7 @@ export class PedestrianManager {
     }
     // random idle on straights
     if (Math.random() < dt * 0.042 * (1 - rain * 0.9)) {
-      p.state = 'idle';
-      p.stateT = rand(2, 6);
+      this.pause(p, rand(2, 6));
       return;
     }
     p.s = (p.s + p.dir * step + ring.P) % ring.P;

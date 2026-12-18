@@ -101,7 +101,8 @@ export class CharacterModel {
     this.actions = {};
     for (const [k, clip] of Object.entries(clips)) {
       const act = this.mixer.clipAction(clip);
-      if (k === 'death' || k === 'jumpStart' || k === 'jumpLand' || k === 'hit' || k === 'enterVeh' || k.startsWith('melee') || k === 'reload') {
+      const gesture = ['greet', 'checkWatch', 'stretch', 'wipeBrow'].includes(k);
+      if (gesture || k === 'death' || k === 'jumpStart' || k === 'jumpLand' || k === 'hit' || k === 'enterVeh' || k.startsWith('melee') || k === 'reload') {
         act.setLoop(THREE.LoopOnce, 1);
         act.clampWhenFinished = true;
       }
@@ -156,7 +157,7 @@ export class CharacterModel {
    *   speed, air, jumpPhase('start'|'air'|'land'|null), crouch, aim, sprint,
    *   attack(-1..1), attackKind('punch'|'swing'), meleeCombo(0|1|2), meleeSeq,
    *   reloading, recoil, hitT, hitSeq, dead, ride, drive, entering,
-   *   armsUp, lookYaw, lookPitch, lod(0=full, 1=mid 15Hz, 2=far frozen)
+   *   gesture, gait, stridePhase, armsUp, lookYaw, lookPitch, lod(0=full, 1=mid 15Hz, 2=far frozen)
    * }
    */
   update(dt, st = {}) {
@@ -225,6 +226,15 @@ export class CharacterModel {
     } else if (st.crouch) {
       desired = speed > 0.35 ? 'crouchWalk' : 'crouchIdle';
       timeScale = speed > 0.35 ? clamp(speed / 2.2, 0.7, 1.4) : 1;
+    } else if (st.gesture && speed < .3 && !st.armsUp && !st.aim) {
+      desired = st.gesture;
+      fade = .22;
+    } else if (st.gait === 'jog' && speed > 3.6) {
+      desired = 'jog';
+      timeScale = clamp(speed / 4, .85, 1.35);
+    } else if (st.gait === 'stroll' && speed > .3) {
+      desired = 'stroll';
+      timeScale = clamp(speed / 1.38, .57, 1.5);
     } else if (st.sprint && speed > 5.5) {
       desired = 'sprint';
       timeScale = clamp(speed / 8.2, 0.85, 1.35);
@@ -240,7 +250,13 @@ export class CharacterModel {
     // before sampling, otherwise it accumulates on every animation tick.
     this.headBone.quaternion.copy(this.headPose);
     this.neckBone.quaternion.copy(this.neckPose);
+    const startingStride = st.stridePhase != null && desired !== this.curState &&
+      (desired === 'walk' || desired === 'stroll' || desired === 'jog');
     this._switchState(desired, fade, forceRestart);
+    if (startingStride) {
+      const action = this.actions[desired];
+      action.time = action.getClip().duration * st.stridePhase;
+    }
     const curAct = this.actions[this.curState];
     if (curAct) curAct.timeScale = timeScale;
     this.mixer.update(stepDt);

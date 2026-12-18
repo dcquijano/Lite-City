@@ -76,7 +76,12 @@ export class Pedestrian {
     this.kx = this.kz = 0;
     this.deadT = 0;
     this.speed = 0;
-    this.stepDistance = (Math.abs(x + z) % 1) * 0.7;
+    this.animationState.stridePhase = Math.abs(x + z) % 1;
+    this.stepDistance = this.animationState.stridePhase * .7;
+    this.gesture = null;
+    this.attackAnim = -1;
+    this.hitT = 0;
+    this.aimPose = false;
     this.armsUp = false;
     this.model.group.visible = true;
     this.model.group.rotation.set(0, yaw, 0);
@@ -172,8 +177,17 @@ export class Pedestrian {
     }
     const state = this.animationState;
     state.swim = m.group.position.y <= -SWIM_DEPTH;
-    state.dance = this.friendly && this.state === 'idle' &&
-      Math.hypot(this.x-this.game.player.x,this.z-this.game.player.z)<7 ? 2 : 0;
+    state.gesture = null;
+    state.gait = null;
+    if (this.role === 'civ') {
+      if (this.state === 'wait') state.gesture = 'lookBothWays';
+      if (this.state === 'idle') state.gesture = this.gesture;
+      if (this.state === 'walk') {
+        if (this.walkPace > 3.6) state.gait = 'jog';
+        else if (this.walkPace < 1.48) state.gait = 'stroll';
+      }
+      if (state.gesture && state.gesture !== 'greet') lookYaw = 0;
+    }
     state.speed = this.speed;
     state.aim = this.aimPose;
     state.attack = this.attackAnim;

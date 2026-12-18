@@ -117,3 +117,53 @@ test('two-way walkers keep separate lanes and new waterfront paths stay dry', t 
     }
   }
 });
+
+test('civilian gestures follow street activity and yield to a hit, fear and movement', t => {
+  const {game, crowd, drive} = street(t,'medium');
+  drive(HARBOR.x, HARBOR.z, HARBOR.yaw);
+  const p = crowd.pool[0];
+  p.spawn(HARBOR.x, HARBOR.z - 5);
+  const model = p.model;
+  const tick = () => p.animate(.05, game.camera.position, game.drawDistanceSq);
+  const simulate = frames => { for (let i=0; i<frames; i++) tick(); };
+  p.state = 'wait';
+  simulate(12);
+  assert.equal(model.curState, 'lookBothWays');
+  assert.ok(model.headBone.rotation.y > .5);
+  simulate(28);
+  assert.ok(model.headBone.rotation.y < -.5);
+  for (const gesture of ['checkWatch', 'wipeBrow', 'stretch', 'greet']) {
+    p.state = 'idle';
+    p.gesture = gesture;
+    simulate(20);
+    assert.equal(model.curState, gesture);
+    const action = model.actions[gesture];
+    assert.ok(action.getClip().validate());
+    const wrist = model.handR.getWorldPosition(new THREE.Vector3());
+    const head = model.headBone.getWorldPosition(new THREE.Vector3());
+    if (gesture === 'stretch' || gesture === 'greet') assert.ok(wrist.y > head.y);
+    if (gesture === 'wipeBrow') assert.ok(wrist.distanceTo(head) < .3);
+  }
+  p.hitT = .3;
+  tick();
+  assert.equal(model.curState,'hit');
+  p.hitT = 0;
+  p.armsUp = true;
+  tick();
+  assert.equal(model.curState,'idle');
+  p.armsUp = false;
+  p.state = 'walk';
+  for (const [speed, gait] of [[1.3,'stroll'],[1.7,'walk'],[3.9,'jog']]) {
+    p.walkPace = p.speed = speed;
+    tick();
+    assert.equal(model.curState, gait);
+  }
+  p.state = 'flee';
+  tick();
+  assert.equal(model.curState, 'run');
+  p.despawn();
+  p.spawn(HARBOR.x + 2, HARBOR.z);
+  tick();
+  assert.equal(model.curState, 'idle');
+  assert.equal(p.gesture, null);
+});

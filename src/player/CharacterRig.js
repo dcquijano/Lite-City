@@ -566,6 +566,63 @@ function buildWalkCycle(name, dur, stride, knee, armSwing, lean, bounce, hipY = 
   ]);
 }
 
+// Civilian gestures keep both feet planted. The wrists follow the shoulders
+// and elbows, with the head and chest leading each change of direction.
+function streetClips() {
+  const clips = {};
+  const rest = [0, 0, 0];
+  const left = [0, 0, .09], right = [0, 0, -.09], elbow = [-.16, 0, 0];
+  function gesture(name, times, poses) {
+    const tracks = Object.entries(poses).map(([bone, keys]) => qTrack(bone, times, keys));
+    clips[name] = new THREE.AnimationClip(name, times.at(-1), tracks);
+  }
+
+  gesture('greet', [0, .42, .65, .88, 1.1, 1.34, 1.6, 2.12], {
+    Chest: [rest, [0,.13,.04], [0,.17,.06], [0,.14,.04], [0,.16,.06], [0,.14,.04], [0,.1,.02], rest],
+    Head: [rest, [-.08,-.1,-.08], [.11,-.13,-.04], [-.03,-.12,0], rest, [.04,-.11,0], rest, rest],
+    UpperArmR: [right, [-2.22,0,-.73], [-2.48,0,-.8], [-2.4,0,-.76], [-2.48,0,-.8], [-2.4,0,-.76], [-2.12,0,-.7], right],
+    ForeArmR: [elbow, [-.85,0,.54], [-.78,0,.09], [-.78,0,1.18], [-.78,0,.09], [-.78,0,1.18], [-.9,0,.58], elbow],
+    HandR: [rest, rest, [0,0,-.24], [0,0,.24], [0,0,-.24], [0,0,.24], rest, rest],
+  });
+
+  gesture('checkWatch', [0, .38, .68, 1.28, 1.85, 2.4], {
+    Chest: [rest, [.05,.06,0], [.12,.12,0], [.14,.1,.02], [.08,.06,0], rest],
+    Head: [rest, [.18,0,0], [.52,.06,-.1], [.55,.04,-.1], [.16,0,0], rest],
+    UpperArmL: [left, [-.5,0,.24], [-.97,0,.1], [-.99,0,.12], [-.89,0,.1], left],
+    ForeArmL: [elbow, [-.7,0,-.5], [-1.27,0,-1.1], [-1.34,0,-1.04], [-1.19,0,-1], elbow],
+    UpperArmR: [right, [.08,0,-.08], [.13,0,-.16], [.12,0,-.14], [.06,0,-.1], right],
+  });
+
+  gesture('lookBothWays', [0, .5, 1.12, 1.86, 2.55, 3.1, 4.2], {
+    Chest: [rest, [.03,.32,0], [.05,.3,0], [.04,-.33,0], [.05,-.3,0], [.03,0,0], rest],
+    Neck: [rest, [0,.26,0], [0,.24,0], [0,-.27,0], [0,-.24,0], rest, rest],
+    Head: [rest, [0,.73,.04], [.05,.63,0], [0,-.74,-.04], [.04,-.67,0], [0,.1,0], rest],
+    UpperArmL: [left, [.19,0,.12], [.13,0,.11], [-.22,0,.09], [-.14,0,.1], left, left],
+    UpperArmR: [right, [-.22,0,-.1], [-.16,0,-.11], [.18,0,-.12], [.11,0,-.11], right, right],
+  });
+
+  const stretch = {
+    Chest: [rest, [-.04,0,0], [-.09,0,0], [-.06,.05,.18], [-.08,-.04,-.17], [-.02,0,0], rest],
+    Head: [rest, [-.12,0,0], [-.2,0,0], [-.1,0,-.08], [-.1,0,.08], [.08,0,0], rest],
+  };
+  for (const s of [-1, 1]) {
+    const side = s > 0 ? 'L' : 'R';
+    stretch['UpperArm' + side] = [.09,1.45,2.92,2.95,2.95,1.53,.09].map(z => [-.11,0,z*s]);
+    stretch['ForeArm' + side] = [0,.12,.68,.72,.72,.16,0].map(z => [-.16,0,z*s]);
+  }
+  gesture('stretch', [0, .53, 1, 1.68, 2.61, 3.22, 3.8], stretch);
+
+  gesture('wipeBrow', [0, .48, .92, 1.4, 1.84, 2.37], {
+    Chest: [rest, [.07,.09,0], [.1,.14,0], [.1,-.04,0], [.06,-.1,0], rest],
+    Head: [rest, [.08,0,0], [.18,0,.09], [.14,0,-.07], [.03,0,0], rest],
+    UpperArmR: [right, [-1.54,0,-.47], [-2.37,0,-.1], [-2.38,0,-.47], [-1.72,0,-.55], right],
+    ForeArmR: [elbow, [-1.12,0,.62], [-1.36,0,1.36], [-1.29,0,1.25], [-1.09,0,.65], elbow],
+  });
+  clips.stroll = buildWalkCycle('stroll', 1.08, .37, .47, .24, .01, .016);
+  clips.jog = buildWalkCycle('jog', .71, .63, 1.12, .52, .09, .055, .925);
+  return clips;
+}
+
 export function getCharacterClips() {
   if (_clips) return _clips;
 
@@ -727,6 +784,7 @@ export function getCharacterClips() {
   ]);
 
   _clips = {
+    ...streetClips(),
     dive:diveCycle(), swim:swimCycle(true), tread:swimCycle(false),
     dance:danceClip('dance',1), wave:danceClip('wave',-1),
     idle, walk, run, sprint, crouchIdle, crouchWalk,

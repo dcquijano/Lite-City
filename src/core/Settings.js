@@ -3,9 +3,9 @@ import { Emitter } from './Emitter.js';
 const KEY = 'litecity.settings.v1';
 
 export const PRESETS = {
-  low: { drawDistance: 140, resScale: 0.7, shadows: 0, postfx: false, ibl: false, maxPeds: 0.7, maxTraffic: 0.7, particles: 0.4, props: false },
-  medium: { drawDistance: 220, resScale: 0.9, shadows: 1024, postfx: false, ibl: true, maxPeds: 1, maxTraffic: 1, particles: 0.7, props: true },
-  high: { drawDistance: 340, resScale: 1, shadows: 2048, postfx: true, ibl: true, maxPeds: 1, maxTraffic: 1, particles: 1, props: true },
+  low: { drawDistance: 140, resScale: 0.7, shadows: 0, postfx: false, ibl: false, maxPeds: 0.7, maxTraffic: 20, particles: 0.4, props: false },
+  medium: { drawDistance: 220, resScale: 0.9, shadows: 1024, postfx: false, ibl: true, maxPeds: 1, maxTraffic: 28, particles: 0.7, props: true },
+  high: { drawDistance: 340, resScale: 1, shadows: 2048, postfx: true, ibl: true, maxPeds: 1, maxTraffic: 34, particles: 1, props: true },
 };
 
 const DEFAULTS = {
@@ -18,7 +18,7 @@ const DEFAULTS = {
   ibl: true, // image-based lighting from the procedural sky
   antialias: true, // MSAA (applies after restart)
   pedDensity: 1, // scaled by the graphics preset
-  trafficDensity: 1, // 1.0 == 10 active traffic cars
+  trafficDensity: 1, // multiplier for the preset’s moving traffic target
   fpsLimit: 0, // 0 == display refresh rate
   showFps: false,
   master: 0.8,

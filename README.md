@@ -163,7 +163,12 @@ arrow keys always rotate the camera.
   indicators), vertex-displacement crash dents, cracked windshields, suspension heave/roll/pitch weight transfer,
   speed-sensitive steering, handbrake drifting, and pooled tire smoke, skid marks, dust, water splashes, sparks, exhaust,
   bullet impact decals, brass shell casings, and muzzle flash lights.
-* **AI** – pedestrians walk sidewalks, wait for lights and cross; they flee from gunfire/explosions/traffic, some fight back.
+* **Pedestrians** stroll, walk or jog at different speeds. At crossings they look both ways.
+  People taking a break may stretch, wipe their brow or check the time. Friendly locals can wave as you pass.
+  Pedestrians flee from gunfire, explosions and dangerous traffic. Some fight back.
+* **Traffic** fills nearby streets and the road ahead. At 100% density the game targets 20 vehicles on Low,
+  28 on Medium and 34 on High. The traffic slider ranges from 0% to 200%. Parked cars and police pursuits
+  are separate from these targets.
   Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
   is spawned/despawned around the player and pooled.
 * **Combat** – fists, bat, pistol, SMG and shotgun with ammo, reloading, spread, recoil and hit-scan damage.
@@ -188,11 +193,11 @@ arrow keys always rotate the camera.
 * **Tiered shadows & post-FX** – contact blob shadows (`Low`), texel-snapped `1024×1024` directional shadow map (`Medium`), and 3-cascade `CSM` (`High`). Post-processing (`UnrealBloomPass`, time-of-day colour grading, vignette, `OutputPass`, and optional 4× MSAA) runs only on `High`.
 * **Quality tiers & Auto benchmark** – on first WebGL launch (`settings.fresh`), a ~3 s frame-time benchmark picks `Low`, `Medium`, or `High` automatically (or re-run via *Auto* in Settings). A frame-time EMA dynamic-resolution governor adjusts internal render scale (`55%–100%`) when frame time drifts past the tier target.
 
-| Tier | Res scale | Draw dist | Shadows | IBL | Post-FX | Ped / Traffic mult | Particles |
+| Tier | Res scale | Draw dist | Shadows | IBL | Post-FX | Pedestrians / Traffic at 100% | Particles |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Low** | 70% | 140 m | Off (contact blobs) | Off | Off | 70% / 70% | 40% |
-| **Medium** | 90% | 220 m | `1024` shadow map | On | Off | 100% / 100% | 70% |
-| **High** | 100% | 340 m | 3-cascade `CSM` | On | Bloom, grade and wet-road reflections | 100% / 100% | 100% |
+| **Low** | 70% | 140 m | Off (contact blobs) | Off | Off | 34 / 20 | 40% |
+| **Medium** | 90% | 220 m | `1024` shadow map | On | Off | 48 / 28 | 70% |
+| **High** | 100% | 340 m | 3-cascade `CSM` | On | Bloom, grade and wet-road reflections | 60 / 34 | 100% |
 
 ## Project structure
 

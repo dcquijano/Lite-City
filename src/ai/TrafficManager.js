@@ -6,14 +6,19 @@ import { settings } from '../core/Settings.js';
 import { clamp, dist2, pick, rand, angleDiff, wrapAngle } from '../utils/math.js';
 import * as THREE from 'three';
 
-const POOL = 22;
-const SPAWN_MIN = 70, SPAWN_MAX = 150, DESPAWN = 190;
+const MAX_POOL = 76; // 200% on high, plus space for hijacked or disabled cars
+const NEAR = 78, SPAWN_MAX = 148, DESPAWN = 165;
 const STOP_BACK = 6.9;
 const STUCK_TIMEOUT = 16;
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
 const _sph = new THREE.Sphere();
 const _v3 = new THREE.Vector3();
+
+function visible(x, z) {
+  _sph.set(_v3.set(x, 1, z), 5);
+  return _frustum.intersectsSphere(_sph);
+}
 
 function pedestrianGap(vehicle, ped, sinYaw, cosYaw, halfWidth, halfLength) {
   const dx = ped.x - vehicle.x, dz = ped.z - vehicle.z;
@@ -37,7 +42,13 @@ export class TrafficManager {
   }
 
   init() {
-    for (let i = 0; i < POOL; i++) {
+    this.ensurePool(this.targetCount + 3);
+  }
+
+  // Allocate extra vehicles only when the density slider or a hijack needs them.
+  ensurePool(count) {
+    while (this.pool.length < Math.min(MAX_POOL, count)) {
+      const i = this.pool.length;
       const t = i === 1 || i === 10 ? 'bus' : i === 2 ? 'spider' : i === 4 ? 'summit' : i === 6 ? 'volta' : pick(TRAFFIC_TYPES);
       const v = new Vehicle(this.game, t, pick(VEHICLE_TYPES[t].colors), 'traffic');
       v.pooled = true;
@@ -49,95 +60,174 @@ export class TrafficManager {
   }
 
   get targetCount() {
-    return Math.round(10 * settings.get('trafficDensity') * settings.preset.maxTraffic);
+    return Math.round(settings.preset.maxTraffic * clamp(settings.get('trafficDensity'), 0, 2));
   }
 
   inView(x, z) {
     const cam = this.game.camera;
     _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
-    _sph.set(_v3.set(x, 1, z), 4);
-    return _frustum.intersectsSphere(_sph);
+    return visible(x, z);
   }
 
   isAiDriven(v) {
     return v.role === 'traffic' && v.kinematic && v.aiData && !v.aiData.disabled && v.driver === 'npc';
   }
 
-  /** Put a pooled vehicle on a lane segment. */
-  spawn(v, initial = false) {
-    const g = this.game, lay = g.layout;
-    const px = g.player.x, pz = g.player.z;
-    const nearby = lay.nodes.filter(n => dist2(px, pz, n.x, n.z) <= (SPAWN_MAX + 65) ** 2);
-    if (!nearby.length) return false;
-    for (let tries = 0; tries < 16; tries++) {
-      const n = pick(nearby);
-      const d = Math.floor(Math.random() * 4);
-      const m = lay.neighbor(n, d);
-      if (!m) continue;
-      const A = lay.exitPoint(n, d), B = lay.entryPoint(m, d);
-      const t = rand(0.1, 0.85);
-      const x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t;
-      const d2 = dist2(x, z, px, pz);
-      if (d2 < SPAWN_MIN * SPAWN_MIN * (initial ? 0.25 : 1) || d2 > SPAWN_MAX * SPAWN_MAX) continue;
-      if (!initial && this.inView(x, z)) continue;
-      // lane free?
-      let blocked = false;
-      for (const o of g.vehicles.list) {
-        if (o !== v && o.active && dist2(o.x, o.z, x, z) < 100) { blocked = true; break; }
-      }
-      if (blocked) continue;
-      v.setActive(true);
-      v.resetState();
-      v.setKinematic(true);
-      v.driver = 'npc';
-      v.stolen = false;
-      v.place(x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
-      const hw = n.highway && d % 2 === 1;
-      v.aiData = {
-        mode: 'lane', node: m, entry: B, d, path: null, pi: 0, disabled: false, disabledT: 0,
-        cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (v.typeId === 'bus' ? 0.76 : v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
-        dout: planExit(lay, m, d), signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
-      };
-      v.speed = v.aiData.cruise * 0.7;
-      return true;
+  // A car on the next block behind a building does not fill the road ahead.
+  ahead(x, z, distance, fx, fz) {
+    const { player, layout } = this.game;
+    const dx = x - player.x, dz = z - player.z;
+    if (dx * fx + dz * fz < distance * .8) return false;
+    for (let k = 4; k < distance; k += 4) {
+      if (layout.insideBuilding(player.x + dx*k/distance, player.z + dz*k/distance)) return false;
     }
-    return false;
+    return true;
+  }
+
+  // Sample both directions of each nearby street, clear of the junctions.
+  laneSlots(initial, fx, fz) {
+    const { layout, player } = this.game;
+    const front = [], local = [], approach = [], other = [];
+    for (const n of layout.nodes) {
+      if (dist2(player.x, player.z, n.x, n.z) > (SPAWN_MAX + 70) ** 2) continue;
+      for (let d = 0; d < 4; d++) {
+        const m = layout.neighbor(n, d);
+        if (!m) continue;
+        const A = layout.exitPoint(n, d), B = layout.entryPoint(m, d);
+        const [dx, dz] = DIRS[d];
+        const length = (B.x - A.x)*dx + (B.z - A.z)*dz;
+        for (let s = rand(6, 11); s < length - 11; s += rand(16, 21)) {
+          const x = A.x + s*dx, z = A.z + s*dz;
+          const distance = Math.hypot(x - player.x, z - player.z);
+          if (distance < (initial ? 17 : 34) || distance > SPAWN_MAX) continue;
+          if (!initial && distance < 92 && visible(x, z)) continue;
+          const ahead = this.ahead(x, z, distance, fx, fz);
+          const slots = distance < NEAR ? (ahead ? front : local) : (ahead ? approach : other);
+          slots.push({ x, z, d, node: m, entry: B, remaining: length - s });
+        }
+      }
+    }
+    return { front, local, approach, other };
+  }
+
+  laneFree(v, { x, z, d }) {
+    const [dx, dz] = DIRS[d];
+    const [width, length] = v.type.size;
+    for (const o of this.game.vehicles.list) {
+      if (!o.active || dist2(o.x, o.z, x, z) > 25 ** 2) continue;
+      const ox = o.x - x, oz = o.z - z;
+      // Leave braking space along the lane without rejecting the opposing lane.
+      const lateral = Math.abs(ox*dz - oz*dx);
+      const aligned = Math.abs(Math.sin(o.yaw)*dx + Math.cos(o.yaw)*dz) > .96;
+      if (lateral > (width + (aligned ? o.type.size[0] : o.type.size[1]))/2 + .45) continue;
+      if (Math.abs(ox*dx + oz*dz) < (length + o.type.size[1])/2 + 10) return false;
+    }
+    for (const p of this.game.peds.pool) {
+      if (!p.active) continue;
+      const px = p.x - x, pz = p.z - z;
+      if (Math.abs(px*dz - pz*dx) < width/2 + 1 && Math.abs(px*dx + pz*dz) < length/2 + 9) return false;
+    }
+    return true;
+  }
+
+  spawn(v, { x, z, d, node, entry, remaining }) {
+    const { layout, worldTime, env } = this.game;
+    v.setActive(true);
+    v.resetState();
+    v.setKinematic(true);
+    v.driver = 'npc';
+    v.place(x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
+    const hw = node.highway && d % 2 === 1;
+    const bus = v.typeId === 'bus';
+    v.aiData = {
+      mode: 'lane', node, entry, d, path: null, pi: 0, disabled: false, disabledT: 0,
+      cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (bus ? 0.76 : v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
+      dout: planExit(layout, node, d), signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
+    };
+    v.speed = Math.min(v.aiData.cruise * .7, 9);
+    if (this._lightState(layout, node, d, worldTime) !== 0) {
+      v.speed = Math.min(v.speed, approachSpeed(remaining - STOP_BACK - (bus ? 1.95 : 0), 0, env.wetF));
+    }
+  }
+
+  populate(initial = false) {
+    const { player, camera, cam } = this.game;
+    const { x, z } = player;
+    const yaw = initial ? player.inVehicle?.yaw ?? player.yaw : cam.yaw;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const target = this.targetCount;
+    this.lastX = x;
+    this.lastZ = z;
+    _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_pv);
+
+    let active = 0, unavailable = 0, near = 0, ahead = 0;
+    const hidden = [];
+    for (const v of this.pool) {
+      if (!v.active) continue;
+      const distance = Math.hypot(v.x - x, v.z - z);
+      const offscreen = !visible(v.x, v.z);
+      if (v.role !== 'traffic' || v.driver === 'player') { unavailable++; continue; }
+      if (v.stolen || !this.isAiDriven(v)) {
+        if (!v.driver && distance > 130 && offscreen) this.recycle(v);
+        else unavailable++;
+        continue;
+      }
+      if ((distance > DESPAWN && offscreen) || distance > DESPAWN + 80) {
+        this.recycle(v);
+        continue;
+      }
+      active++;
+      if (distance < NEAR) near++;
+      if (distance < SPAWN_MAX && this.ahead(v.x, v.z, distance, fx, fz)) ahead++;
+      if (offscreen) hidden.push({ v, distance });
+    }
+    hidden.sort((a,b) => a.distance - b.distance);
+    while (active > target && hidden.length) {
+      this.recycle(hidden.pop().v);
+      active--;
+    }
+    const nearGoal = Math.round(target * .46), aheadGoal = Math.ceil(target * .26);
+    const canMove = () => hidden.length && hidden.at(-1).distance > 105;
+    if (active >= target && ((near >= nearGoal && ahead >= aheadGoal) || !canMove())) return;
+
+    this.ensurePool(target + unavailable);
+    const free = this.pool.filter(v => !v.active).reverse();
+    const { front, local, approach, other } = this.laneSlots(initial, fx, fz);
+    let budget = initial ? target : 6;
+    const fill = (slots, count) => {
+      let added = 0;
+      while (slots.length && added < count && budget > 0) {
+        const moving = active >= target;
+        const v = moving ? canMove() && hidden.at(-1).v : free.at(-1);
+        if (!v) break;
+        const i = Math.floor(Math.random() * slots.length);
+        const slot = slots[i];
+        slots[i] = slots[slots.length - 1];
+        slots.pop();
+        if (!this.laneFree(v, slot)) continue;
+        if (moving) this.recycle(hidden.pop().v);
+        else { free.pop(); active++; }
+        this.spawn(v, slot);
+        added++;
+        budget--;
+      }
+      return added;
+    };
+    const added = fill(front, Math.min(aheadGoal - ahead, Math.ceil(target * .17)));
+    fill(local, nearGoal - near - added);
+    fill(approach, aheadGoal - ahead - added);
+    for (const slots of [other, front, local, approach]) fill(slots, target - active);
   }
 
   update(dt) {
-    const g = this.game;
-    const px = g.player.x, pz = g.player.z;
     this.maintainT -= dt;
-    if (this.maintainT <= 0) {
-      this.maintainT = 0.5;
-      let active = 0;
-      for (const v of this.pool) {
-        if (!v.active) continue;
-        // recycle stolen/disabled vehicles when abandoned
-        if (v.stolen && v.driver === null && dist2(v.x, v.z, px, pz) > 130 * 130 && !this.inView(v.x, v.z)) {
-          this.recycle(v);
-          continue;
-        }
-        if (v.stolen) continue;
-        const d2 = dist2(v.x, v.z, px, pz);
-        if (d2 > DESPAWN * DESPAWN || (d2 > 110 * 110 && !this.inView(v.x, v.z) && v.aiData?.disabled && v.driver === null)) {
-          if (!this.inView(v.x, v.z) || d2 > (DESPAWN + 80) ** 2) { this.recycle(v); continue; }
-        }
-        active++;
-      }
-      if (active < this.targetCount) {
-        const free = this.pool.find((v) => !v.active);
-        if (free) this.spawn(free);
-      } else if (active > this.targetCount + 2) {
-        let w = null, wd = 0;
-        for (const v of this.pool) {
-          if (!v.active || v.stolen || v.driver === 'player') continue;
-          const d2 = dist2(v.x, v.z, px, pz);
-          if (d2 > wd && !this.inView(v.x, v.z)) { wd = d2; w = v; }
-        }
-        if (w) this.recycle(w);
-      }
+    const { x, z } = this.game.player;
+    const jumped = dist2(x, z, this.lastX, this.lastZ) > 90 ** 2;
+    if (this.maintainT <= 0 || jumped) {
+      this.maintainT = .3;
+      this.populate(jumped);
     }
     for (const v of this.pool) {
       if (!v.active || !v.aiData) continue;
@@ -172,7 +262,10 @@ export class TrafficManager {
     v.controls.throttle = 0; v.controls.brake = 0.4; v.controls.steer = 0;
     const g = this.game;
     g.audio.honkAt(g.camera.position.distanceTo(v.group.position), 1, v.group.position);
-    if (other && other.driver === 'player') g.police.reportCrime('hit_vehicle', v.x, v.z);
+    // An NPC hitting a stationary car is not a crime by its driver.
+    if (other?.driver === 'player' && Math.hypot(other.vx, other.vz) > 2.2) {
+      g.police.reportCrime('hit_vehicle', v.x, v.z);
+    }
   }
 
   _disabled(v, dt) {
@@ -205,6 +298,11 @@ export class TrafficManager {
       if (o === v || !o.active || o.kinematic || o.wrecked) continue;
       const dx = o.x - v.x, dz = o.z - v.z;
       if (dx * dx + dz * dz > 64) continue;
+      // Parallel curb parking leaves less clearance than a car's half-length.
+      const side = Math.abs(dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw));
+      const angle = v.yaw - o.yaw;
+      const extent = Math.abs(Math.cos(angle)) * o.type.size[0] + Math.abs(Math.sin(angle)) * o.type.size[1];
+      if (side > (T.size[0] + extent) / 2 + .1) continue;
       const rel = Math.hypot(o.vx - v.vx, o.vz - v.vz);
       if (v.distTo(o.x, o.z) < o.type.size[1] * 0.5 + 0.7 && (rel > 2.2 || Math.abs(o.speed) > 3)) {
         this.knock(v, o);
@@ -292,10 +390,14 @@ export class TrafficManager {
         if (ox * ox + oz * oz > 56 ** 2) continue;
         const f = ox * sy + oz * cy, r = -ox * cy + oz * sy;
         if (f <= 0) continue;
-        const ohw = o.type.size[0] / 2;
-        // oncoming/crossing cars matter only if they are laterally close
-        if (Math.abs(r) < halfW + ohw + 0.15) {
-          const gp = f - halfL - o.type.size[1] / 2;
+        // Use the same footprint as the impact check. A turning vehicle's
+        // front corner can extend well into our lane before its center does.
+        const [width, length] = o.type.size;
+        if (Math.abs(r) > halfW + Math.hypot(width, length) / 2 + .15) continue;
+        const angle = (o.yaw ?? v.yaw) - v.yaw;
+        const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+        if (Math.abs(r) < halfW + (width*c + length*s) / 2 + .15) {
+          const gp = f - halfL - (length*c + width*s) / 2;
           if (gp < gap) { gap = gp; blocker = o; }
         }
       }

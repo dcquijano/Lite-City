@@ -284,8 +284,9 @@ export class Player {
     this.speedNow = Math.hypot(mv.x, mv.z) / Math.max(dt, 0.0001);
 
     // facing
-    const firing = !swimming && (this.anim.attack >= 0 || this.aiming || ctl?.fire);
-    if (firing) this.yaw = dampAngle(this.yaw, camYaw, 18, dt);
+    const ranged = g.combat.currentWeapon.type === 'ranged';
+    const alignAim = !swimming && (this.anim.attack >= 0 || this.aiming || ctl?.fire || (ranged && !hasMove));
+    if (alignAim) this.yaw = dampAngle(this.yaw, camYaw, (this.aiming || ctl?.fire) ? 18 : 10, dt);
     else if (dl > 0 && this.speedNow > 0.4) this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 12, dt);
 
     // footsteps by surface + subtle dust/water feedback
@@ -306,7 +307,6 @@ export class Player {
     this.sidewalkY = damp(this.sidewalkY, onSide, 20, dt);
     m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
     m.group.rotation.y = this.yaw;
-    const ranged = g.combat.currentWeapon.type === 'ranged';
     const state = this.animationState;
     if (hasMove || ctl?.jump || ctl?.aim || ctl?.fire || ctl?.crouchToggle || this.hitT>0) g.life?.stopDance();
     state.dance = g.life?.dancing;

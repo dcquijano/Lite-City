@@ -111,6 +111,7 @@ export class ThirdPersonCamera {
       if (!freeLook) roll = clamp(v.yawRate * v.speed * 0.0017, -0.032, 0.032);
     } else {
       const aim = p.aiming;
+      const ranged = g.combat?.currentWeapon?.type === 'ranged' && !p.swimming;
       tx = p.x;
       ty = p.y + p.sidewalkY + (p.crouch ? 1.15 : 1.58);
       if (p.diveDepth > .55) {
@@ -121,8 +122,8 @@ export class ThirdPersonCamera {
         this.pitch = Math.max(this.pitch, -.04);
       }
       tz = p.z;
-      dist = aim ? 2.45 : p.sprinting ? 4.65 : 4.05;
-      shoulder = aim ? 0.68 : 0.16;
+      dist = aim ? 2.45 : p.sprinting ? 4.65 : ranged ? 3.55 : 4.05;
+      shoulder = aim ? 0.68 : ranged ? 0.52 : 0.18;
       fovT = baseFov + (aim ? -14 : p.sprinting ? 5 : 0);
     }
 
@@ -147,8 +148,13 @@ export class ThirdPersonCamera {
     const fx = Math.sin(this.yaw) * cp, fy = -sp, fz = Math.cos(this.yaw) * cp;
     const rx = -Math.cos(this.yaw), rz = Math.sin(this.yaw);
 
-    // 3-probe spring arm wall collision (center + left/right shoulder probes)
-    const bx = this.target.x + rx * this.shoulder, by = this.target.y, bz = this.target.z + rz * this.shoulder;
+    // Keep the right-shoulder offset out of adjacent walls, then cast the 3-probe spring arm.
+    let effShoulder = this.shoulder;
+    if (effShoulder > 0.05) {
+      const shHit = g.physics.raycast(this.target.x, this.target.y, this.target.z, rx, 0, rz, effShoulder + 0.32, RAY_CAM);
+      if (shHit) effShoulder = Math.max(0, shHit.t - 0.32);
+    }
+    const bx = this.target.x + rx * effShoulder, by = this.target.y, bz = this.target.z + rz * effShoulder;
     let clearD = this.dist;
     for (const off of [0, -0.26, 0.26]) {
       const hit = g.physics.raycast(bx + rx * off, by, bz + rz * off, -fx, -fy, -fz, this.dist + 0.35, RAY_CAM);

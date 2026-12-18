@@ -193,7 +193,7 @@ export class Game {
     });
     this.input.on('keydown', (code, event) => this.onKey(code, event));
     this.canvas.addEventListener('mousedown', () => {
-      if (this.state === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback) this.input.requestLock();
+      if (this.state === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback) this.input.requestLock(true);
     });
     if (settings.fresh && this.input.touch) settings.applyPreset('low', true);
     this.applyGraphics();
@@ -343,6 +343,8 @@ export class Game {
     this.failedMission = null;
     this.state = 'playing';
     this.input.enabled = true;
+    this.input.lockFails = 0;
+    if (!this.input.touch) this.input.fallback = false;
     this.hud.show();
     this.hud.setWanted(0, false);
     this.hud.setObjective(null);
@@ -444,6 +446,8 @@ export class Game {
     this.ui.closeAll();
     this.state = 'playing';
     this.input.enabled = true;
+    this.input.lockFails = 0;
+    if (!this.input.touch) this.input.fallback = false;
     this.audio.resume();
     this.input.requestLock();
   }
@@ -783,6 +787,8 @@ export class Game {
     this.cam.yaw = 0;
     this.state = 'playing';
     this.input.enabled = true;
+    this.input.lockFails = 0;
+    if (!this.input.touch) this.input.fallback = false;
     this.hud.setWanted(0, false);
     this.hud.setArrest(0);
     this.combat.refreshWeaponState();

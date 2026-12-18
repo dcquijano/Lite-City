@@ -1,5 +1,6 @@
 import { Emitter } from './Emitter.js';
 import { settings } from './Settings.js';
+import { clamp } from '../utils/math.js';
 
 const PREVENT = new Set(['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'AltLeft', 'AltRight']);
 const CODE_FORMAT = /^[A-Z][A-Za-z0-9]{0,39}$/;
@@ -84,6 +85,10 @@ export class Input extends Emitter {
     this.gameplayContext = () => true;
     this.mx = 0;
     this.my = 0;
+    this._lastMoveX = null;
+    this._lastMoveY = null;
+    this._skipNextMove = 0;
+    this._clickLockPending = false;
 
     window.addEventListener('keydown', (e) => this._key(e, true));
     window.addEventListener('keyup', (e) => this._key(e, false));
@@ -96,14 +101,21 @@ export class Input extends Emitter {
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === target;
-      if (this.locked) { this.lockFails = 0; this.fallback = false; }
+      this._clickLockPending = false;
+      if (this.locked) {
+        this.lockFails = 0;
+        this.fallback = false;
+        this._skipNextMove = 1;
+        this.dx = this.dy = 0;
+      }
       if (was && !this.locked) this.emit('unlock');
       if (!was && this.locked) this.emit('lock');
     });
     document.addEventListener('pointerlockerror', () => {
-      // only switch to free-look after repeated failures (e.g. sandboxed iframe)
-      this.lockFails = (this.lockFails || 0) + 1;
-      if (this.lockFails >= 3) this.fallback = true;
+      // Only switch to free-look after repeated failures on actual user clicks,
+      // not on Esc-cooldown or programmatic lock attempts (map/pause close).
+      if (this._clickLockPending) this._recordLockFail();
+      this._clickLockPending = false;
       this.emit('lockerror');
     });
   }
@@ -131,6 +143,10 @@ export class Input extends Emitter {
     if (e.button > 2) return;
     if (isDown) {
       if (!this.gameplayActive) return;
+      // Clicking the canvas solely to acquire desktop pointer lock must not fire a stray shot.
+      if (e.button === 0 && !this.locked && !this.fallback && !this.touch && this.target?.requestPointerLock) {
+        return;
+      }
       if (!this.mouseDown[e.button]) this.mousePressed[e.button] = true;
       this.mouseDown[e.button] = true;
     } else {
@@ -144,8 +160,22 @@ export class Input extends Emitter {
     this.my = e.clientY;
     if (!this.gameplayActive) return;
     if (this.locked || this.fallback) {
-      this.dx += e.movementX || 0;
-      this.dy += e.movementY || 0;
+      if (this._skipNextMove > 0) {
+        this._skipNextMove--;
+        this._lastMoveX = e.clientX;
+        this._lastMoveY = e.clientY;
+        return;
+      }
+      let dx = e.movementX || 0;
+      let dy = e.movementY || 0;
+      if (!dx && !dy && this.fallback && !this.touch && this._lastMoveX != null) {
+        dx = e.clientX - this._lastMoveX;
+        dy = e.clientY - this._lastMoveY;
+      }
+      this._lastMoveX = e.clientX;
+      this._lastMoveY = e.clientY;
+      this.dx += clamp(dx, -220, 220);
+      this.dy += clamp(dy, -220, 220);
     }
   }
 
@@ -194,14 +224,26 @@ export class Input extends Emitter {
     this.dy += dy;
   }
 
-  requestLock() {
+  _recordLockFail() {
+    this.lockFails = (this.lockFails || 0) + 1;
+    if (this.lockFails >= 3) this.fallback = true;
+  }
+
+  requestLock(fromClick = false) {
     if (this.locked || this.touch) return;
+    this._clickLockPending = fromClick;
     try {
-      if (!this.target.requestPointerLock) { this.fallback = true; return; }
+      if (!this.target.requestPointerLock) { this.fallback = true; this._clickLockPending = false; return; }
       const p = this.target.requestPointerLock();
-      if (p && p.catch) p.catch(() => { if (!this.locked) this.fallback = true; });
+      if (p && p.catch) {
+        p.catch(() => {
+          if (!this.locked && fromClick) this._recordLockFail();
+          this._clickLockPending = false;
+        });
+      }
     } catch (err) {
-      this.fallback = true;
+      if (fromClick) this._recordLockFail();
+      this._clickLockPending = false;
     }
   }
   exitLock() {
@@ -257,6 +299,7 @@ export class Input extends Emitter {
   reset() {
     this.down.clear();
     this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
+    this._lastMoveX = this._lastMoveY = null;
     this.endFrame();
   }
 }

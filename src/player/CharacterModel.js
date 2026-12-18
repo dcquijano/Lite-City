@@ -289,7 +289,8 @@ export class CharacterModel {
       fR.rotation.set(-0.25, 0, 0);
     } else if (ranged && !st.reloading && !st.ride && !st.drive && st.attack < 0) {
       const w = Math.max(this.aimBlend, 0.35);
-      const aimX = lerp(-0.55, -1.48, this.aimBlend) - (st.recoil || 0) * 0.28;
+      const pitchOff = (st.lookPitch || 0) * 0.55 * this.aimBlend;
+      const aimX = lerp(-0.55, -1.48, this.aimBlend) + pitchOff - (st.recoil || 0) * 0.28;
       uR.rotation.x = lerp(uR.rotation.x, aimX, w);
       uR.rotation.y = lerp(uR.rotation.y, 0.08 * this.aimBlend, w);
       uR.rotation.z = lerp(uR.rotation.z, -0.04, w);
@@ -298,12 +299,12 @@ export class CharacterModel {
         // Bend the firing elbow to seat the stock and bring the support
         // hand across the chest. Counter-rotate the socket to level the barrel.
         const a = this.aimBlend;
-        uR.rotation.x = lerp(uR.rotation.x, -0.6 - (st.recoil || 0) * 0.19, a);
+        uR.rotation.x = lerp(uR.rotation.x, -0.6 + pitchOff - (st.recoil || 0) * 0.19, a);
         uR.rotation.y *= 1 - a;
         uR.rotation.z = lerp(uR.rotation.z, 0.12, a);
         fR.rotation.x = lerp(fR.rotation.x, -1.57, a);
         fR.rotation.z = lerp(fR.rotation.z, 0.28, a);
-        uL.rotation.x = lerp(uL.rotation.x, -1.17, a);
+        uL.rotation.x = lerp(uL.rotation.x, -1.17 + pitchOff, a);
         uL.rotation.z = lerp(uL.rotation.z, -0.56, a);
         fL.rotation.x = lerp(fL.rotation.x, -0.44, a);
         fL.rotation.z = lerp(fL.rotation.z, -0.24, a);

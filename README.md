@@ -137,6 +137,7 @@ Only the first unfinished mission is visible. Follow the gold route and press **
 | `Q` | Radio on / next station / off |
 | `M` | World map (click to set a waypoint) |
 | `Esc` | Pause menu |
+| `` ` `` or type code | Cheat codes — press `` ` `` or type any cheat code (`HESOYAM`, `GODMODE`, `CLEARWANTED`, etc.) directly during gameplay |
 
 The browser releases the mouse when you press `Esc`, which opens the pause menu. Click the game (or press *Resume*)
 to capture the mouse again. If pointer lock is unavailable the game falls back to free-look mouse movement and the
@@ -179,8 +180,8 @@ arrow keys always rotate the camera.
 * **Missions** – Sixteen missions including the three rival races, the bus route, the six coastal missions and Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
   challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.
-* **Economy** – cash, mission rewards, vehicles (buy/repair/sell/recover), healing, armor, weapons, ammunition and
-  clothing customisation. Progress is saved to `localStorage` (autosave every 45 s, on shops/missions, and manually from
+* **Economy** – cash, mission rewards, vehicles (buy, customize with paint/rims/spoilers/engine/brakes/run-flat tires, repair body and flat tires, sell, recover), healing, armor, weapons, ammunition and
+  clothing customisation. Progress is saved across 3 slots in `localStorage` with automatic rolling backups and JSON export/import (autosave every 45 s, on shops/missions, and manually from
   the pause menu).
 * **Environment & Ambient Life** – smooth day/night cycle with golden hour, blue hour, and night colour grading; procedural sky gradient dome, dynamic sun & moon, stars, clouds, horizon-matched fog, PMREM sky image-based lighting (`IBL`); 5 smooth weather states (**Clear**, **Overcast**, **Light Rain**, **Storm** with sky/world lightning flashes & distance-delayed thunder, and **Fog**); instanced wind-slanted rain streaks and ground rain splashes; wet PBR road & sidewalk shaders with darkened albedo, lowered roughness, and noise-masked rippling puddles; night emissive neon storefront & landmark accents, volumetric additive streetlight cones, wet-road light pooling, lit windows, and vehicle headlights; plus ambient flocking birds, wind-rippling landmark flags, rising downtown/industrial steam vents, and distant night sirens.
 

@@ -21,13 +21,14 @@ const LOOK_GAIN = 1.9; // touch px -> mouse-equivalent px
 // r / b are offsets from the bottom-right corner, in px.
 const PAD = [
   // on foot
-  { mode: 'foot', label: 'FIRE', action: 'attack', size: 90, r: 18, b: 18, cls: 'primary' },
+  { mode: 'foot', label: 'FIRE', action: 'attack', size: 90, r: 18, b: 18, cls: 'primary no-swim' },
   { mode: 'foot', label: 'JUMP', action: 'jump', size: 66, r: 120, b: 20 },
   { mode: 'foot', label: 'USE', action: 'interact', size: 56, r: 18, b: 118, hint: true },
   { mode: 'foot', label: 'CAR', action: 'vehicle', size: 56, r: 88, b: 104, hint: true },
-  { mode: 'foot', label: 'AIM', action: 'aim', size: 54, r: 156, b: 100 },
-  { mode: 'foot', label: 'RELOAD', action: 'reload', size: 48, r: 18, b: 186, small: true },
-  { mode: 'foot', label: 'GUNS', action: 'weaponWheel', size: 48, r: 80, b: 172, small: true },
+  { mode: 'foot', label: 'AIM', action: 'aim', size: 54, r: 156, b: 100, cls: 'no-swim' },
+  { mode: 'foot', label: 'RELOAD', action: 'reload', size: 48, r: 18, b: 186, small: true, cls: 'no-swim' },
+  { mode: 'foot', label: 'GUNS', action: 'weaponWheel', size: 48, r: 80, b: 172, small: true, cls: 'no-swim' },
+  { mode: 'foot', label: 'DANCE', action: 'dance', size: 46, r: 144, b: 166, small: true, cls: 'no-swim' },
   { mode: 'foot', label: 'DUCK', action: 'crouch', size: 48, r: 202, b: 22, small: true },
   // driving
   { mode: 'veh', label: 'GAS', action: 'forward', size: 96, r: 18, b: 18, cls: 'primary' },
@@ -248,8 +249,12 @@ export class TouchControls {
     const swimming = !!this.game.player?.swimming;
     if (swimming !== this.swimming) {
       this.swimming = swimming;
+      this.root.dataset.swim = swimming ? 'true' : 'false';
       this.dive.textContent = swimming ? 'DIVE' : 'DUCK';
       this.rise.textContent = swimming ? 'RISE' : 'JUMP';
+      if (swimming) {
+        for (const btn of this.buttons) if (btn.classList.contains('no-swim')) btn.releaseNow();
+      }
     }
     const cannon = !!this.game.player?.inVehicle?.turret;
     if (!cannon) this.cannon.releaseNow();

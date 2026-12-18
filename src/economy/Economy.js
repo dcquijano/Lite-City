@@ -144,7 +144,10 @@ export class Economy extends Emitter {
   toJSON() {
     return {
       driver: this.driver, cash: this.cash,
-      vehicles: this.vehicles.map((v) => ({ uid: v.uid, type: v.type, color: v.color, health: v.health, x: v.x, z: v.z, yaw: v.yaw, destroyed: v.destroyed })),
+      vehicles: this.vehicles.map((v) => ({
+        uid: v.uid, type: v.type, color: v.color, health: v.health, x: v.x, z: v.z, yaw: v.yaw, destroyed: v.destroyed,
+        ...(v.upgrades ? { upgrades: v.upgrades } : {}),
+      })),
       nextUid: this.nextUid,
       ownedClothes: [...this.ownedClothes],
       equipped: this.equipped,

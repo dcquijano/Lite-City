@@ -1,6 +1,6 @@
 {
   "name": "lite-city-open-world",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "LITE CITY - a lightweight 3D open-world action game for browser and Windows desktop (Three.js + Rapier + Vite + Electron).",
   "private": true,
   "type": "module",

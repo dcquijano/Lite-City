@@ -12,6 +12,49 @@ export const codes = {
 };
 
 const toggles = new Map([['GODMODE','god'],['INFINITEAMMO','ammo'],['GILLS','oxygen']]);
+const CODE_KEYS = Object.keys(codes).sort((a, b) => b.length - a.length);
+const MAX_CODE_LEN = Math.max(...CODE_KEYS.map((k) => k.length));
+
+/** Extracts an uppercase A-Z letter from a KeyboardEvent `key` or `code`, or '' if not a letter. */
+function toLetter(keyOrCode) {
+  if (typeof keyOrCode !== 'string') return '';
+  if (/^[a-zA-Z]$/.test(keyOrCode)) return keyOrCode.toUpperCase();
+  if (/^Key[A-Z]$/.test(keyOrCode)) return keyOrCode[3];
+  return '';
+}
+
+/**
+ * Rolling keyboard buffer that recognizes cheat codes typed directly during live gameplay
+ * (GTA-style) without opening any menu or input box.
+ */
+export class CheatBuffer {
+  constructor(timeoutMs = 2500) {
+    this.timeoutMs = timeoutMs;
+    this.buffer = '';
+    this.lastAt = 0;
+  }
+
+  clear() {
+    this.buffer = '';
+    this.lastAt = 0;
+  }
+
+  /** Push a key press; returns the matched cheat code string or null. */
+  push(keyOrCode, now = Date.now()) {
+    const ch = toLetter(keyOrCode);
+    if (!ch) return null;
+    if (this.buffer && now - this.lastAt > this.timeoutMs) this.buffer = '';
+    this.lastAt = now;
+    this.buffer = (this.buffer + ch).slice(-MAX_CODE_LEN);
+    for (const code of CODE_KEYS) {
+      if (this.buffer.endsWith(code)) {
+        this.buffer = '';
+        return code;
+      }
+    }
+    return null;
+  }
+}
 
 export function applyCheat(g, input) {
   const code = input.trim().toUpperCase();

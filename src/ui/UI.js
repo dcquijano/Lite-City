@@ -103,14 +103,44 @@ export class UI {
     }
     on('btn-continue', () => g.continueGame());
     on('btn-new', () => {
-      if (SaveSystem.has()) this.confirm('Start a new game?', 'Your existing save will be overwritten.', () => g.startNewGame());
+      if (SaveSystem.has()) this.confirm(`Start a new game in Slot ${SaveSystem.activeSlot}?`, 'The existing save in this slot will be overwritten (a backup is kept automatically).', () => g.startNewGame());
       else g.startNewGame();
     });
     on('btn-main-settings', () => this.openSettings());
     on('btn-main-controls', () => this.open('controls'));
     on('btn-main-credits', () => this.open('credits'));
     on('btn-credits-back', () => this.back());
-    on('btn-delete-save', () => this.confirm('Delete save?', 'This permanently removes your progress.', () => { SaveSystem.clear(); this.refreshMain(); }));
+    for (const btn of document.querySelectorAll('#save-slots [data-slot]')) {
+      btn.addEventListener('click', () => {
+        g.audio.init(); g.audio.click();
+        SaveSystem.setActiveSlot(parseInt(btn.dataset.slot, 10));
+        $('menu-note').textContent = '';
+        this.refreshMain();
+      });
+    }
+    on('btn-export-save', () => {
+      const json = SaveSystem.exportSlot();
+      if (!json) { $('menu-note').textContent = 'No save in this slot to export.'; return; }
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lite-city-slot-${SaveSystem.activeSlot}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      $('menu-note').textContent = `Exported Slot ${SaveSystem.activeSlot} backup.`;
+    });
+    on('btn-import-save', () => $('import-save-file')?.click());
+    $('import-save-file')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const text = await file.text();
+      const res = SaveSystem.importSlot(text);
+      $('menu-note').textContent = res.ok ? `Imported save into Slot ${res.slot}.` : res.error;
+      this.refreshMain();
+    });
+    on('btn-delete-save', () => this.confirm(`Delete Slot ${SaveSystem.activeSlot} save?`, 'This permanently removes your progress and backup for this slot.', () => { SaveSystem.clear(); this.refreshMain(); }));
     // pause
     $('cheat-list').innerHTML = Object.entries(codes).map(([code,desc]) =>
       `<div><b>${code}</b>${desc}</div>`).join('');
@@ -141,7 +171,7 @@ export class UI {
     on('btn-restart-mission', () => { g.resume(); g.mission.restart(); });
     on('btn-abort-mission', () => { g.mission.abort(); this.refreshPause(); this.renderMissions(); });
     on('btn-save', () => {
-      $('pause-save-status').textContent = g.saveGame(false) ? 'Game saved' : 'Save unavailable';
+      $('pause-save-status').textContent = g.saveGame(false) ? `Saved to Slot ${SaveSystem.activeSlot}` : 'Save unavailable';
       this.refreshPause();
     });
     on('btn-quit', () => this.confirm('Quit to main menu?', 'Progress since the last save will be saved automatically.', () => g.quitToMenu()));
@@ -274,13 +304,20 @@ export class UI {
     this.syncFocus();
   }
   refreshMain() {
+    const slots = SaveSystem.listSlots();
+    for (const btn of document.querySelectorAll('#save-slots [data-slot]')) {
+      const s = slots.find((item) => item.slot === parseInt(btn.dataset.slot, 10));
+      btn.setAttribute('aria-pressed', String(!!s?.active));
+      btn.classList.toggle('filled', !!s?.info);
+    }
     const info = SaveSystem.info();
     $('btn-continue').classList.toggle('hidden', !info);
     $('btn-new').classList.toggle('primary', !info);
     $('menu-save-info').classList.toggle('hidden', !info);
     $('btn-delete-save').classList.toggle('hidden', !info);
+    $('btn-export-save')?.classList.toggle('hidden', !info);
     $('menu-save-info').innerHTML = info
-      ? `<b>${fmtMoney(info.cash)}</b> · ${info.missions} mission${info.missions === 1 ? '' : 's'} complete · ${Math.floor(info.playTime / 60)} min played`
+      ? `<b>Slot ${SaveSystem.activeSlot}</b> · <b>${fmtMoney(info.cash)}</b> · ${info.missions} mission${info.missions === 1 ? '' : 's'} complete · ${Math.floor(info.playTime / 60)} min played`
       : '';
   }
 

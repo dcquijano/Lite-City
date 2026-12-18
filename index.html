@@ -117,8 +117,18 @@
           <button class="btn" id="btn-main-credits">Credits</button>
           <button class="btn hidden" id="btn-quit-desktop">Quit to desktop</button>
         </nav>
+        <div class="save-slots" id="save-slots" role="group" aria-label="Save slot">
+          <button type="button" data-slot="1" aria-pressed="true">Slot 1</button>
+          <button type="button" data-slot="2" aria-pressed="false">Slot 2</button>
+          <button type="button" data-slot="3" aria-pressed="false">Slot 3</button>
+        </div>
         <div class="menu-save hidden" id="menu-save-info"></div>
-        <button class="btn danger small hidden" id="btn-delete-save">Delete save</button>
+        <div class="save-actions" id="menu-save-actions">
+          <button class="save-action-btn hidden" type="button" id="btn-export-save">Export</button>
+          <button class="save-action-btn" type="button" id="btn-import-save">Import</button>
+          <button class="save-action-btn danger hidden" type="button" id="btn-delete-save">Delete save</button>
+          <input type="file" id="import-save-file" accept=".json,application/json" class="hidden" />
+        </div>
         <div class="desktop-update-bar hidden" id="desktop-main-update" role="status" aria-live="polite">
           <div class="desktop-update-top">
             <span class="desktop-ver" id="desktop-main-version"></span>
@@ -181,7 +191,7 @@
             <output id="cheat-feedback" role="status"></output>
           </form>
           <details id="cheat-help"><summary>All cheat codes</summary><div id="cheat-list"></div>
-            <p>Enter a toggle again to switch it off. Toggles reset on load. Cash, equipment and repairs are saved.</p>
+            <p>Type any code directly on your keyboard during gameplay, or enter it above. Enter a toggle again to switch it off. Toggles reset on load. Cash, equipment and repairs are saved.</p>
           </details>
           <div class="stats-grid" id="pause-stats"></div></div>
           <div class="pause-pane hidden" id="pane-settings" role="tabpanel" aria-labelledby="btn-pause-settings"></div>

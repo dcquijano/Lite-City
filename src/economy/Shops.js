@@ -1,4 +1,5 @@
 import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
+import { PAINT_SWATCHES, supportsSpoiler } from '../vehicles/Customization.js';
 import { CLOTHING } from './Economy.js';
 import { WEAPONS } from '../combat/Weapons.js';
 import { fmtMoney } from '../utils/math.js';
@@ -6,7 +7,14 @@ import { fmtMoney } from '../utils/math.js';
 const ok = (msg) => ({ ok: true, msg });
 const fail = (msg) => ({ ok: false, msg });
 
-export const repairCost = (v) => Math.max(40, Math.round(((1 - v.healthPct) * (v.type.price || 4000) * 0.12) / 10) * 10);
+export const TIRE_REPAIR_COST = 35;
+export const repairCost = (v) => {
+  const dmg = Math.max(0, 1 - v.healthPct);
+  const flats = v.flat || 0;
+  if (dmg < 0.01 && flats === 0) return 0;
+  const body = dmg >= 0.01 ? Math.round((dmg * (v.type.price || 4000) * 0.12) / 10) * 10 : 0;
+  return Math.max(40, body + flats * TIRE_REPAIR_COST);
+};
 
 function repairItems(game, near) {
   const v = near;
@@ -14,15 +22,18 @@ function repairItems(game, near) {
     return [{ id: 'rep_none', name: 'Vehicle Repair', desc: 'No vehicle nearby. Park one close to this shop.', price: 0, label: '—', disabled: true }];
   }
   const dmg = 1 - v.healthPct;
+  const flats = v.flat || 0;
+  const needsRepair = dmg >= 0.01 || flats > 0;
   const cost = repairCost(v);
+  const flatNote = flats > 0 ? ` · ${flats} flat tire${flats === 1 ? '' : 's'}` : '';
   return [{
     id: 'rep_' + v.id,
     preview: { vehicle: v.typeId, color: v.color },
     name: `Repair ${v.type.name}`,
-    desc: dmg < 0.01 ? 'In perfect condition.' : `Condition: ${Math.round(v.healthPct * 100)}% — restore to 100%.`,
-    price: dmg < 0.01 ? 0 : cost,
-    label: dmg < 0.01 ? 'OK' : 'Repair',
-    disabled: dmg < 0.01 || v.wrecked,
+    desc: !needsRepair ? 'In perfect condition.' : `Condition: ${Math.round(v.healthPct * 100)}%${flatNote} — restore hull and replace tires.`,
+    price: !needsRepair ? 0 : cost,
+    label: !needsRepair ? 'OK' : 'Repair',
+    disabled: !needsRepair || v.wrecked,
     run: () => {
       if (!game.economy.spend(cost)) return fail('Not enough cash');
       v.repair();
@@ -35,6 +46,115 @@ function nearestVehicleTo(game, pos) {
   const p = game.player;
   if (p.inVehicle) return p.inVehicle;
   return game.vehicles.nearestVehicle(pos.x, pos.z, 40, (v) => !v.wrecked && v.driver === null);
+}
+
+function customizeItems(game, near) {
+  const v = near;
+  if (!v) {
+    return [{ id: 'cust_none', name: 'Custom Shop', desc: 'Park or drive a vehicle near Dockside Garage to customize it.', price: 0, label: '—', disabled: true }];
+  }
+  const eco = game.economy;
+  const u = v.upgrades || { engine: 0, brakes: 0, tires: 0, spoiler: 'none', rims: 'stock' };
+  const preview = { vehicle: v.typeId, color: v.color };
+  const items = [
+    {
+      id: 'cust_paint',
+      preview,
+      name: `Repaint ${v.type.name}`,
+      desc: 'Apply a fresh coat of paint from the Dockside palette.',
+      price: 250,
+      swatches: PAINT_SWATCHES,
+      label: 'Paint',
+      run: (idx = 0) => {
+        const chosen = PAINT_SWATCHES[idx] ?? PAINT_SWATCHES[0];
+        if (chosen === v.color) return fail('Already painted this color');
+        if (!eco.spend(250)) return fail('Not enough cash');
+        v.setPaint(chosen);
+        return ok(`${v.type.name} repainted`);
+      },
+    },
+    {
+      id: 'cust_engine',
+      preview,
+      name: u.engine === 0 ? 'Engine Tune · Stage 1' : u.engine === 1 ? 'Engine Tune · Stage 2' : 'Engine Tune · Maxed',
+      desc: u.engine >= 2 ? 'Maximum +20% top speed and +24% acceleration installed.'
+        : `Upgrade to Stage ${u.engine + 1} (+${(u.engine + 1) * 10}% top speed & +${(u.engine + 1) * 12}% acceleration).`,
+      price: u.engine === 0 ? 900 : u.engine === 1 ? 1800 : 0,
+      label: u.engine >= 2 ? 'Maxed' : `Install`,
+      disabled: u.engine >= 2,
+      run: () => {
+        const cost = u.engine === 0 ? 900 : 1800;
+        if (!eco.spend(cost)) return fail('Not enough cash');
+        v.applyUpgrades({ ...u, engine: u.engine + 1 });
+        return ok(`Engine Stage ${v.upgrades.engine} installed`);
+      },
+    },
+    {
+      id: 'cust_brakes',
+      preview,
+      name: 'Sport Brakes & Suspension',
+      desc: u.brakes >= 1 ? 'Installed — +18% braking force and +10% cornering grip.' : 'Shorter stopping distance (+18% brakes) and tighter corner grip (+10%).',
+      price: u.brakes >= 1 ? 0 : 750,
+      label: u.brakes >= 1 ? 'Installed' : 'Install',
+      disabled: u.brakes >= 1,
+      run: () => {
+        if (!eco.spend(750)) return fail('Not enough cash');
+        v.applyUpgrades({ ...u, brakes: 1 });
+        return ok('Sport brakes installed');
+      },
+    },
+    {
+      id: 'cust_tires',
+      preview,
+      name: 'Armored Run-Flat Tires',
+      desc: u.tires >= 1 ? 'Installed — immune to police spike strips.' : 'Reinforced tires that cannot be shredded by police spike strips.',
+      price: u.tires >= 1 ? 0 : 1100,
+      label: u.tires >= 1 ? 'Installed' : 'Install',
+      disabled: u.tires >= 1,
+      run: () => {
+        if (!eco.spend(1100)) return fail('Not enough cash');
+        v.applyUpgrades({ ...u, tires: 1 });
+        return ok('Armored run-flat tires fitted');
+      },
+    },
+  ];
+  if (supportsSpoiler(v.type)) {
+    const nextSpoiler = u.spoiler === 'none' ? 'street' : u.spoiler === 'street' ? 'gt' : 'none';
+    const cost = nextSpoiler === 'street' ? 450 : nextSpoiler === 'gt' ? 850 : 0;
+    const labelMap = { street: 'Fit Street Wing', gt: 'Fit GT Wing', none: 'Remove Wing' };
+    items.push({
+      id: 'cust_spoiler',
+      preview,
+      name: `Rear Spoiler (${u.spoiler.toUpperCase()})`,
+      desc: nextSpoiler === 'none' ? 'GT wing fitted — remove to return to stock deck.' : `Cycle rear wing style (Current: ${u.spoiler}).`,
+      price: cost,
+      label: labelMap[nextSpoiler],
+      run: () => {
+        if (cost > 0 && !eco.spend(cost)) return fail('Not enough cash');
+        v.applyUpgrades({ ...u, spoiler: nextSpoiler });
+        return ok(nextSpoiler === 'none' ? 'Spoiler removed' : `${nextSpoiler.toUpperCase()} spoiler fitted`);
+      },
+    });
+  }
+  if (!v.type.tracked) {
+    const order = ['stock', 'chrome', 'gold', 'dark'];
+    const nextRim = order[(order.indexOf(u.rims) + 1) % order.length];
+    const cost = nextRim === 'stock' ? 0 : nextRim === 'gold' ? 450 : 350;
+    items.push({
+      id: 'cust_rims',
+      preview,
+      name: `Wheel Rims (${u.rims.toUpperCase()})`,
+      desc: `Switch wheel rim finish to ${nextRim} (Current: ${u.rims}).`,
+      price: cost,
+      label: nextRim === 'stock' ? 'Stock Rims' : `Fit ${nextRim}`,
+      run: () => {
+        if (cost > 0 && !eco.spend(cost)) return fail('Not enough cash');
+        v.applyUpgrades({ ...u, rims: nextRim });
+        return ok(`${nextRim} rims fitted`);
+      },
+    });
+  }
+  return items;
 }
 
 function garageShop(game) {
@@ -88,7 +208,7 @@ function garageShop(game) {
           },
         });
       }
-      if (live && pct < 100) {
+      if (live && (pct < 100 || (live.flat || 0) > 0)) {
         const cost = repairCost(live);
         actions.push({
           label: `Repair ${fmtMoney(cost)}`,
@@ -122,10 +242,11 @@ function garageShop(game) {
   });
   const near = nearestVehicleTo(game, S.marker);
   return {
-    id: 'garage', title: 'Dockside Garage', subtitle: 'Buy, store, repair and sell vehicles',
+    id: 'garage', title: 'Dockside Garage', subtitle: 'Buy, store, customize, repair and sell vehicles',
     tabs: [
       { id: 'showroom', name: 'Showroom', items: showroom },
       { id: 'mine', name: 'My Vehicles', items: mine.length ? mine : [{ id: 'none', name: 'No vehicles', desc: 'Buy one from the showroom.', noPrice: true, price: 0, label: '—', disabled: true }] },
+      { id: 'custom', name: 'Customize', items: customizeItems(game, near) },
       { id: 'repair', name: 'Repair Bay', items: repairItems(game, near) },
     ],
   };

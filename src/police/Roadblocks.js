@@ -282,6 +282,12 @@ export class RoadblockManager {
         const at = toLocal(block, v.x, v.z);
         const reach = STRIP_DEPTH + (v.half?.[2] ?? 1.5) * 0.35;
         if (Math.abs(at.across) > block.width / 2 || Math.abs(at.along + STRIP_OFFSET) > reach) continue;
+        if (v.upgrades?.tires >= 1 && v.driver === 'player' && g.time - (v._stripNoteAt ?? -99) > 3) {
+          v._stripNoteAt = g.time;
+          g.fx?.sparks(v.x, 0.25, v.z, 6, 0x9fd8ff);
+          g.hud?.toast('Run-flat tires shrugged off the spike strip', 'good', 2000);
+          continue;
+        }
         if (v.puncture(2) && v.driver === 'player') {
           g.hud?.toast('Tires shredded · you are losing speed', 'warn', 2400);
           g.cam?.addShake?.(0.25);

@@ -34,7 +34,8 @@
 .touch-btn.primary { background: rgba(240, 180, 41, 0.36); border-color: rgba(255, 214, 120, 0.9); font-size: 16px; }
 .touch-btn.down, .touch-chip.down { background: rgba(240, 180, 41, 0.82); border-color: #fff; color: var(--accent-ink); transform: scale(0.94); }
 #touch-ui[data-mode="foot"] .touch-btn[data-mode="veh"],
-#touch-ui[data-mode="veh"] .touch-btn[data-mode="foot"] { display: none; }
+#touch-ui[data-mode="veh"] .touch-btn[data-mode="foot"],
+#touch-ui[data-swim="true"] .touch-btn.no-swim { display: none; }
 
 .touch-top {
   position: absolute; top: calc(var(--safe-y) + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);

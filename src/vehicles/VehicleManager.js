@@ -108,6 +108,7 @@ export class VehicleManager extends Emitter {
     const v = this.create(rec.type, rec.color, 'owned');
     v.owned = rec;
     v.health = clamp(rec.health ?? v.maxHealth, 1, v.maxHealth);
+    if (rec.upgrades) v.applyUpgrades(rec.upgrades);
     v.applyDamageTint();
     let x = rec.x, z = rec.z, yaw = rec.yaw;
     if (x == null) {
@@ -125,7 +126,8 @@ export class VehicleManager extends Emitter {
     for (const r of this.game.economy.vehicles) {
       const v = r.live;
       if (v && v.active && !v.wrecked) {
-        r.x = v.x; r.z = v.z; r.yaw = v.yaw; r.health = v.health;
+        r.x = v.x; r.z = v.z; r.yaw = v.yaw; r.health = v.health; r.color = v.color;
+        if (v.upgrades) r.upgrades = { ...v.upgrades };
       }
     }
   }

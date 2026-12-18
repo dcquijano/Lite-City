@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
+import { RIM_COLORS, applyPerformanceSpec, normalizeUpgrades, spoilerGeometry } from './Customization.js';
 import { integrateDrive } from './RoadDynamics.js';
 import { SWIM_DEPTH } from '../world/Waterways.js';
 import { clamp, damp } from '../utils/math.js';
@@ -53,6 +54,12 @@ export class Vehicle {
     this.flat = 0; // shredded tires, 0-4
     this.pullSide = Math.random() < 0.5 ? -1 : 1;
     this.puncturedAt = -99;
+    this.upgrades = normalizeUpgrades(null);
+    this.tunedSpec = {};
+    this.spoilerMesh = null;
+    this.rimCaps = [];
+    this.rimMat = null;
+    this.rimGeo = null;
     this.owned = null;
     this.pooled = false;
     this.mission = false;
@@ -289,15 +296,86 @@ export class Vehicle {
     this.applyDamageTint();
   }
 
-  /** Spike strips shred tires. Returns false when the car is immune or was hit a moment ago. */
+  /** Spike strips shred tires unless tracked or fitted with run-flat armored tires. */
   puncture(count = 2) {
     const g = this.game;
-    if (this.wrecked || this.flooded || this.type.tracked || g.time - this.puncturedAt < 1.2) return false;
+    if (this.wrecked || this.flooded || this.type.tracked || this.upgrades.tires >= 1 || g.time - this.puncturedAt < 1.2) return false;
     this.puncturedAt = g.time;
     this.flat = Math.min(4, this.flat + count);
     this.pullSide = Math.random() < 0.5 ? -1 : 1;
     g.fx?.sparks(this.x, 0.3, this.z, 10, 0xffd278);
     return true;
+  }
+
+  /** Repaints the live vehicle by swapping to the cached model for `colorHex`. */
+  setPaint(colorHex) {
+    if (colorHex == null || colorHex === this.color) return;
+    this._clearDents();
+    const prev = this.model;
+    this.color = colorHex;
+    this.model = acquireModel(this.typeId, this.color);
+    this.bodyMesh.geometry = this.model.body;
+    if (this.turret && this.model.turret) this.turret.geometry = this.model.turret;
+    if (this.glassMesh && this.model.glass) this.glassMesh.geometry = this.model.glass;
+    if (this.plateMesh && this.model.plates) this.plateMesh.geometry = this.model.plates;
+    if (this.headMesh && this.model.head) this.headMesh.geometry = this.model.head;
+    if (this.tailMesh && this.model.tail) this.tailMesh.geometry = this.model.tail;
+    if (this.revMesh && this.model.rev) this.revMesh.geometry = this.model.rev;
+    if (this.indLMesh && this.model.indL) this.indLMesh.geometry = this.model.indL;
+    if (this.indRMesh && this.model.indR) this.indRMesh.geometry = this.model.indR;
+    releaseModel(prev);
+    if (this.owned) this.owned.color = this.color;
+    this.applyDamageTint();
+  }
+
+  /** Applies tuning & visual customization (spoiler, rims, engine, brakes, run-flat tires). */
+  applyUpgrades(raw) {
+    this.upgrades = normalizeUpgrades(raw);
+    if (this.upgrades.tires >= 1) this.flat = 0;
+    if (this.owned) this.owned.upgrades = { ...this.upgrades };
+
+    // Rear spoiler mesh
+    if (this.spoilerMesh) {
+      this.tilt.remove(this.spoilerMesh);
+      this.spoilerMesh.geometry.dispose();
+      this.spoilerMesh = null;
+    }
+    const sg = spoilerGeometry(this.type, this.upgrades.spoiler);
+    if (sg) {
+      this.spoilerMesh = new THREE.Mesh(sg, this.bodyMat);
+      this.spoilerMesh.castShadow = true;
+      this.tilt.add(this.spoilerMesh);
+    }
+
+    // Custom rim caps mounted on each wheel pivot
+    this._clearRimCaps();
+    const rimHex = RIM_COLORS[this.upgrades.rims];
+    if (rimHex != null && !this.type.tracked && this.wheels.length) {
+      const w = this.type.wheel;
+      const r = w.r * 0.56;
+      const thickness = w.w + 0.03;
+      this.rimGeo = new THREE.CylinderGeometry(r, r, thickness, 10);
+      this.rimGeo.rotateZ(Math.PI / 2);
+      this.rimMat = new THREE.MeshStandardMaterial({
+        color: rimHex,
+        metalness: this.upgrades.rims === 'dark' ? 0.35 : 0.85,
+        roughness: this.upgrades.rims === 'dark' ? 0.65 : 0.22,
+      });
+      for (const wh of this.wheels) {
+        const cap = new THREE.Mesh(this.rimGeo, this.rimMat);
+        wh.pivot.add(cap);
+        this.rimCaps.push({ pivot: wh.pivot, mesh: cap });
+      }
+    }
+  }
+
+  _clearRimCaps() {
+    for (const c of this.rimCaps) c.pivot.remove(c.mesh);
+    this.rimCaps.length = 0;
+    this.rimGeo?.dispose();
+    this.rimMat?.dispose();
+    this.rimGeo = null;
+    this.rimMat = null;
   }
 
   applyQuality() {
@@ -479,7 +557,7 @@ export class Vehicle {
     let nvx = v.x, nvz = v.z;
 
     if (driven) {
-      const T = this.type;
+      const T = applyPerformanceSpec(this.tunedSpec, this.type, this.upgrades);
       const surf = this.game.layout.surfaceAt(this.x, this.z);
       const drive = integrateDrive(this.driveStep, T, c, v.x * sy + v.z * cy, -v.x * cy + v.z * sy,
         b.angvel().y, surf, this.game.env.wetF, this.healthPct, dt, this.flat, this.pullSide);
@@ -699,6 +777,12 @@ export class Vehicle {
     this.group.removeFromParent();
     g.shadowRig?.unregisterMaterial(this.bodyMat);
     this.bodyMat.dispose();
+    if (this.spoilerMesh) {
+      this.tilt.remove(this.spoilerMesh);
+      this.spoilerMesh.geometry.dispose();
+      this.spoilerMesh = null;
+    }
+    this._clearRimCaps();
     this._clearDents();
     releaseModel(this.model);
     this.beam.removeFromParent();

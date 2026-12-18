@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
+import { CheatBuffer, applyCheat } from './Cheats.js';
 import { CityLife } from '../social/CityLife.js';
 import { Input, bindingLabel } from './Input.js';
 import { TouchControls, detectTouch } from '../ui/TouchControls.js';
@@ -76,6 +77,7 @@ export class Game {
     this.deathKind = null;
     this.failedMission = null;
     this.shopMarkers = [];
+    this.cheatBuffer = new CheatBuffer();
   }
 
   get worldTime() { return this.time; }
@@ -193,6 +195,7 @@ export class Game {
     this.canvas.addEventListener('mousedown', () => {
       if (this.state === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback) this.input.requestLock();
     });
+    if (settings.fresh && this.input.touch) settings.applyPreset('low', true);
     this.applyGraphics();
 
     this.opening = new HarborStart(this);
@@ -285,6 +288,7 @@ export class Game {
   startSession(save) {
     this.emergency.reset();
     this.cheats = {};
+    this.cheatBuffer.clear();
     this.audio.init();
     const p = this.player;
     this.ui.closeAll();
@@ -389,6 +393,7 @@ export class Game {
 
   quitToMenu() {
     this.emergency.reset();
+    this.cheatBuffer.clear();
     this.life.stopDance();
     this.life.detach();
     if (this.player.alive && this.state !== 'menu') this.saveGame(true);
@@ -424,6 +429,7 @@ export class Game {
   pause(silent = false) {
     if (this.state !== 'playing') return;
     this.state = 'paused';
+    this.cheatBuffer.clear();
     this.suppressUnlock();
     this.input.exitLock();
     this.input.reset();
@@ -530,6 +536,17 @@ export class Game {
       return;
     }
     if (ui.modalOpen || !this.player.alive) return;
+    // Direct GTA-style keyboard cheat typing during live gameplay (no pause or console needed).
+    if (!event?.ctrlKey && !event?.altKey && !event?.metaKey && !event?.target?.matches?.('input, select, textarea')) {
+      const matched = this.cheatBuffer.push(event?.key || code);
+      if (matched) {
+        const result = applyCheat(this, matched);
+        if (result) {
+          this.audio.click();
+          this.hud.toast(`Cheat: ${result}`, 'good', 2600);
+        }
+      }
+    }
     if (this.input.matches('dance',code)) return this.life.toggleDance();
     if (this.input.matches('vehicle', code)) {
       if (this.player.inVehicle) this.vehicles.exit();

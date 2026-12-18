@@ -57,6 +57,25 @@ export class PhysicsWorld {
     return col;
   }
 
+  /** A fixed box turned about the Y axis, for barricades that sit across a road. */
+  addStaticBoxR(x, y, z, hx, hy, hz, yaw = 0, owner = null) {
+    const half = yaw / 2;
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z)
+      .setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }));
+    const col = this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setCollisionGroups(CG_STATIC).setFriction(0.2), body);
+    if (owner) this.owners.set(col.handle, owner);
+    this.staticCount++;
+    return col;
+  }
+
+  /** Removes a collider made by `addStaticBox` or `addStaticBoxR` together with its body. */
+  removeStaticBox(col) {
+    if (!col) return;
+    this.owners.delete(col.handle);
+    this.world.removeRigidBody(col.parent());
+    this.staticCount--;
+  }
+
   addTerrain(builders) {
     const vertices=[], indices=[];
     for (const {pos,idx} of builders) {

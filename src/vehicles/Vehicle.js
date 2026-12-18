@@ -50,6 +50,9 @@ export class Vehicle {
     this.wreckTimer = 0;
     this.driver = null; // 'player' | 'npc' | 'cop' | 'medic' | null
     this.stolen = false;
+    this.flat = 0; // shredded tires, 0-4
+    this.pullSide = Math.random() < 0.5 ? -1 : 1;
+    this.puncturedAt = -99;
     this.owned = null;
     this.pooled = false;
     this.mission = false;
@@ -267,6 +270,8 @@ export class Vehicle {
     this.wreckTimer = 0;
     this.burnT = 0;
     this.stolen = false;
+    this.flat = 0;
+    this.puncturedAt = -99;
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.controls.handbrake = false;
     this.braking = false;
@@ -279,8 +284,20 @@ export class Vehicle {
   repair(amount = null) {
     if (this.wrecked) return;
     this.health = amount == null ? this.maxHealth : Math.min(this.maxHealth, this.health + amount);
+    if (amount == null) this.flat = 0; // a full repair also replaces the tires
     if (this.health >= this.maxHealth * 0.9) this._clearDents();
     this.applyDamageTint();
+  }
+
+  /** Spike strips shred tires. Returns false when the car is immune or was hit a moment ago. */
+  puncture(count = 2) {
+    const g = this.game;
+    if (this.wrecked || this.flooded || this.type.tracked || g.time - this.puncturedAt < 1.2) return false;
+    this.puncturedAt = g.time;
+    this.flat = Math.min(4, this.flat + count);
+    this.pullSide = Math.random() < 0.5 ? -1 : 1;
+    g.fx?.sparks(this.x, 0.3, this.z, 10, 0xffd278);
+    return true;
   }
 
   applyQuality() {
@@ -465,7 +482,7 @@ export class Vehicle {
       const T = this.type;
       const surf = this.game.layout.surfaceAt(this.x, this.z);
       const drive = integrateDrive(this.driveStep, T, c, v.x * sy + v.z * cy, -v.x * cy + v.z * sy,
-        b.angvel().y, surf, this.game.env.wetF, this.healthPct, dt);
+        b.angvel().y, surf, this.game.env.wetF, this.healthPct, dt, this.flat, this.pullSide);
       this.braking = drive.braking;
       nvx = sy * drive.forward - cy * drive.lateral;
       nvz = cy * drive.forward + sy * drive.lateral;
@@ -537,6 +554,13 @@ export class Vehicle {
     // 1. Simulated gear (R or 1..5)
     if (this.speed < -0.4) this.gear = 'R';
     else this.gear = clamp(1 + Math.floor((sp / T.maxSpeed) * 5), 1, 5);
+    if (this.flat && sp > 4 && vis) {
+      this.rimT = (this.rimT || 0) - dt;
+      if (this.rimT <= 0) {
+        this.rimT = 0.11;
+        g.fx?.sparks(this.x - Math.sin(this.yaw) * T.size[1] * 0.3, 0.22, this.z - Math.cos(this.yaw) * T.size[1] * 0.3, 2, 0xffc060);
+      }
+    }
 
     // 2. Suspension heave spring-damper (curb hops + off-road washboard bumps)
     const surf = g.layout.surfaceAt(this.x, this.z);

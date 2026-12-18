@@ -2,13 +2,17 @@ import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
 import { Pedestrian } from '../ai/Pedestrian.js';
 import { ARMY_OUTFIT, SWAT_OUTFIT } from '../player/CharacterRig.js';
 import { DISPATCH, MAX_WANTED } from './Dispatch.js';
+import { RoadblockManager } from './Roadblocks.js';
+import { PoliceHelicopter } from './PoliceHelicopter.js';
+import { computePursuitTarget, pickFootSearchPoint, pickSearchNode } from './PursuitTactics.js';
 import { clamp, dist2, rand, pick, angleDiff } from '../utils/math.js';
 import { DIRS } from '../world/CityLayout.js';
 import { SWIM_DEPTH } from '../world/Waterways.js';
 import { BYWAYS } from '../world/CoastRoad.js';
 import * as THREE from 'three';
 
-const COP_POOL = DISPATCH[MAX_WANTED].officers + 2;
+// Barricade crews (two at a roadblock, four at an army checkpoint) sit outside the pursuit budget.
+const COP_POOL = DISPATCH[MAX_WANTED].officers + 2 + 6;
 
 const CRIMES = {
   gunfire: { min: 1, witness: 'cop', add: 0 },
@@ -28,6 +32,7 @@ const _pv = new THREE.Matrix4();
 const _sph = new THREE.Sphere();
 const _v3 = new THREE.Vector3();
 const _tmp = {};
+const _target = { x: 0, z: 0, mode: 'lead' };
 
 const COP_OUTFIT = {
   id: 'police',
@@ -58,6 +63,10 @@ export class PoliceManager {
     this.sirenDist = -1;
     this.sirenVehicle = null;
     this._seeCache = new Map();
+    this.lostT = 0;
+    this.searching = false;
+    this.roadblocks = new RoadblockManager(game, this);
+    this.heli = new PoliceHelicopter(game, this);
   }
 
   init() {
@@ -88,6 +97,10 @@ export class PoliceManager {
     this.sirenVehicle = null;
     this.evadeT = 0;
     this.arrestT = 0;
+    this.lostT = 0;
+    this.searching = false;
+    this.roadblocks.reset();
+    this.heli.reset();
     for (const v of [...this.cars]) if (v.active && v.driver !== 'player') this._releaseCar(v);
     for (const c of this.cops) if (c.active) c.despawn();
     this.game.hud?.setWanted(0, false);
@@ -144,11 +157,19 @@ export class PoliceManager {
       this.lastKnown.x = g.player.x;
       this.lastKnown.z = g.player.z;
       g.audio.wantedUp();
-      const response = n === 6 ? ' · Army and tanks deployed' : n === 4 ? ' · SWAT deployed' : n === 5 ? ' · SWAT reinforcements' : '';
+      const response = n === 6 ? ' · Army, tanks, checkpoints and gunship deployed'
+        : n === 5 ? ' · Armored pursuit intensified'
+        : n === 4 ? ' · SWAT and helicopter deployed'
+        : n === 3 ? ' · Roadblocks and spike strips ahead'
+        : '';
       g.hud?.toast(`Wanted level ${n} ★${response}`, 'warn', 2200);
     } else {
       g.audio.wantedDown();
-      if (n === 0) g.hud?.toast('Wanted level cleared — you lost the police', 'good', 2600);
+      if (n === 0) {
+        this.lostT = 0;
+        this.searching = false;
+        g.hud?.toast('Wanted level cleared — you lost the police', 'good', 2600);
+      }
     }
     g.hud?.setWanted(n, false);
     g.events.emit('wanted', n);
@@ -223,6 +244,7 @@ export class PoliceManager {
           if (this.canSee(v, p.x, p.z, 70)) { seen = true; break; }
         }
       }
+      if (!seen && this.heli.sees(p)) seen = true;
     }
     for (const v of g.vehicles.list) {
       if (v.active && v.siren && !v.wrecked) {
@@ -239,11 +261,18 @@ export class PoliceManager {
       if (seen) {
         this.lastKnown.x = p.x; this.lastKnown.z = p.z;
         this.evadeT = 0;
+        this.lostT = 0;
+        this.searching = false;
       } else {
         this.evadeT += dt;
+        this.lostT += dt;
+        this.searching = true;
         if (this.evadeT >= need) this.setWanted(stars - 1);
       }
       g.hud?.setWanted(this.wanted, seen, this.evadeT / need);
+    } else {
+      this.lostT = 0;
+      this.searching = false;
     }
 
     // --- spawning
@@ -253,9 +282,13 @@ export class PoliceManager {
       this.maintainUnits();
     }
 
-    // --- units
-    for (const v of this.cars) if (v.active && v.driver === 'cop' && !v.wrecked) this.driveCar(v, dt);
-    for (const c of this.cops) if (c.active) this.updateCop(c, dt);
+    // --- roadblocks, air support & ground units
+    this.roadblocks.update(dt);
+    this.heli.update(dt);
+    let carSlot = 0;
+    for (const v of this.cars) if (v.active && v.driver === 'cop' && !v.wrecked) this.driveCar(v, dt, carSlot++);
+    let copSlot = 0;
+    for (const c of this.cops) if (c.active) this.updateCop(c, dt, copSlot++);
 
     // --- busted check
     if (stars > 0 && p.alive && g.state === 'playing') {
@@ -297,8 +330,10 @@ export class PoliceManager {
     for (const c of this.cops) {
       if (!c.active) continue;
       const d2 = dist2(c.x, c.z, p.x, p.z);
-      if (!c.alive && c.deadT > 12) c.despawn();
-      else if ((!stars || d2 > 190 ** 2 || (c.alive && (c.unit !== unit || aliveCops >= officers))) && !this.inView(c.x, c.z)) c.despawn();
+      if (!c.alive && c.deadT > 12) { c.post = null; c.despawn(); }
+      else if (c.post) {
+        if (!stars && !this.inView(c.x, c.z)) { c.post = null; c.despawn(); }
+      } else if ((!stars || d2 > 190 ** 2 || (c.alive && (c.unit !== unit || aliveCops >= officers))) && !this.inView(c.x, c.z)) c.despawn();
       else if (c.alive) aliveCops++;
     }
     for (const [type, count] of Object.entries(fleet)) {
@@ -370,7 +405,10 @@ export class PoliceManager {
       v.turret.rotation.y = 0;
       v.nextShell = this.game.time + 2;
     }
-    v.ai = { path: null, pi: 0, repathT: 0, stuckT: 0, reverseT: 0, mode: 'chase', idleT: 0, ram: 0 };
+    v.ai = {
+      path: null, pi: 0, repathT: 0, stuckT: 0, reverseT: 0, mode: 'chase', idleT: 0, ram: 0,
+      searchPt: null, searchT: 0, searchStep: 0,
+    };
   }
 
   commandeer(v) {
@@ -420,8 +458,9 @@ export class PoliceManager {
 
   spawnCopAt(x, z, unit) {
     const c = this.cops.find((q) => !q.active);
-    if (!c) return;
+    if (!c) return null;
     this.initCop(c, x, z, unit);
+    return c;
   }
 
   initCop(c, x, z, unit = DISPATCH[this.wanted].unit) {
@@ -438,18 +477,43 @@ export class PoliceManager {
     c.detour = 0;
     c.lastX = x; c.lastZ = z;
     c.aimPose = false;
+    c.post = null;
+    c.searchPt = null;
+    c.searchT = 0;
+    c.searchStep = 0;
   }
 
   // ---- police cars ------------------------------------------------------------------------------------------
-  driveCar(v, dt) {
+  driveCar(v, dt, roleIndex = 0) {
     const g = this.game, p = g.player, lay = g.layout;
     const ai = v.ai;
     if (!ai) { this.initCarAI(v); return; }
     const stars = Math.max(1, this.wanted);
     const T = v.type;
-    const tx0 = this.seenNow || this.wanted === 0 ? p.x : this.lastKnown.x;
-    const tz0 = this.seenNow || this.wanted === 0 ? p.z : this.lastKnown.z;
+    const seen = this.seenNow || this.wanted === 0;
+    const maxSp = T.maxSpeed * DISPATCH[stars].speed * (this.seenNow ? 1 : 0.78);
+    if (seen) {
+      ai.searchPt = null;
+      ai.searchT = 0;
+      ai.searchStep = 0;
+    } else {
+      ai.searchT -= dt;
+      if (!ai.searchPt) {
+        ai.searchPt = { x: this.lastKnown.x, z: this.lastKnown.z };
+        ai.searchT = 8;
+      } else if (Math.hypot(ai.searchPt.x - v.x, ai.searchPt.z - v.z) < 22 || ai.searchT <= 0) {
+        ai.searchStep++;
+        ai.searchPt = pickSearchNode(lay, this.lastKnown, roleIndex, ai.searchStep);
+        ai.searchT = 10;
+      }
+    }
+    computePursuitTarget(_target, {
+      roleIndex, stars, seen, player: p, vehicle: v,
+      lastKnown: this.lastKnown, searchPoint: ai.searchPt, maxSpeed: maxSp,
+    });
+    const tx0 = _target.x, tz0 = _target.z;
     const dToTarget = Math.hypot(tx0 - v.x, tz0 - v.z);
+    const dToPlayer = Math.hypot(p.x - v.x, p.z - v.z);
     const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
     const c = v.controls;
 
@@ -460,7 +524,7 @@ export class PoliceManager {
     }
     c.handbrake = false;
     v.siren = !!T.sirenMount && (stars >= 2 || this.seenNow);
-    if (v.turret) g.combat.trackTankTarget(v, tx0, tz0, dt);
+    if (v.turret) g.combat.trackTankTarget(v, this.seenNow ? p.x : this.lastKnown.x, this.seenNow ? p.z : this.lastKnown.z, dt);
 
     // stuck handling (reverse out)
     if (ai.reverseT > 0) {
@@ -477,7 +541,7 @@ export class PoliceManager {
     }
 
     // on-foot player close: stop and deploy officers
-    if (!p.inVehicle && dToTarget < 15 && this.seenNow && stars >= 1) {
+    if (!p.inVehicle && dToPlayer < 15 && this.seenNow && stars >= 1) {
       c.throttle = c.brake = c.steer = 0; c.handbrake = true;
       ai.stuckT = 0;
       ai.idleT += dt;
@@ -488,7 +552,7 @@ export class PoliceManager {
       }
       return;
     }
-    ai.idleT = 0; ai.deployed = false; ai.mode = 'chase';
+    ai.idleT = 0; ai.deployed = false; ai.mode = _target.mode;
 
     // waypoint selection
     let wx = tx0, wz = tz0;
@@ -515,9 +579,8 @@ export class PoliceManager {
 
     const want = Math.atan2(wx - v.x, wz - v.z);
     const diff = angleDiff(v.yaw, want);
-    const maxSp = T.maxSpeed * DISPATCH[stars].speed * (this.seenNow ? 1 : 0.8);
     let desired = maxSp * clamp(1 - Math.abs(diff) / 1.9, 0.22, 1);
-    if (dToTarget < 12 && p.inVehicle) desired = maxSp;
+    if (dToPlayer < 12 && p.inVehicle && this.seenNow) desired = maxSp;
     c.steer = clamp(-diff * 1.9, -1, 1);
     if (v.speed > desired + 2.5) { c.throttle = 0; c.brake = clamp((v.speed - desired) / 12, 0.2, 1); }
     else { c.throttle = v.speed < desired ? 1 : 0.3; c.brake = 0; }
@@ -525,7 +588,7 @@ export class PoliceManager {
   }
 
   // ---- foot officers ---------------------------------------------------------------------------------------------
-  updateCop(c, dt) {
+  updateCop(c, dt, copIndex = 0) {
     const g = this.game, p = g.player;
     if (!c.alive) {
       c.deadT += dt;
@@ -543,7 +606,12 @@ export class PoliceManager {
       && g.layout.waterDepthAt(c.x, c.z) < SWIM_DEPTH;
     c.aimPose = false;
     c.speed = 0;
-    if (!p.alive || stars === 0) {
+    if (g.state === 'dead' && g.deathKind === 'busted' && d < 18) {
+      // Arresting officers keep their weapons trained on the surrendered player.
+      c.state = 'arrest';
+      c.faceTo(p.x, p.z, 10, dt);
+      c.aimPose = true;
+    } else if (!p.alive || stars === 0) {
       c.state = 'idle';
     } else if (sees && d < spec.range && wantsToShoot) {
       // stand and shoot
@@ -562,14 +630,33 @@ export class PoliceManager {
         }
       }
     } else {
-      // approach target (player if seen else last known)
-      c.state = 'approach';
-      const tx = sees || stars === 0 ? p.x : this.lastKnown.x;
-      const tz = sees || stars === 0 ? p.z : this.lastKnown.z;
+      // Posted officers hold their barricade until the player approaches or enters sight.
+      let tx, tz;
+      if (c.post && !sees && d > 34) {
+        c.state = 'post';
+        tx = c.post.x; tz = c.post.z;
+      } else if (sees) {
+        c.state = 'approach';
+        c.searchPt = null;
+        c.searchStep = 0;
+        tx = p.x; tz = p.z;
+      } else {
+        c.state = 'search';
+        c.searchT -= dt;
+        if (!c.searchPt) {
+          c.searchPt = { x: this.lastKnown.x, z: this.lastKnown.z };
+          c.searchT = 6;
+        } else if (Math.hypot(c.searchPt.x - c.x, c.searchPt.z - c.z) < 6 || c.searchT <= 0) {
+          c.searchStep++;
+          c.searchPt = pickFootSearchPoint(g.layout, this.lastKnown, copIndex, c.searchStep);
+          c.searchT = 7;
+        }
+        tx = c.searchPt.x; tz = c.searchPt.z;
+      }
       const tdx = tx - c.x, tdz = tz - c.z;
       const td = Math.hypot(tdx, tdz);
       if (td > 1.2) {
-        const sp = spec.speed * (sees ? 1 : 0.8);
+        const sp = spec.speed * (sees ? 1 : 0.78);
         let hx = tdx / td, hz = tdz / td;
         const lay = g.layout;
         if (c.detour > 0) {
@@ -601,5 +688,8 @@ export class PoliceManager {
     c.animate(dt, g.camera.position, g.drawDistanceSq * 0.6);
   }
 
-  dispose() {}
+  dispose() {
+    this.roadblocks.reset();
+    this.heli.reset();
+  }
 }

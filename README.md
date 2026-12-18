@@ -172,9 +172,10 @@ arrow keys always rotate the camera.
   Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
   is spawned/despawned around the player and pooled.
 * **Combat** – fists, bat, pistol, SMG and shotgun with ammo, reloading, spread, recoil and hit-scan damage.
-* **Wanted system** – Six stars. Witnessed crimes raise your level. Police, SWAT and army units pursue you on foot and in vehicles.
-  Break line of sight long enough and the stars drop. Getting arrested or killed respawns you
-  at the police station / hospital with a fee.
+* **Wanted system** – Six stars. Witnessed crimes escalate from patrol cars to police roadblocks and spike strips (3 stars),
+  SWAT trucks and a pursuit helicopter with a night searchlight (4 stars), coordinated flanking pursuits (5 stars), and army
+  checkpoints, tanks and a military gunship helicopter (6 stars). Breaking line of sight sends units to sweep your last known
+  location while the stars cool down. Getting arrested surrenders you into custody and respawns you at the police station with a fee.
 * **Missions** – Sixteen missions including the three rival races, the bus route, the six coastal missions and Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
   challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.

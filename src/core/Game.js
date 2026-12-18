@@ -625,6 +625,8 @@ export class Game {
     if (this.police.wanted <= 0) return out;
     for (const v of this.police.cars) if (v.active && !v.wrecked && v.driver === 'cop') out.push(v);
     for (const c of this.police.cops) if (c.active && c.alive) out.push(c);
+    for (const b of this.police.roadblocks.blips) out.push(b);
+    if (this.police.heli.blip) out.push(this.police.heli.blip);
     return out;
   }
 
@@ -702,7 +704,10 @@ export class Game {
       v.controls.throttle = 0; v.controls.brake = 1;
       this.player.exitVehicle(v.x, v.z, v.yaw);
     }
-    this.hud.banner('TAKEN INTO CUSTODY', '', 'warn', 4000);
+    this.player.crouch = false;
+    this.player.aiming = false;
+    this.player.model.setWeapon('none');
+    this.hud.banner('TAKEN INTO CUSTODY', 'Hands up — surrendering to police', 'warn', 4000);
     this.failMissionQuietly('You were arrested');
   }
 
@@ -763,6 +768,7 @@ export class Game {
     this.input.enabled = true;
     this.hud.setWanted(0, false);
     this.hud.setArrest(0);
+    this.combat.refreshWeaponState();
     this.hud.updateWeapon();
     this.police.graceT = 4;
     this.hud.toast(kind === 'busted' ? `Released from custody. Fine: $${fee.toLocaleString()}` : `Hospital bill: $${fee.toLocaleString()}`, 'warn', 3500);
@@ -942,7 +948,7 @@ export class Game {
       // --- death sequence
       if (st === 'dead') {
         this.deadT += rawDt;
-        if (this.deadT > (this.deathKind === 'busted' ? 1.6 : 2.6) && !this.ui.stack.includes('gameover')) {
+        if (this.deadT > (this.deathKind === 'busted' ? 2.1 : 2.6) && !this.ui.stack.includes('gameover')) {
           this.suppressUnlock();
           this.input.exitLock();
           this.hud.el.banner.classList.add('hidden');

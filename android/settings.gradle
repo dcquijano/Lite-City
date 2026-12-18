@@ -1,3 +1,20 @@
 include ':app'
 
 apply from: 'capacitor.settings.gradle'
+
+// Route Maven Central through Google's GCS mirror across every project and buildscript
+// (including generated Capacitor subprojects) to avoid Maven Central 429 rate limits on CI.
+gradle.beforeProject { proj ->
+    def rewriteRepos = { repos ->
+        repos.all { repo ->
+            if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                def u = repo.url?.toString()
+                if (u != null && (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org'))) {
+                    repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                }
+            }
+        }
+    }
+    rewriteRepos(proj.buildscript.repositories)
+    rewriteRepos(proj.repositories)
+}

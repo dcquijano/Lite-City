@@ -123,7 +123,7 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
 
-          cat > notes.md <<EOF
+          sed 's/^          //' > notes.md <<EOF
           ## Lite City $TAG
 
           ### Downloads

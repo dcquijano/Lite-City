@@ -13,7 +13,8 @@
     "build/icon.ico",
     "package.json",
     "!node_modules/three/**/*",
-    "!node_modules/@dimforge/**/*"
+    "!node_modules/@dimforge/**/*",
+    "!node_modules/@capacitor/**/*"
   ],
   "asar": true,
   "win": {

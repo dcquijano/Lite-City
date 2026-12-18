@@ -70,7 +70,7 @@ export function applyPerformanceSpec(out, type, upgrades) {
 }
 
 /** Builds a procedural rear spoiler sized to the vehicle's body dimensions. */
-export function spoilerGeometry(type, style) {
+export function spoilerGeometry(type, style, wingColor = null) {
   if (!supportsSpoiler(type) || style === 'none') return null;
   const [w, len] = type.size;
   const b = new GeoBuilder();
@@ -85,10 +85,10 @@ export function spoilerGeometry(type, style) {
   for (const s of [-1, 1]) {
     b.box(s * strutX, deckY, rearZ, 0.06, strutH, 0.22, accent);
   }
-  b.box(0, deckY + strutH, rearZ - (gt ? 0.04 : 0), span, 0.06, gt ? 0.32 : 0.22, 0xffffff);
+  b.box(0, deckY + strutH, rearZ - (gt ? 0.04 : 0), span, 0.06, gt ? 0.32 : 0.22, wingColor ?? (gt ? 0x22262e : 0xf0f4f8));
   if (gt) {
     for (const s of [-1, 1]) {
-      b.box(s * (span / 2 + 0.02), deckY + strutH - 0.06, rearZ - 0.04, 0.04, 0.24, 0.38, accent);
+      b.box(s * (span / 2 + 0.02), deckY + strutH - 0.06, rearZ - 0.04, 0.04, 0.24, 0.38, wingColor ?? accent);
     }
   }
   return b.build();

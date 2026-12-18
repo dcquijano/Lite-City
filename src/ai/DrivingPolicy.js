@@ -78,3 +78,30 @@ export function cruiseSpeed(speed, wetness, fog, storm) {
 export function approachSpeed(distance, exitSpeed, wetness) {
   return Math.sqrt(exitSpeed ** 2 + 2 * 4.8 * traction('asphalt', wetness) * Math.max(0, distance));
 }
+
+/**
+ * True when a traffic car on a straight block may safely initiate an overtake around
+ * a stopped obstruction (breakdown, crash, parked/abandoned car) or a noticeably slower
+ * moving vehicle — never breaking normal standing queues or cutting off an angled player car.
+ */
+export function canOvertakeTarget(v, blocker, waitingForLight, along, desiredSpeed = v?.aiData?.cruise) {
+  if (!blocker || waitingForLight || along <= 20) return false;
+  const a = v.aiData;
+  if (!a || a.mode !== 'lane' || a.pullingOver || a.breakdown || a.passing) return false;
+  if (v.typeId === 'bus') return false;
+  const bSpeed = blocker.speed || 0;
+  if (Math.abs(bSpeed) < 1.2) {
+    return !!(
+      blocker.hazards
+      || blocker.wrecked
+      || blocker.aiData?.breakdown
+      || blocker.aiData?.disabled
+      || blocker.driver === null
+    );
+  }
+  if (bSpeed >= 2.0 && along > 34 && a.d === a.dout && bSpeed < (desiredSpeed ?? a.cruise) - 2.4) {
+    const aligned = Math.sin(blocker.yaw ?? v.yaw) * Math.sin(v.yaw) + Math.cos(blocker.yaw ?? v.yaw) * Math.cos(v.yaw);
+    return aligned > 0.92;
+  }
+  return false;
+}

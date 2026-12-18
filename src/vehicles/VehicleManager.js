@@ -154,6 +154,7 @@ export class VehicleManager extends Emitter {
       g.police.reportCrime(wasCop ? 'carjack_cop' : 'carjack', v.x, v.z);
     }
     v.driver = 'player';
+    v.hazards = false;
     if (v.kinematic) v.setKinematic(false);
     v.body.wakeUp();
     v.controls.throttle = v.controls.brake = v.controls.steer = 0;

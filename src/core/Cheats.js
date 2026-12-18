@@ -9,6 +9,13 @@ export const codes = {
   GILLS: 'Unlimited air',
   SWAT: 'Four wanted stars',
   ARMY: 'Six wanted stars',
+  TANK: 'Spawn an army tank nearby',
+  SPORTS: 'Spawn a tuned sports car nearby',
+  SUNNY: 'Clear morning weather',
+  STORM: 'Heavy coastal storm',
+  NIGHT: 'Jump to night lighting',
+  NOFLATS: 'Fit run-flat tires on current vehicle',
+  FASTCAR: 'Max engine and brakes on current vehicle',
 };
 
 const toggles = new Map([['GODMODE','god'],['INFINITEAMMO','ammo'],['GILLS','oxygen']]);
@@ -56,6 +63,33 @@ export class CheatBuffer {
   }
 }
 
+function spawnCheatVehicle(g, typeId, upgrades = null) {
+  if (!g.vehicles?.create) return null;
+  const p = g.player;
+  const yaw = p.inVehicle?.yaw ?? p.yaw ?? 0;
+  const dist = typeId === 'tank' ? 8.5 : 6.8;
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const candidates = [
+    [p.x + sy * dist, p.z + cy * dist],
+    [p.x - sy * dist, p.z - cy * dist],
+    [p.x + cy * 5, p.z - sy * 5],
+    [p.x - cy * 5, p.z + sy * 5],
+  ];
+  let x = p.x, z = p.z;
+  for (const [cx, cz] of candidates) {
+    if (!g.layout?.insideBuilding?.(cx, cz, 2.4) && (g.layout?.waterDepthAt?.(cx, cz) ?? 0) <= 0.3) {
+      x = cx;
+      z = cz;
+      break;
+    }
+  }
+  const v = g.vehicles.create(typeId, null, 'parked');
+  v.place(x, z, yaw);
+  if (upgrades && v.applyUpgrades) v.applyUpgrades(upgrades);
+  v.body?.wakeUp?.();
+  return v;
+}
+
 export function applyCheat(g, input) {
   const code = input.trim().toUpperCase();
   const p = g.player;
@@ -83,6 +117,27 @@ export function applyCheat(g, input) {
     g.police.setWanted(0);
     g.police.reset();
     g.hud.setArrest(0);
+  } else if (code === 'TANK') {
+    spawnCheatVehicle(g, 'tank');
+  } else if (code === 'SPORTS') {
+    spawnCheatVehicle(g, 'sports', { engine: 2, brakes: 1, tires: 1, spoiler: 'gt', rims: 'gold' });
+  } else if (code === 'SUNNY') {
+    g.env?.setWeather?.('clear', true);
+    g.env?.setTime?.(10.5, true);
+  } else if (code === 'STORM') {
+    g.env?.setWeather?.('storm', true);
+    g.env?.triggerLightning?.();
+  } else if (code === 'NIGHT') {
+    g.env?.setTime?.(21.5, true);
+  } else if (code === 'NOFLATS') {
+    const v = p.inVehicle;
+    if (!v) return 'Enter a vehicle first';
+    v.flat = 0;
+    v.applyUpgrades?.({ ...(v.upgrades || {}), tires: 1 });
+  } else if (code === 'FASTCAR') {
+    const v = p.inVehicle;
+    if (!v) return 'Enter a vehicle first';
+    v.applyUpgrades?.({ ...(v.upgrades || {}), engine: 2, brakes: 1 });
   } else {
     g.police.setWanted(code === 'SWAT' ? 4 : 6);
   }

@@ -7,8 +7,8 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-def appVersionCodeValue = Integer.parseInt((project.findProperty('appVersionCode') ?: '10400').toString())
-def appVersionNameValue = (project.findProperty('appVersionName') ?: '1.4.0').toString()
+def appVersionCodeValue = Integer.parseInt((project.findProperty('appVersionCode') ?: '10500').toString())
+def appVersionNameValue = (project.findProperty('appVersionName') ?: '1.5.0').toString()
 
 android {
     namespace = "com.dcquijano.litecity"

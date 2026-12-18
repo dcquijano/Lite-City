@@ -282,6 +282,12 @@ export class Vehicle {
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.controls.handbrake = false;
     this.braking = false;
+    this.hazards = false;
+    if (this.spoilerMesh || this.rimCaps.length || this.upgrades.engine || this.upgrades.brakes || this.upgrades.tires) {
+      this.upgrades = normalizeUpgrades(null);
+      this._syncSpoiler();
+      this._clearRimCaps();
+    }
     this.yawRate = this.prevSpeed = this.steerVis = this.pitchVis = this.lean = 0;
     if (this.turret) this.turret.rotation.y = 0;
     this._clearDents();
@@ -325,7 +331,22 @@ export class Vehicle {
     if (this.indRMesh && this.model.indR) this.indRMesh.geometry = this.model.indR;
     releaseModel(prev);
     if (this.owned) this.owned.color = this.color;
+    this._syncSpoiler();
     this.applyDamageTint();
+  }
+
+  _syncSpoiler() {
+    if (this.spoilerMesh) {
+      this.tilt.remove(this.spoilerMesh);
+      this.spoilerMesh.geometry.dispose();
+      this.spoilerMesh = null;
+    }
+    const sg = spoilerGeometry(this.type, this.upgrades.spoiler, this.color);
+    if (sg) {
+      this.spoilerMesh = new THREE.Mesh(sg, this.bodyMat);
+      this.spoilerMesh.castShadow = true;
+      this.tilt.add(this.spoilerMesh);
+    }
   }
 
   /** Applies tuning & visual customization (spoiler, rims, engine, brakes, run-flat tires). */
@@ -334,18 +355,7 @@ export class Vehicle {
     if (this.upgrades.tires >= 1) this.flat = 0;
     if (this.owned) this.owned.upgrades = { ...this.upgrades };
 
-    // Rear spoiler mesh
-    if (this.spoilerMesh) {
-      this.tilt.remove(this.spoilerMesh);
-      this.spoilerMesh.geometry.dispose();
-      this.spoilerMesh = null;
-    }
-    const sg = spoilerGeometry(this.type, this.upgrades.spoiler);
-    if (sg) {
-      this.spoilerMesh = new THREE.Mesh(sg, this.bodyMat);
-      this.spoilerMesh.castShadow = true;
-      this.tilt.add(this.spoilerMesh);
-    }
+    this._syncSpoiler();
 
     // Custom rim caps mounted on each wheel pivot
     this._clearRimCaps();
@@ -460,6 +470,12 @@ export class Vehicle {
     this.applyDent(0, this.type.size[1] * 0.35, 16);
     this.applyDamageTint();
     this.siren = false;
+    this.hazards = false;
+    if (this.spoilerMesh || this.rimCaps.length || this.upgrades.engine || this.upgrades.brakes || this.upgrades.tires) {
+      this.upgrades = normalizeUpgrades(null);
+      this._syncSpoiler();
+      this._clearRimCaps();
+    }
     this.lightsOn = false;
     g.onExplosion(this.x, this.z, 7, 70, this, source);
     if (this.driver === 'player') g.vehicles.ejectPlayer(this, true);
@@ -692,8 +708,9 @@ export class Vehicle {
     if (this.revMesh) this.revMesh.visible = activeDriver && this.speed < -0.4;
     const blink = Math.floor(g.time * 3.2) % 2 === 0;
     const steerSig = activeDriver ? (this.aiData?.signal ?? this.controls.steer) : 0;
-    if (this.indLMesh) this.indLMesh.visible = blink && steerSig < -0.45;
-    if (this.indRMesh) this.indRMesh.visible = blink && steerSig > 0.45;
+    const hazardOn = this.hazards && !this.wrecked;
+    if (this.indLMesh) this.indLMesh.visible = blink && (hazardOn || steerSig < -0.45);
+    if (this.indRMesh) this.indRMesh.visible = blink && (hazardOn || steerSig > 0.45);
 
     this.lightsOn = lit;
     const realSpotOnPlayer = this.driver === 'player' && g.renderer && settings.get('quality') !== 'low';
@@ -757,14 +774,15 @@ export class Vehicle {
       }
     }
 
-    // 7. Damage smoke / fire
-    if (!this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked)) {
+    // 7. Damage smoke / fire (and light radiator steam during roadside breakdowns)
+    const breakdownSteam = !this.wrecked && this.hazards && !!this.aiData?.breakdown;
+    if (!this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked || breakdownSteam)) {
       this.smokeT -= dt;
       if (this.smokeT <= 0) {
-        this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : 0.2;
+        this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : breakdownSteam ? 0.34 : 0.2;
         const fx = this.x + Math.sin(this.yaw) * T.size[1] * 0.3;
         const fz = this.z + Math.cos(this.yaw) * T.size[1] * 0.3;
-        g.fx.smoke(fx, gy + 1.0, fz, this.wrecked ? 0.12 : 0.5);
+        g.fx.smoke(fx, gy + 1.0, fz, this.wrecked ? 0.12 : breakdownSteam ? 0.22 : 0.5);
         if (this.wrecked || this.healthPct < 0.15) g.fx.fire(fx, gy + 0.9, fz);
       }
     }

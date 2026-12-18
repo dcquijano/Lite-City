@@ -210,6 +210,20 @@ export class PedestrianManager {
     return free;
   }
 
+  /** Spawn a driver who stepped out to check a breakdown or minor crash. */
+  spawnAccidentDriver(x, z, carX, carZ, duration = 6) {
+    const free = this.pool.find((p) => !p.active);
+    if (!free) return null;
+    free.spawn(x, z, Math.atan2(carX - x, carZ - z));
+    free.ring = null;
+    free.ringTarget = null;
+    free.friendly = false;
+    free.state = 'idle';
+    free.stateT = duration;
+    free.gesture = pick(['wipeBrow', 'checkWatch']);
+    return free;
+  }
+
   ejectDriver(v, wasCop) {
     const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
     const offset = v.type.size[0] / 2 + 0.75;
@@ -321,8 +335,10 @@ export class PedestrianManager {
         case 'idle':
           p.speed = 0;
           if (p.conversation) { this.conversations.faceSpeaker(p, dt); break; }
-          if (p.stateT <= 0) p.state = 'walk';
-          else if (p.friendly && dist2(p.x,p.z,player.x,player.z) < 49) {
+          if (p.stateT <= 0) {
+            p.gesture = null;
+            p.state = p.ring ? 'walk' : 'return';
+          } else if (p.friendly && dist2(p.x,p.z,player.x,player.z) < 49) {
             p.faceTo(player.x, player.z, 4, dt);
             if (p.stateT > 1.2) p.gesture = 'greet';
           }
@@ -508,6 +524,7 @@ export class PedestrianManager {
         const d = dist2(_tmp.x, _tmp.z, p.x, p.z);
         if (d < bd) { bd = d; best = r; bs = s; }
       }
+      if (!best) return;
       p.ring = best; p.s = bs;
       lay.ringPoint(best, bs, _tmp);
       p.ringTarget = { x: _tmp.x, z: _tmp.z };

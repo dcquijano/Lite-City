@@ -55,7 +55,7 @@ function customizeItems(game, near) {
   }
   const eco = game.economy;
   const u = v.upgrades || { engine: 0, brakes: 0, tires: 0, spoiler: 'none', rims: 'stock' };
-  const preview = { vehicle: v.typeId, color: v.color };
+  const preview = { vehicle: v.typeId, color: v.color, spoiler: u.spoiler, rims: u.rims };
   const items = [
     {
       id: 'cust_paint',
@@ -124,7 +124,7 @@ function customizeItems(game, near) {
     const labelMap = { street: 'Fit Street Wing', gt: 'Fit GT Wing', none: 'Remove Wing' };
     items.push({
       id: 'cust_spoiler',
-      preview,
+      preview: { ...preview, spoiler: nextSpoiler },
       name: `Rear Spoiler (${u.spoiler.toUpperCase()})`,
       desc: nextSpoiler === 'none' ? 'GT wing fitted — remove to return to stock deck.' : `Cycle rear wing style (Current: ${u.spoiler}).`,
       price: cost,
@@ -142,7 +142,7 @@ function customizeItems(game, near) {
     const cost = nextRim === 'stock' ? 0 : nextRim === 'gold' ? 450 : 350;
     items.push({
       id: 'cust_rims',
-      preview,
+      preview: { ...preview, rims: nextRim },
       name: `Wheel Rims (${u.rims.toUpperCase()})`,
       desc: `Switch wheel rim finish to ${nextRim} (Current: ${u.rims}).`,
       price: cost,
@@ -235,7 +235,8 @@ function garageShop(game) {
       }
     }
     return {
-      id: 'own_' + r.uid, name: t.name, swatch: r.color, preview: { vehicle: t.id, color: r.color },
+      id: 'own_' + r.uid, name: t.name, swatch: r.color,
+      preview: { vehicle: t.id, color: r.color, spoiler: r.upgrades?.spoiler || 'none', rims: r.upgrades?.rims || 'stock' },
       desc: r.destroyed ? 'Destroyed — recover it from the impound.' : `Condition ${pct}%${live ? (dist > 60 ? ' · parked away from garage' : ' · in garage area') : ''}`,
       price: 0, actions, noPrice: true,
     };

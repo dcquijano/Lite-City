@@ -72,7 +72,7 @@ Open **L → City life** and visit **Prism Reef** or **Sunken Court**. Both site
 
 ## Cheat codes
 
-Open **Esc → Stats** or press the backtick key during play. Type a code and press **Enter** or **Apply**, then resume. Enter a toggle again to turn it off. Toggle effects reset on load. Money, weapons, ammo and repairs use normal saving.
+Open **Esc → Stats**, press the backtick key during play, or **type any code directly on your keyboard during live gameplay** (for example `HESOYAM`, `CLEARWANTED`, or `SPORTS`). Enter a toggle again to turn it off. Toggle effects reset on load. Money, weapons, ammo and repairs use normal saving.
 
 | Code | Effect |
 | --- | --- |
@@ -84,6 +84,13 @@ Open **Esc → Stats** or press the backtick key during play. Type a code and pr
 | GILLS | Toggle unlimited air |
 | SWAT | Set wanted level to four stars |
 | ARMY | Set wanted level to six stars |
+| TANK | Spawn an army tank nearby |
+| SPORTS | Spawn a tuned sports car nearby (GT spoiler, gold rims, run-flat tires) |
+| SUNNY | Switch to clear morning weather |
+| STORM | Trigger a heavy coastal storm and lightning |
+| NIGHT | Jump to night lighting |
+| NOFLATS | Repair flat tires and fit spike-proof run-flat tires on your current vehicle |
+| FASTCAR | Install max Stage 2 engine and sport brakes on your current vehicle |
 
 ## City life
 
@@ -170,8 +177,7 @@ arrow keys always rotate the camera.
 * **Traffic** fills nearby streets and the road ahead. At 100% density the game targets 20 vehicles on Low,
   28 on Medium and 34 on High. The traffic slider ranges from 0% to 200%. Parked cars and police pursuits
   are separate from these targets.
-  Traffic follows lanes, obeys traffic lights, avoids obstacles and gets knocked into dynamic physics when rammed. Everything
-  is spawned/despawned around the player and pooled.
+  Traffic follows lanes, obeys traffic lights, yields to emergency sirens, overtakes stalled or slower vehicles when oncoming lanes are clear, can suffer roadside breakdowns with blinking hazard lights and hood steam, and sends drivers out to inspect minor accidents or flee heavy crashes. Everything is spawned/despawned around the player and pooled.
 * **Combat** – fists, bat, pistol, SMG and shotgun with ammo, reloading, spread, recoil and hit-scan damage.
 * **Wanted system** – Six stars. Witnessed crimes escalate from patrol cars to police roadblocks and spike strips (3 stars),
   SWAT trucks and a pursuit helicopter with a night searchlight (4 stars), coordinated flanking pursuits (5 stars), and army
@@ -180,7 +186,7 @@ arrow keys always rotate the camera.
 * **Missions** – Sixteen missions including the three rival races, the bus route, the six coastal missions and Package Run (delivery), Downtown Taxi, Midnight Circuit (street race), Grand Collection (vehicle
   collection), Hot Pursuit (police escape), Beach Dash (checkpoint sprint) plus 12 hidden packages (exploration
   challenge). Each has markers, objectives, timers, rewards, fail conditions and *Retry / Restart / Abort*.
-* **Economy** – cash, mission rewards, vehicles (buy, customize with paint/rims/spoilers/engine/brakes/run-flat tires, repair body and flat tires, sell, recover), healing, armor, weapons, ammunition and
+* **Economy** – cash, mission rewards, vehicles (buy, customize with live 3D previews of paint, custom rims, rear spoilers, engine, brakes and run-flat tires, repair body and flat tires, sell, recover), healing, armor, weapons, ammunition and
   clothing customisation. Progress is saved across 3 slots in `localStorage` with automatic rolling backups and JSON export/import (autosave every 45 s, on shops/missions, and manually from
   the pause menu).
 * **Environment & Ambient Life** – smooth day/night cycle with golden hour, blue hour, and night colour grading; procedural sky gradient dome, dynamic sun & moon, stars, clouds, horizon-matched fog, PMREM sky image-based lighting (`IBL`); 5 smooth weather states (**Clear**, **Overcast**, **Light Rain**, **Storm** with sky/world lightning flashes & distance-delayed thunder, and **Fog**); instanced wind-slanted rain streaks and ground rain splashes; wet PBR road & sidewalk shaders with darkened albedo, lowered roughness, and noise-masked rippling puddles; night emissive neon storefront & landmark accents, volumetric additive streetlight cones, wet-road light pooling, lit windows, and vehicle headlights; plus ambient flocking birds, wind-rippling landmark flags, rising downtown/industrial steam vents, and distant night sirens.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CharacterModel, gunGeometry } from '../player/CharacterModel.js';
 import { acquireModel, releaseModel, VEHICLE_TYPES, wheelGeometry } from '../vehicles/VehicleTypes.js';
+import { RIM_COLORS, spoilerGeometry } from '../vehicles/Customization.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 
 export class ShopPreview {
@@ -29,6 +30,8 @@ export class ShopPreview {
     this.last = 0;
     this.dirty = true;
     this.key = null;
+    this.extraGeos = [];
+    this.extraMats = [];
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       this.drag = event.clientX;
@@ -50,6 +53,10 @@ export class ShopPreview {
     if (this.vehicle) releaseModel(this.vehicle);
     this.character?.dispose();
     this.itemGeometry?.dispose();
+    for (const g of this.extraGeos) g.dispose();
+    for (const m of this.extraMats) m.dispose();
+    this.extraGeos.length = 0;
+    this.extraMats.length = 0;
     this.vehicle = this.character = this.itemGeometry = this.key = null;
   }
 
@@ -63,16 +70,43 @@ export class ShopPreview {
     const model = new THREE.Group();
     if (spec.vehicle) {
       const type = VEHICLE_TYPES[spec.vehicle];
-      this.vehicle = acquireModel(spec.vehicle, color ?? spec.color ?? type.colors[0]);
+      const paint = color ?? spec.color ?? type.colors[0];
+      this.vehicle = acquireModel(spec.vehicle, paint);
       model.add(new THREE.Mesh(this.vehicle.body, this.vertex));
       if (this.vehicle.glass) model.add(new THREE.Mesh(this.vehicle.glass, this.glass));
       const wheel = type.wheel;
       const geometry = wheelGeometry(spec.vehicle);
+      const rimHex = spec.rims ? RIM_COLORS[spec.rims] : null;
+      let rimGeo = null;
+      let rimMat = null;
+      if (rimHex != null && !type.tracked) {
+        rimGeo = new THREE.CylinderGeometry(wheel.r * 0.56, wheel.r * 0.56, wheel.w + 0.03, 10);
+        rimGeo.rotateZ(Math.PI / 2);
+        rimMat = new THREE.MeshStandardMaterial({
+          color: rimHex,
+          metalness: spec.rims === 'dark' ? 0.35 : 0.85,
+          roughness: spec.rims === 'dark' ? 0.65 : 0.22,
+        });
+        this.extraGeos.push(rimGeo);
+        this.extraMats.push(rimMat);
+      }
       for (const x of wheel.single ? [0] : [-wheel.x, wheel.x]) {
         for (const z of [wheel.zf, wheel.zr]) {
           const mesh = new THREE.Mesh(geometry, this.vertex);
           mesh.position.set(x, wheel.r, z);
           model.add(mesh);
+          if (rimGeo && rimMat) {
+            const cap = new THREE.Mesh(rimGeo, rimMat);
+            cap.position.set(x, wheel.r, z);
+            model.add(cap);
+          }
+        }
+      }
+      if (spec.spoiler && spec.spoiler !== 'none') {
+        const sg = spoilerGeometry(type, spec.spoiler, paint);
+        if (sg) {
+          this.extraGeos.push(sg);
+          model.add(new THREE.Mesh(sg, this.vertex));
         }
       }
     } else if (spec.outfit) {

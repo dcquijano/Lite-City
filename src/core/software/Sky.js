@@ -71,7 +71,7 @@ const point = new THREE.Vector3();
 export function drawWeather(ctx, raster, game) {
   const { width, height, depth } = raster;
   const { camera, fx, env, time } = game;
-  if (env.starMat.opacity > 0.02) {
+  if (env.stars.visible && env.starMat.opacity > 0.02) {
     const stars = env.stars.geometry.attributes.position;
     ctx.fillStyle = 'rgba(222,235,255,' + env.starMat.opacity * 0.78 + ')';
     for (let i = 0; i < stars.count; i++) {
@@ -81,7 +81,7 @@ export function drawWeather(ctx, raster, game) {
       if (!depth[y * width + x]) ctx.fillRect(x, y, 1, 1);
     }
   }
-  if (env.rainF > 0.03) {
+  if (env.rain.visible) {
     ctx.strokeStyle = 'rgba(207,227,250,' + (env.rainF * 0.42) + ')';
     ctx.beginPath();
     for (let i = 0; i < 280 * env.rainF; i++) {

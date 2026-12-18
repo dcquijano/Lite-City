@@ -172,6 +172,8 @@ export class Pedestrian {
     }
     const state = this.animationState;
     state.swim = m.group.position.y <= -SWIM_DEPTH;
+    state.dance = this.friendly && this.state === 'idle' &&
+      Math.hypot(this.x-this.game.player.x,this.z-this.game.player.z)<7 ? 2 : 0;
     state.speed = this.speed;
     state.aim = this.aimPose;
     state.attack = this.attackAnim;

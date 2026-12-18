@@ -1,3 +1,4 @@
+import { DIVE_SITES } from '../world/Waterways.js';
 import { BOUNDS, DISTRICT_META } from '../world/CityLayout.js';
 import { BAR, PIER } from '../world/BeachClub.js';
 import { drawAtlas, HALF_W, HALF_H, LAND } from './CityAtlas.js';
@@ -8,11 +9,13 @@ import { clamp } from '../utils/math.js';
 const GPS = '#f0b429';
 const POLICE = { label: 'Police', color: '#608ffc', icon: '★' };
 const LEGEND = [
+  { color:'#51ecda', icon:'↓', label:'Dive site' },
   { color: '#ffd23c', icon: 'M', label: 'Mission' },
   {color:'#fd91ae',icon:'♥',label:'City life'}, ...Object.values(SHOP_META), POLICE, { color: 'var(--col-gps)', icon: '⚑', label: 'Waypoint' },
 ];
 
 const DISTRICT_LABELS = [
+  ...DIVE_SITES.map(s=>[s.name.toUpperCase(),s.x,s.z+46]),
   ['MIRROR LAKE', 518, 20], ['VISTA PARKWAY', -405, -563], ['HAPPINESS', -348, 286], ['S O L A R A   S E A', 110, 328],
   ['SOLARA BEACH', -323, 99], ['PORT COBRE', 324, 36],
   ['CROWN HEIGHTS', -140, -317], ['PACIFIC AIRFIELD', 190, -453],
@@ -65,7 +68,7 @@ export class Minimap {
   }
 
   route(waypoint) {
-    waypoint ||= this.game.mission.active?.blips()[0];
+    waypoint ||= this.game.mission.active ? this.game.mission.active.blips()[0] : this.game.mission.next?.start;
     if (!waypoint) { this._routeTarget = null; this._route = null; return null; }
     const p = this.game.player;
     if (waypoint.x !== this._routeTarget?.x || waypoint.z !== this._routeTarget?.z || this.t - this._routeTime > 1 || Math.hypot(p.x - this._routeX, p.z - this._routeZ) > 5) {
@@ -73,7 +76,7 @@ export class Minimap {
       this._routeTime = this.t;
       this._routeX = p.x;
       this._routeZ = p.z;
-      this._route = waypoint.onFoot ? [{ x: p.x, z: p.z }, waypoint] : roadRoute(p.x, p.z, waypoint);
+      this._route = (waypoint.onFoot || waypoint.z > 310) ? [{ x: p.x, z: p.z }, waypoint] : roadRoute(p.x, p.z, waypoint);
     }
     return this._route;
   }
@@ -160,8 +163,9 @@ export class Minimap {
         ctx.fillText(b.icon, x, y + 1);
       }
     };
+    for (const b of DIVE_SITES) drawBlip(b,false);
     for (const b of this.shopBlips()) drawBlip(b, false);
-    for (const b of blips) drawBlip(b, b.pulse || b.kind === 'objective' || (b.kind === 'mission' && Math.hypot(p.x - b.x, p.z - b.z) < 200));
+    for (const b of blips) drawBlip(b, b.pulse || b.kind === 'objective' || b.kind === 'mission');
     const cvd = document.documentElement.dataset.colorblind === 'true';
     if (waypoint) drawBlip({ x: waypoint.x, z: waypoint.z, color: cvd ? '#cc79a7' : GPS, icon: '⚑', pulse: true }, true);
     const flash = Math.floor(this.t * 5) % 2 === 0;
@@ -213,7 +217,7 @@ export class Minimap {
       <div class="map-legend">${LEGEND.map(({ color, icon, label }) => `<span><b style="background:${color}">${icon}</b>${label}</span>`).join('')}</div>`;
     const canvas = mount.querySelector('canvas');
     const view = {
-      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: -175, zoom: 1, scale: 1,
+      mount, canvas, ctx: canvas.getContext('2d'), x: 0, z: -110, zoom: 1, scale: 1,
       drag: null, w: 0, h: 0, pixelRatio: 1, dirty: true, lastDraw: 0,
       clear: mount.querySelector('[data-map-action="clear"]'),
     };
@@ -331,7 +335,7 @@ export class Minimap {
 
   paintWorld(view, blips, waypoint) {
     const g = this.game, { ctx, w, h, pixelRatio } = view;
-    const k = view.scale = Math.min(w/1440,h/1090) * view.zoom;
+    const k = view.scale = Math.min(w/1440,h/1250) * view.zoom;
     view.clear.disabled = !waypoint;
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     ctx.fillStyle = '#131c26';
@@ -368,6 +372,7 @@ export class Minimap {
       }
     };
     if (waypoint) pin({...waypoint,color:document.documentElement.dataset.colorblind==='true'?'#cc79a7':GPS,icon:'⚑'},11);
+    for(const b of DIVE_SITES) pin(b,10);
     for(const b of this.shopBlips()) pin(b,9);
     for(const b of blips) pin(b,b.small?5:10);
     for(const b of g.getPoliceBlips()) pin({...b,color:POLICE.color},5);

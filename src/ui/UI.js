@@ -1,3 +1,4 @@
+import { applyCheat, codes } from '../core/Cheats.js';
 import { renderCityLife } from './LifePanel.js';
 import { settings, PRESETS } from '../core/Settings.js';
 import { SaveSystem } from '../economy/SaveSystem.js';
@@ -111,6 +112,19 @@ export class UI {
     on('btn-credits-back', () => this.back());
     on('btn-delete-save', () => this.confirm('Delete save?', 'This permanently removes your progress.', () => { SaveSystem.clear(); this.refreshMain(); }));
     // pause
+    $('cheat-list').innerHTML = Object.entries(codes).map(([code,desc]) =>
+      `<div><b>${code}</b>${desc}</div>`).join('');
+    $('cheat-form').onsubmit = event => {
+      event.preventDefault();
+      if (g.state !== 'paused') return;
+      const result = applyCheat(g, $('cheat-code').value);
+      $('cheat-feedback').textContent = result || 'Unknown code';
+      if (result) {
+        this.refreshPause();
+        $('cheat-code').value = '';
+      }
+      $('cheat-code').select();
+    };
     on('btn-resume', () => g.resume());
     for (const tab of this.pauseTabs) on(tab.id, () => this.selectPause(tab.dataset.pane));
     $('pause-tabs').addEventListener('keydown', (event) => {
@@ -272,6 +286,8 @@ export class UI {
 
   // ---- pause --------------------------------------------------------------------------------------------------------
   showPause() {
+    $('cheat-feedback').textContent = '';
+    $('cheat-code').value = '';
     $('pause-save-status').textContent = '';
     this.refreshPause();
     this.open('pause');
@@ -327,7 +343,7 @@ export class UI {
   refreshPause() {
     const g = this.game;
     const m = g.mission.active;
-    $('btn-restart-mission').classList.toggle('hidden', !(m || g.mission.last));
+    $('btn-restart-mission').classList.toggle('hidden', !m);
     $('btn-abort-mission').classList.toggle('hidden', !m);
     const st = g.economy.stats;
     const rows = [
@@ -367,45 +383,19 @@ export class UI {
   // ---- missions & progress ----------------------------------------------------------------------------------
   renderMissions() {
     const g = this.game, list = $('mission-list');
-    list.innerHTML = '';
-    for (const d of g.mission.defs) {
-      const pr = g.mission.prog(d.id);
-      const row = document.createElement('div');
-      row.className = 'mission-row' + (pr.completed ? ' done' : '');
-      row.innerHTML = `<div class="ico">${pr.completed ? '✓' : d.icon}</div>
-        <div><div class="mission-place">${g.layout.districtAt(d.start.x, d.start.z).name}${d.needsVehicle ? ' · Vehicle required' : ''}</div><h4>${d.name} <small style="color:#9aa6bd;font-weight:400">${'★'.repeat(d.difficulty)}</small></h4><p>${d.brief}</p></div>
-        <div class="meta"><b>${fmtMoney(d.reward)}</b>${pr.completed ? `Done ×${pr.count}${pr.best != null ? ' · best ' + fmtTime(pr.best) : ''}` : 'Not completed'}</div>`;
-      const btn = document.createElement('button');
-      btn.className = 'btn inline';
-      btn.textContent = 'Set waypoint';
-      btn.onclick = () => { g.audio.click(); g.waypoint = { x: d.start.x, z: d.start.z }; g.hud.toast(`Waypoint set: ${d.name}`, 'good', 1500); };
-      const meta = row.querySelector('.meta');
-      if(d.rivals && pr.completed) meta.append(' · '+(pr.wins||0)+' wins');
-      const actions = document.createElement('div');
-      actions.className = 'mission-actions';
-      actions.appendChild(btn);
-      if (d.bus && !g.mission.active) {
-        const play=document.createElement('button');
-        play.className='btn inline primary';
-        play.textContent='Drive route';
-        play.disabled=!g.life.canTravel;
-        play.onclick=()=>{ if(!g.life.driveBus(true))play.textContent='Depot busy · Retry'; };
-        actions.appendChild(play);
-      }
-      if (d.travel && !g.mission.active) {
-        const play = document.createElement('button');
-        play.className = 'btn inline primary';
-        play.textContent = 'Travel & start';
-        play.disabled = !g.player.inVehicle?.isDrivable || g.police.wanted > 0;
-        if (play.disabled) play.title = 'Enter a vehicle and lose any wanted level first';
-        play.onclick = () => {
-          if (!g.mission.travelTo(d)) play.textContent = 'Road busy · Retry';
-        };
-        actions.appendChild(play);
-      }
-      meta.appendChild(actions);
-      list.appendChild(row);
+    const d = g.mission.active?.def || g.mission.next;
+    if (!d) {
+      list.textContent = 'All missions complete. Enjoy free roam!';
+      return;
     }
+    const guide = g.mission.active ? 'In progress' :
+      (d.bus ? 'Get a bus in City Life. ' : '') + 'Follow the gold marker and ' +
+      (g.input.touch ? 'tap Interact' : 'press ' + bindingLabel('interact')) + ' to start.';
+    list.innerHTML = `<div class="mission-row">
+      <div class="ico">${d.icon}</div>
+      <div><div class="mission-place">${g.layout.districtAt(d.start.x,d.start.z).name}${d.needsVehicle?' · Vehicle required':''}</div>
+      <h4>${d.name}</h4><p>${d.brief}</p><p>${guide}</p></div>
+      <div class="meta"><b>${fmtMoney(d.reward)}</b></div></div>`;
   }
 
   // ---- shop ----------------------------------------------------------------------------------------------------------
@@ -574,7 +564,7 @@ export class UI {
     const slice = Math.PI * 2 / WEAPON_ORDER.length;
     const show = (id) => {
       const w = WEAPONS[id], st = g.economy.weapons[id];
-      hub.innerHTML = `<h4>${w.name}</h4><div class="hub-ammo">${st?.owned ? (w.type === 'ranged' ? `${st.mag} / ${st.reserve}` : 'Melee') : 'Locked'}</div><div class="hub-desc">${w.desc ?? ''}</div>`;
+      hub.innerHTML = `<h4>${w.name}</h4><div class="hub-ammo">${st?.owned ? (w.type === 'ranged' ? (this.game.cheats?.ammo ? '∞' : `${st.mag} / ${st.reserve}`) : 'Melee') : 'Locked'}</div><div class="hub-desc">${w.desc ?? ''}</div>`;
     };
     show(g.economy.equippedWeapon);
     WEAPON_ORDER.forEach((id, i) => {

@@ -65,7 +65,16 @@ export class CanvasPipeline {
     this.raster.begin(camera, { start: fog.near, inverseRange: 1 / (fog.far - fog.near), r: color.r, g: color.g, b: color.b });
     this.blended.length = 0;
     scene.traverseVisible(this.visit);
-    fillSky(this.raster, camera, env);
+    if (env.sky.visible) fillSky(this.raster, camera, env);
+    else {
+      const { pixels, fog } = this.raster;
+      for (let i=0; i<pixels.length; i+=4) if (!pixels[i+3]) {
+        pixels[i] = fog.r;
+        pixels[i+1] = fog.g;
+        pixels[i+2] = fog.b;
+        pixels[i+3] = 255;
+      }
+    }
     for (const mesh of this.blended) this.drawMesh(mesh);
     this.ctx.putImageData(this.image, 0, 0);
     drawWeather(this.ctx, this.raster, this.game);
@@ -100,8 +109,8 @@ export class CanvasPipeline {
     const clipX = 1 / camera.projectionMatrix.elements[0], clipY = 1 / camera.projectionMatrix.elements[5];
     for (let i = 0, k = 0; i < n; i++, k += 3) {
       let x = pos[k], y = pos[k + 1], z = pos[k + 2];
-      if (mesh.isSkinnedMesh) {
-        mesh.applyBoneTransform(i, this.point.set(x, y, z));
+      if (mesh.isSkinnedMesh || geo.morphAttributes.position) {
+        mesh.getVertexPosition(i, this.point);
         x = this.point.x; y = this.point.y; z = this.point.z;
       }
       const v = vertices[i];

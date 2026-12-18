@@ -4,7 +4,7 @@ import { clamp, dist2, rand, pick } from '../utils/math.js';
 import { CityLayout } from '../world/CityLayout.js';
 import * as THREE from 'three';
 
-const POOL = 40;
+const POOL = 72;
 const SPAWN_MIN = 45, SPAWN_MAX = 105, DESPAWN = 135;
 const _tmp = {};
 const _frustum = new THREE.Frustum();
@@ -33,7 +33,7 @@ export class PedestrianManager {
     return this.pool.filter((p) => p.active);
   }
   get targetCount() {
-    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 24 : 18) * settings.get('pedDensity') * settings.preset.maxPeds));
+    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 42 : 30) * settings.get('pedDensity') * settings.preset.maxPeds));
   }
 
   placeOnRing(p, ring, s, dir) {
@@ -43,7 +43,8 @@ export class PedestrianManager {
     p.x = _tmp.x; p.z = _tmp.z;
     p.state = 'walk';
     p.cross = null;
-    p.walkPace = rand(1.18, 1.82);
+    p.walkPace = Math.random() < .14 ? rand(3.7,4.2) : rand(1.18, 1.82);
+    p.friendly = Math.random() < .4;
     p.speed = p.walkPace;
     p.yaw = Math.atan2(_tmp.dx * dir, _tmp.dz * dir);
   }
@@ -73,6 +74,7 @@ export class PedestrianManager {
       const d2 = dist2(_tmp.x, _tmp.z, px, pz);
       if (d2 < minD * minD || d2 > SPAWN_MAX * SPAWN_MAX) continue;
       if (!initial && this.inView(_tmp.x, _tmp.z)) continue;
+      if (this.pool.some(p => p.active && dist2(p.x,p.z,_tmp.x,_tmp.z)<2.25)) continue;
       free.spawn(_tmp.x, _tmp.z, 0);
       free.brave = Math.random() < 0.2;
       this.placeOnRing(free, ring, s, Math.random() < 0.5 ? 1 : -1);
@@ -211,7 +213,7 @@ export class PedestrianManager {
         case 'idle':
           p.speed = 0;
           if (p.stateT <= 0) p.state = 'walk';
-          p.speed = 0;
+          else if (p.friendly && dist2(p.x,p.z,player.x,player.z)<49) p.faceTo(player.x,player.z,4,dt);
           break;
         case 'wait': this._wait(p, dt, lay, time); break;
         case 'cross': this._cross(p, dt, lay, time); break;

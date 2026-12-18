@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#07090d" />
-  <meta name="description" content="Drive through Bayside Harbor, explore ten districts and play sixteen missions in Lite City." />
+  <meta name="description" content="Drive through Bayside Harbor, explore twelve districts and play sixteen missions in Lite City." />
   <title>Lite City — Bayside Harbor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M12 48V20l12 8v-8l12 8v-8l16 10v18z' fill='%23ffb703'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles/main.css" />
@@ -175,7 +175,15 @@
           </div>
           <div class="pause-pane hidden" id="pane-life" role="tabpanel" aria-labelledby="btn-life"></div>
           <div class="pause-pane hidden" id="pane-shop" role="tabpanel" aria-labelledby="btn-pause-shop"><div class="shop-dir" id="shop-directory"></div></div>
-          <div class="pause-pane" id="pane-stats" role="tabpanel" aria-labelledby="btn-pause-stats"><div class="stats-grid" id="pause-stats"></div></div>
+          <div class="pause-pane" id="pane-stats" role="tabpanel" aria-labelledby="btn-pause-stats"><form id="cheat-form" autocomplete="off">
+            <input id="cheat-code" aria-label="Cheat code" placeholder="Enter cheat code" maxlength="24" spellcheck="false" autocapitalize="characters" />
+            <button type="submit" class="btn inline primary">Apply</button>
+            <output id="cheat-feedback" role="status"></output>
+          </form>
+          <details id="cheat-help"><summary>All cheat codes</summary><div id="cheat-list"></div>
+            <p>Enter a toggle again to switch it off. Toggles reset on load. Cash, equipment and repairs are saved.</p>
+          </details>
+          <div class="stats-grid" id="pause-stats"></div></div>
           <div class="pause-pane hidden" id="pane-settings" role="tabpanel" aria-labelledby="btn-pause-settings"></div>
           <div class="pause-pane hidden" id="pane-controls" role="tabpanel" aria-labelledby="btn-pause-controls"></div>
         </div>

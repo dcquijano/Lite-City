@@ -159,6 +159,7 @@ export class PoliceManager {
   // ---- AI helpers ------------------------------------------------------------------------------------
   canSee(unit, x, z, range) {
     const g = this.game;
+    if (g.player.diveDepth > .8) return false;
     const key = unit;
     const now = g.time;
     const c = this._seeCache.get(key);
@@ -263,7 +264,7 @@ export class PoliceManager {
         if (c.active && c.alive && Math.hypot(c.x - p.x, c.z - p.z) < 1.9) { near = true; break; }
       }
       const slow = p.inVehicle ? Math.abs(p.inVehicle.speed) < 3 : true;
-      if (near && slow && this.graceT <= 0) {
+      if (near && slow && this.graceT <= 0 && !g.cheats?.god && !(p.diveDepth > .8)) {
         this.arrestT += dt;
         g.hud?.setArrest(this.arrestT / 2.0);
         if (this.arrestT >= 2.0) {

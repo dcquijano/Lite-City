@@ -96,6 +96,12 @@ test('driver selection survives saves, clothing changes and pre-expansion files'
   assert.equal(e.outfit.shirt, 0xf2f2f2);
 });
 
+function advanceTo(sys,id) {
+  const index = sys.defs.findIndex(d=>d.id===id);
+  assert.ok(index>=0);
+  sys.fromJSON(Object.fromEntries(sys.defs.slice(0,index).map(d=>[d.id,{completed:true}])));
+}
+
 function simulation() {
   const noop = () => {};
   const car = { speed: 0, speedKmh: 0 };
@@ -114,8 +120,35 @@ function simulation() {
   return { sys, game, p: game.player, stats, car };
 }
 
+test('only the next quest is visible and startable across abort, completion and save reload',()=>{
+  const {sys,p}=simulation();
+  const [first,second,third]=sys.defs;
+  const shown=()=>sys.startMarkers.filter(s=>!s.marker.hidden).map(s=>s.def.id);
+  assert.deepEqual(shown(),[first.id]);
+  assert.equal(sys.getBlips().length,1);
+  Object.assign(p,second.start);
+  assert.equal(sys.nearbyStart(),null);
+  assert.equal(sys.start(second.id),false);
+  assert.equal(sys.travelTo(second),false);
+  Object.assign(p,first.start);
+  assert.ok(sys.start(first.id));
+  assert.deepEqual(shown(),[]);
+  sys.abort(true);
+  assert.deepEqual(shown(),[first.id]);
+  sys.start(first.id);
+  sys.complete(sys.active);
+  assert.deepEqual(shown(),[second.id]);
+  assert.equal(sys.start(first.id),false);
+  sys.fromJSON({[first.id]:{completed:true},[third.id]:{completed:true}});
+  assert.deepEqual(shown(),[second.id]);
+  sys.fromJSON(Object.fromEntries(sys.defs.map(d=>[d.id,{completed:true}])));
+  assert.deepEqual(shown(),[]);
+  assert.deepEqual(sys.getBlips(),[]);
+});
+
 for (const d of jobs) test(d.name + ' pays once, releases markers and persists progress', () => {
   const { sys, p, stats, car, game } = simulation();
+  advanceTo(sys,d.id);
   assert.ok(sys.start(d.id));
   assert.ok(!sys.start(d.id));
   const start = game.economy.cash;
@@ -154,7 +187,9 @@ for (const d of jobs) test(d.name + ' pays once, releases markers and persists p
 
 test('park hold resets on departure, cargo breaks only after loading, failures and aborts clean up', () => {
   const { sys, p, game, stats, car } = simulation();
+  advanceTo(sys,'solara');
   assert.equal(sys.nearbyStart().id, 'solara');
+  advanceTo(sys,'coldchain');
   sys.start('coldchain');
   game.events.emit('vehicleImpact', car, 40);
   Object.assign(p, sys.active.blips()[0]);
@@ -175,6 +210,7 @@ test('park hold resets on departure, cargo breaks only after loading, failures a
   sys.start('coldchain');
   sys.abort(true);
   assert.equal(game.events._l.get('vehicleImpact').size, 0);
+  advanceTo(sys,'solara');
   sys.start('solara');
   sys.update(167);
   assert.equal(stats.failures.length, 2);
@@ -183,6 +219,7 @@ test('park hold resets on departure, cargo breaks only after loading, failures a
 
 test('mission travel checks occupancy and wanted level, retry can recover the original parked car', () => {
   const { sys, p, game, car } = simulation();
+  advanceTo(sys,'freight');
   const d = sys.def('freight');
   p.alive = true;
   p.followVehicle = () => { p.x = car.x; p.z = car.z; };
@@ -218,6 +255,7 @@ test('the full runway, port pavement and festival plaza use matching surface hei
 
 test('Coastliner requires a bus, full stops and all six stages before paying once', () => {
   const {sys,car,p,stats,game}=simulation();
+  advanceTo(sys,'coastliner');
   const mission=sys.def('coastliner');
   const initial=game.economy.cash;
   assert.equal(sys.start(mission.id),false);

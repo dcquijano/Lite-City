@@ -40,6 +40,7 @@ export class Player {
     this.grounded = true;
     this.swimming = false;
     this.waterDepth = 0;
+    this.resetDive();
     this.skipBed = col => col.handle !== game.physics.terrain?.handle;
     this.aiming = false;
     this.inVehicle = null;
@@ -64,7 +65,39 @@ export class Player {
     return { x: this.x, y: this.y, z: this.z };
   }
 
+  resetDive() {
+    this.diveDepth = 0;
+    this.air = 100;
+    this.surfacing = false;
+    this.bubbleT = 0;
+    this.ascentBlocked = false;
+  }
+
+  updateDive(dt, ctl) {
+    const g = this.game;
+    if (this.diveDepth > .55 && !g.cheats?.oxygen && !g.cheats?.god) {
+      this.air = Math.max(0, this.air - dt * 2.5);
+      if (!this.air && !this.surfacing) {
+        this.surfacing = true;
+        g.hud?.toast('Out of air · Returning to the surface', 'warn', 2500);
+      }
+    } else {
+      this.air = Math.min(100, this.air + dt * 20);
+      if (this.air >= 30) this.surfacing = false;
+    }
+    if (this.diveDepth > .55 && (this.bubbleT -= dt) <= 0) {
+      this.bubbleT = .14;
+      g.fx.emit?.(this.x + Math.sin(this.yaw)*.45, this.y+1.2, this.z+Math.cos(this.yaw)*.45,
+        Math.random()-.5, 1.35, Math.random()-.5, Math.min(2, this.diveDepth*.64),
+        .045, .14, 0xe1ffff, 0x74e7ff, .8);
+    }
+    if (!this.swimming) return 0;
+    if (this.surfacing || ctl?.rise) return -5;
+    return ctl?.dive ? 4 : 0;
+  }
+
   teleport(x, z, yaw = this.yaw, y = 0) {
+    this.resetDive();
     this.waterDepth = this.game.layout.waterDepthAt(x,z);
     this.swimming = this.waterDepth >= SWIM_DEPTH && y <= 0;
     if (this.waterDepth && y <= 0) y = -Math.min(this.waterDepth, SWIM_DEPTH);
@@ -91,7 +124,7 @@ export class Player {
   takeDamage(amount, source = null, sourceX, sourceZ) {
     if (!this.alive || amount <= 0) return;
     const g = this.game;
-    if (g.state === 'cutscene') return;
+    if (g.state === 'cutscene' || g.cheats?.god) return;
     this.lastDamageT = g.time;
     let a = amount;
     if (this.armor > 0) {
@@ -192,8 +225,11 @@ export class Player {
     // collide & move
     const desired = this.movement;
     desired.x = this.vx * dt;
-    desired.y = this.vy * dt;
+    const diveSpeed = this.updateDive(dt, ctl);
+    desired.y = (this.swimming ? -diveSpeed : this.vy) * dt;
     desired.z = this.vz * dt;
+    // Slide out from under a submerged arch during an emergency ascent.
+    if (this.surfacing && !hasMove && this.ascentBlocked) desired.z = 2.5 * dt;
     // In water, resolve the sloping bed analytically so steep banks can
     // always be climbed. Walls, pier rails and vehicles stay solid.
     this.ctl.computeColliderMovement(this.collider, desired, undefined, CG_CHAR,
@@ -202,12 +238,20 @@ export class Player {
     const t = this.body.translation();
     const nx = t.x + mv.x, nz = t.z + mv.z;
     const depth = g.layout.waterDepthAt(nx,nz);
-    const floor = CENTER_Y + .05 - Math.min(depth, SWIM_DEPTH);
+    const surface = CENTER_Y + .05 - Math.min(depth, SWIM_DEPTH);
+    // Restrict vertical movement to the water column and follow rising banks.
+    const limit = Math.max(0, depth - SWIM_DEPTH - .35);
+    const floor = surface - (this.swimming ? limit : 0);
     // Follow a descending shelf without repeatedly switching into free fall.
     const followBed = depth && this.grounded && this.vy <= 0 && t.y - floor < .2;
-    const ny = followBed ? floor : Math.max(t.y + mv.y, floor);
+    const ny = this.swimming ? clamp(t.y + mv.y, floor, surface)
+      : followBed ? floor : Math.max(t.y + mv.y, floor);
     const surf = g.layout.surfaceAt(nx, nz);
-    const swimming = depth >= SWIM_DEPTH && ny <= floor + .001;
+    const swimming = depth >= SWIM_DEPTH && ny <= surface + .001;
+    this.ascentBlocked = this.surfacing && this.diveDepth > 1 && mv.y < desired.y * .5;
+    const previousDepth = this.diveDepth;
+    this.diveDepth = swimming ? Math.max(0, surface - ny) : 0;
+    if (previousDepth > .55 && this.diveDepth <= .55) g.fx.waterSplash(this.x,.12,this.z,.7);
     if (swimming && !this.swimming) {
       g.fx.waterSplash(this.x, .12, this.z, 1.1);
       g.audio.footstep(1, 'water');
@@ -247,7 +291,7 @@ export class Player {
     // footsteps by surface + subtle dust/water feedback
     this.stepAcc += this.speedNow * dt;
     const stride = swimming ? 1.25 : this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
-    if (this.stepAcc > stride && (this.grounded || swimming)) {
+    if (this.stepAcc > stride && (this.grounded || (swimming && this.diveDepth < .55))) {
       this.stepAcc = 0;
       g.audio.footstep(this.sprinting ? 1 : 0.6, surf);
       if (surf === 'water') g.fx.waterSplash?.(this.x, 0.12, this.z, this.sprinting ? 0.9 : 0.45);
@@ -268,6 +312,7 @@ export class Player {
     state.dance = g.life?.dancing;
     state.speed = this.speedNow;
     state.swim = swimming;
+    state.dive = this.diveDepth > .55;
     state.air = !this.grounded && !swimming;
     state.jumpPhase = state.air ? (this.jumpStartT > 0 ? 'start' : 'air') : (this.landT > 0 ? 'land' : null);
     state.crouch = this.crouch;
@@ -291,6 +336,7 @@ export class Player {
     this.game.life?.stopDance();
     this.waterDepth = 0;
     this.swimming = false;
+    this.resetDive();
     this.inVehicle = v;
     this.body.setEnabled(false);
     this.crouch = false;

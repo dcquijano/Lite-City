@@ -1,3 +1,4 @@
+import { DiveSites } from './DiveSites.js';
 import { bedDepth, buildTerrain, channelGeometry } from './Waterways.js';
 import { BeachClub } from './BeachClub.js';
 import { buildByways, shoreAt } from './CoastRoad.js';
@@ -90,6 +91,7 @@ export class City {
 
     progress(0.0, 'Laying roads & curbs…');
     this._ground();
+    this.dives = new DiveSites(this);
     this._roads(ctxG);
     await tick();
 
@@ -183,8 +185,8 @@ export class City {
     // World bounds
     const { west, east, north, south } = BOUNDS;
     const x = (west + east) / 2, z = (north + south) / 2;
-    for (const edge of [north - 5, south + 5]) this.physics.addStaticBox(x, 15, edge, east - x + 10, 15, 5);
-    for (const edge of [west - 5, east + 5]) this.physics.addStaticBox(edge, 15, z, 5, 15, south - z);
+    for (const edge of [north - 5, south + 5]) this.physics.addStaticBox(x, -5, edge, east - x + 10, 35, 5);
+    for (const edge of [west - 5, east + 5]) this.physics.addStaticBox(edge, -5, z, 5, 35, south - z);
   }
 
   // ---- roads, real 14cm curbs, markings & manholes ------------------------
@@ -983,6 +985,7 @@ export class City {
 
   /** Update distance LOD, ambient animation, active streetlights and grass. */
   update(dt, camPos, time) {
+    this.dives.update(this.game,dt,camPos,time);
     this.landmarks.update(dt, camPos);
     this.club.update(dt,camPos,time);
     const q = settings.get('quality');
@@ -1054,6 +1057,7 @@ export class City {
   }
 
   dispose() {
+    this.dives.disposed = true;
     for (const l of this.streetLights) l.removeFromParent();
     const shared = new Set([
       ...Object.values(this.assets.mat), ...Object.values(this.assets.geo), ...Object.values(this.assets.tex), ...this.signTextures.values(),

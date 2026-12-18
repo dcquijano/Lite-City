@@ -93,6 +93,8 @@ export class TouchControls {
     for (const def of PAD) {
       const el = this.makeButton(def, 'touch-btn' + (def.cls ? ` ${def.cls}` : '') + (def.small ? ' small' : ''));
       el.dataset.mode = def.mode;
+      if (def.action === 'crouch') this.dive = el;
+      if (def.mode === 'foot' && def.action === 'jump') this.rise = el;
       if (def.mode === 'veh' && def.action === 'attack') this.cannon = el;
       el.style.width = el.style.height = `${def.size}px`;
       el.style.right = `calc(${def.r}px + env(safe-area-inset-right, 0px))`;
@@ -243,6 +245,12 @@ export class TouchControls {
 
   /** Called every frame: shown only while playing with no menu open. */
   sync(active, inVehicle) {
+    const swimming = !!this.game.player?.swimming;
+    if (swimming !== this.swimming) {
+      this.swimming = swimming;
+      this.dive.textContent = swimming ? 'DIVE' : 'DUCK';
+      this.rise.textContent = swimming ? 'RISE' : 'JUMP';
+    }
     const cannon = !!this.game.player?.inVehicle?.turret;
     if (!cannon) this.cannon.releaseNow();
     this.cannon.classList.toggle('hidden', !cannon);

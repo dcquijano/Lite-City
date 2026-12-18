@@ -1,3 +1,7 @@
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readFile } from 'node:fs/promises';
+import { DiveSites } from '../src/world/DiveSites.js';
+import { DIVE_SITES } from '../src/world/Waterways.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -72,9 +76,98 @@ test('real terrain, wading, swimming, resting and climbing ashore', async t => {
   assert.equal(player.model.weaponMesh.visible,true);
   player.teleport(-501,0);
   assert.ok(player.swimming);
+  advance(60,{dive:true});
+  assert.equal(player.model.curState,'dive');
+  assert.ok(player.diveDepth>3.8 && player.air<100);
+  const level=player.diveDepth;
+  advance(45,{});
+  assert.ok(Math.abs(level-player.diveDepth)<.01);
+  advance(90,{dive:true});
+  assert.ok(player.y > -player.waterDepth && player.y < -player.waterDepth+.5);
+  advance(100,{rise:true});
+  assert.ok(player.swimming && player.diveDepth<.01);
   game.cam.yaw=Math.PI/2;
   advance(460,{fwd:true});
   assert.ok(player.x > -487 && player.grounded && !player.swimming);
+});
+
+test('ocean dives, camera, automatic ascent, relics and animated manta',async t=>{
+  const {ThirdPersonCamera}=await import('../src/player/ThirdPersonCamera.js');
+  const physics=await PhysicsWorld.create();
+  t.after(()=>physics.dispose());
+  const builds=[new GeoBuilder(),new GeoBuilder(),new GeoBuilder()];
+  buildTerrain(...builds);
+  physics.addTerrain(builds);
+  const noop=()=>{};
+  let paid=0;
+  const g={state:'playing', layout,physics,time:0,scene:new THREE.Scene(),
+    assets:{mat:{vertex:new THREE.MeshBasicMaterial(),vertexFlat:new THREE.MeshStandardMaterial()}},
+    hud:{banner:noop,toast:noop},fx:{sparks:noop,waterSplash:noop},saveGame:noop,
+    audio:{pickup:noop,footstep:noop},economy:{add:n=>paid+=n},combat:{currentWeapon:{type:'melee'}}};
+  const sites=new DiveSites({...g,root:g.scene},{async loadAsync(path){
+    const buf=await readFile(new URL('../public/'+path,import.meta.url));
+    return new GLTFLoader().parseAsync(Uint8Array.from(buf).buffer,'');
+  }});
+  await sites.ready;
+  assert.ok(sites.mixer);
+  const p=g.player=new Player(g);
+  t.after(()=>p.model.dispose());
+  const camera=new THREE.PerspectiveCamera();
+  g.cam=new ThirdPersonCamera(g,camera);
+  for(const [i,site] of DIVE_SITES.entries()){
+    assert.equal(layout.districtAt(site.x,site.z).id,site.id);
+    p.teleport(site.x,site.z);
+    g.cam.snap=true;
+    function step(n,ctl){
+      for(let k=0;k<n;k++){
+        physics.update(1/60);
+        g.time+=1/60;
+        p.update(1/60,ctl);
+        g.cam.update(1/60);
+        sites.update(g,1/60,camera.position,g.time);
+      }
+    }
+    step(1,{});
+    assert.equal(paid,i*3500);
+    step(490,{dive:true});
+    assert.ok(p.diveDepth>31 && camera.position.y < -25, JSON.stringify([site.id,p.pos,p.diveDepth,camera.position]));
+    assert.equal(paid,(i+1)*3500);
+    p.air=.02;
+    step(410,{dive:true});
+    assert.ok(p.diveDepth<.01 && camera.position.y>0);
+    step(60,{});
+    assert.ok(p.air>15);
+    assert.equal(paid,(i+1)*3500);
+  }
+  assert.equal(sites.found.size,2);
+  assert.ok(sites.mixer.time>0);
+});
+
+test('software renderer animates morphs and keeps the submerged view free of sky and rain',async()=>{
+  const {CanvasPipeline}=await import('../src/core/software/CanvasPipeline.js');
+  const scene=new THREE.Scene();
+  scene.fog=new THREE.Fog(0x07476a,.5,30);
+  const geo=new THREE.PlaneGeometry(1,1);
+  geo.morphAttributes.position=[geo.attributes.position.clone()];
+  geo.morphAttributes.position[0].setX(0,-1);
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial());
+  mesh.position.z=-3;
+  scene.add(mesh);
+  const camera=new THREE.PerspectiveCamera(60,1,.1,100);
+  const env={sky:{visible:false},stars:{visible:false},rain:{visible:false},rainF:1,
+    lightDir:new THREE.Vector3(0,1,0),dayF:1,goldF:0,nightF:0,overcastF:0,lightningF:0};
+  const pipeline=new CanvasPipeline({scene,camera,env,fx:{max:0},assets:{mat:{}},
+    canvas:{getContext:()=>({putImageData(){}})}});
+  pipeline.image={width:64,height:64,data:new Uint8ClampedArray(64*64*4)};
+  pipeline.raster.resize(pipeline.image);
+  pipeline.render();
+  assert.deepEqual([...pipeline.image.data.slice(0,4)],[7,71,106,255]);
+  assert.equal(pipeline.vertices[0].x,-.5);
+  mesh.morphTargetInfluences[0]=1;
+  pipeline.render();
+  assert.equal(pipeline.vertices[0].x,-1);
+  geo.dispose();
+  mesh.material.dispose();
 });
 
 test('flooded cars release their driver and lose their surface collider without exploding', () => {

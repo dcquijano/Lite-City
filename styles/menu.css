@@ -282,6 +282,13 @@
 }
 
 /* ===== Stats Grid ===== */
+#cheat-form { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+#cheat-code { background:#0a1c2c; color:#fff; border:1px solid #58839d; border-radius:8px; padding:10px 12px; font:inherit; text-transform:uppercase; width:min(220px,60%); }
+#cheat-feedback, #cheat-help b { color:#78ecd9; }
+#cheat-help { margin:12px 0 16px; line-height:1.6; font-size:14px; color:#c3d3df; }
+#cheat-help summary { cursor:pointer; }
+#cheat-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:6px 14px; margin-top:10px; }
+#cheat-list b { display:block; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .stat-card {
   padding: 16px 18px; background: var(--surface-2); border: 1px solid var(--line);

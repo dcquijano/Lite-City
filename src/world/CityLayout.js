@@ -1,4 +1,4 @@
-import { bedDepth, insideChannel, SWIM_DEPTH } from './Waterways.js';
+import { DIVE_SITES, bedDepth, insideChannel, SWIM_DEPTH } from './Waterways.js';
 import { COAST_STOPS } from './Transit.js';
 import { onByway, shoreAt } from './CoastRoad.js';
 import { makeRng, clamp } from '../utils/math.js';
@@ -15,7 +15,7 @@ export const NB = 6; // Original core width and Eastway road index.
 export const EXTENT = 210;
 // Signed indices keep the original harbor, shops, saves and mission coordinates fixed.
 export const GRID = { west: -3, east: 9, north: -4, south: 6 };
-export const BOUNDS = { west: -700, east: 700, north: -708, south: 330 };
+export const BOUNDS = { west: -700, east: 700, north: -708, south: 485 };
 export const RUNWAY = { x0: -42, x1: 449, z: -526, halfWidth: 13, links: [0, 420] };
 export const inBounds = (x, z, margin = 0) => x >= BOUNDS.west + margin && x <= BOUNDS.east - margin
   && z >= BOUNDS.north + margin && z <= BOUNDS.south - margin;
@@ -40,6 +40,7 @@ const BLOCK_MAP = [
 ];
 
 export const DISTRICT_META = {
+  ...Object.fromEntries(DIVE_SITES.map(site=>[site.id,site])),
   vista: { id: 'vista', name: 'Vista Parkway', color: '#7eb274' },
   downtown: { id: 'downtown', name: 'Midtown', color: '#8492a6' },
   residential: { id: 'residential', name: 'Oakwood', color: '#789e68' },
@@ -327,6 +328,9 @@ export class CityLayout {
   }
 
   districtAt(x, z) {
+    if (z > 310) for (const site of DIVE_SITES) {
+      if (Math.hypot(site.x-x,site.z-z)<65) return site;
+    }
     if (Math.abs(x)>455 || z < -551 || (x < -50 && z < -500)) return DISTRICT_META.vista;
     if (z < lineC(GRID.north) - 7 && x >= RUNWAY.x0) return DISTRICT_META.aviation;
     if (Math.abs(x - lineC(NB)) < HWY_W / 2 && z < 217) return DISTRICT_META.highway;

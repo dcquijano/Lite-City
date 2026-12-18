@@ -342,7 +342,7 @@ export class Vehicle {
 
   // ---- damage ---------------------------------------------------------------
   damage(amount, source = null) {
-    if (this.wrecked || amount <= 0) return;
+    if (this.wrecked || amount <= 0 || (this.driver === 'player' && this.game.cheats?.god)) return;
     this.health -= amount;
     if (this.owned) this.owned.health = Math.max(0, this.health);
     this.applyDamageTint();

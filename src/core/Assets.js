@@ -923,7 +923,7 @@ export class Assets {
     m.water = std({
       color: 0xffffff,
       normalMap: this.tex.waterNormal, normalScale: new THREE.Vector2(0.85, 0.85),
-      transparent: true, opacity: 0.94, roughness: 0.08, metalness: 0.08, envMapIntensity: 1.35,
+      side: THREE.DoubleSide, transparent: true, opacity: 0.94, roughness: 0.08, metalness: 0.08, envMapIntensity: 1.35,
     });
     patchMaterial(m.water, 'waterFx', (shader) => {
       shader.uniforms.uTime = U.uTime;

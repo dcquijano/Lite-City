@@ -1,6 +1,6 @@
 # Lite City
 
-Explore ten districts on foot or by car in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
+Explore twelve districts on foot or by car in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
 
 ## Quick start
 
@@ -64,11 +64,32 @@ You can try both vehicles in the **Midtown Police Station** yard. Press **F** to
 
 Walk into the river, lagoons or sea to wade. At 1.3 m the player swims automatically and the HUD shows water depth. Hold **Shift** or push the touch stick fully to swim faster. The river reaches 9 m and the sea reaches 34 m. Deep water floods vehicles and releases the driver. Use bridges for a dry crossing.
 
+## Diving and treasure
+
+Hold **C** to dive, release to stay at your depth and hold **Space** to surface. On touch, use **DIVE** and **RISE**. Watch your depth, bottom depth and air in the HUD. Air lasts about 40 seconds. The player automatically ascends when it runs out.
+
+Open **L → City life** and visit **Prism Reef** or **Sunken Court**. Both sites are part of the expanded southern ocean. Look for the orange buoy and dive about 30 metres below it to recover a gold relic worth $3,500. Each pays once per save. Watch for the animated manta over the reef.
+
+## Cheat codes
+
+Open **Esc → Stats** or press the backtick key during play. Type a code and press **Enter** or **Apply**, then resume. Enter a toggle again to turn it off. Toggle effects reset on load. Money, weapons, ammo and repairs use normal saving.
+
+| Code | Effect |
+| --- | --- |
+| HESOYAM | Restore health and armor, repair your vehicle and add $250,000 |
+| GODMODE | Toggle damage protection for yourself and your current vehicle, unlimited air and immunity to arrest. Vehicles still flood. |
+| INFINITEAMMO | Toggle infinite ammunition and skip reloads |
+| CLEARWANTED | Clear wanted stars and active pursuit |
+| GUNS | Get all weapons and ammo |
+| GILLS | Toggle unlimited air |
+| SWAT | Set wanted level to four stars |
+| ARMY | Set wanted level to six stars |
+
 ## City life
 
 Press **L** or open **Esc → City life**. Use **Invite Lia** to bring your wife along on foot or in a passenger seat. Choose **Visit** to travel to Happiness, the juice bar or the marina. Choose **GPS** to drive there yourself. At Happiness, press **G** on foot to dance. At the counter press **E** to order a mango cooler for $10 per person. Walk to the end of the marina pier and press **E** for sunset. Your happiness, relationship, dates and invitation are saved. **Return to car** takes you back to an available owned car.
 
-**Drive bus** puts you behind the wheel for a free drive. **Start route** starts a paid shift. Hold the bus still for two seconds at each of the six waterfront stops. In a car, choose a race from City life or the mission list. Two non-contact rivals follow each course. You earn a $1,500 bonus for first place or $500 for second. Wins and best times persist. Quick travel is available between missions with a clear wanted level.
+**Drive bus** puts you behind the wheel for a free drive. When Coastliner 02 unlocks, press **E** at the depot in a bus to start the shift. Hold the bus still for two seconds at each of the six waterfront stops. When a race unlocks, drive to the start in a car. Two non-contact rivals follow each course. You earn a $1,500 bonus for first place or $500 for second. Wins and best times persist. Quick travel is available between missions with a clear wanted level.
 
 | Event | Course | First base payout |
 | --- | --- | --- |
@@ -85,7 +106,7 @@ The 2.97 km parkway skirts the forest, crosses the river and winds around the ai
 
 Press **E** in your starting car to begin **Opening Night**. Follow the gold route, stop inside the blue ring, then use **F** to step out and walk to the green markers. The short finale shot ends when you move the mouse or press a key.
 
-For the following six missions, open **Esc → Missions** and choose **Travel & start** while driving with a clear wanted level. **Set waypoint** lets you drive to the starting line yourself. **M** opens the city map. Manual waypoints take priority over the automatic mission route.
+Only the first unfinished mission is visible. Follow the gold route and press **E** at its starting point. The next mission appears after completion. **Esc → Missions** shows the current objective. **M** opens the city map. Manual waypoints take priority over the automatic mission route.
 
 | Mission | Objective | First base payout |
 | --- | --- | --- |
@@ -206,6 +227,8 @@ The browser loads `public/assets/models/coast-patrol.glb` directly. Playing, tes
 blender --background art/coast-patrol.blend --python-exit-code 1 --python tools/export_patrol.py
 npm test
 ```
+
+The reef manta uses animated shape keys. Edit `art/reef-manta.blend` and export to `public/assets/models/reef-manta.glb` with morph animation enabled. To regenerate both files from the procedural source, run `blender --background --factory-startup --python-exit-code 1 --python tools/build_manta.py` from the repository root.
 
 Commit both the Blender scene and the exported GLB when you change the aircraft.
 

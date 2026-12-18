@@ -113,7 +113,9 @@ export class ThirdPersonCamera {
       const aim = p.aiming;
       tx = p.x;
       ty = p.y + p.sidewalkY + (p.crouch ? 1.15 : 1.58);
-      if (p.waterDepth) {
+      if (p.diveDepth > .55) {
+        ty = p.y + 1.06;
+      } else if (p.waterDepth) {
         // Keep the spring arm above the waves while looking toward shore.
         ty = Math.max(ty, .66);
         this.pitch = Math.max(this.pitch, -.04);
@@ -158,7 +160,9 @@ export class ThirdPersonCamera {
     let cx = bx - fx * this.armDist;
     let cy = by - fy * this.armDist;
     let cz = bz - fz * this.armDist;
-    if (cy < 0.4) cy = 0.4;
+    if (p.diveDepth > .55) {
+      cy = Math.max(-g.layout.waterDepthAt(cx,cz)+.25, Math.min(-.18,cy));
+    } else if (cy < 0.4) cy = 0.4;
 
     // Combined impact shake + high-speed micro-vibration
     const totalShake = this.shake * 0.34 + speedVib;
@@ -170,7 +174,8 @@ export class ThirdPersonCamera {
     if (this.shake > 0.001) this.shake = damp(this.shake, 0, 4.5, dt);
 
     cam.position.set(cx, cy, cz);
-    cam.lookAt(cx + fx, cy + fy, cz + fz);
+    if (p.diveDepth > .55) cam.lookAt(bx, by, bz);
+    else cam.lookAt(cx + fx, cy + fy, cz + fz);
     this.cornerLean = damp(this.cornerLean, roll, 5, dt);
     if (v) cam.rotateZ(this.cornerLean);
     if (Math.abs(cam.fov - this.fov) > 0.05) {

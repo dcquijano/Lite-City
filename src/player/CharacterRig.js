@@ -487,6 +487,29 @@ function danceClip(name,mirror) {
 
 // Breaststroke: reach, wide pull, gather, frog kick, glide. The neck counters
 // the body's pitch so the face stays above the water during the glide.
+function diveCycle() {
+  const t = [0,.23,.46,.69,.92];
+  const tracks = [
+    pTrack('Hips', t, [1,1.03,1,1.03,1].map(y=>[0,y,0])),
+    qTrack('Hips', t, [1.54,1.49,1.54,1.49,1.54].map((a,i)=>[a,0,.08*Math.cos(i*Math.PI/2)])),
+    qTrack('Chest', t, t.map(()=>[-.22,0,0])),
+    qTrack('Neck', t, t.map(()=>[-.55,0,0])),
+    qTrack('Head', t, t.map(()=>[-.55,0,0])),
+  ];
+  for (const s of [-1,1]) {
+    const side = s>0?'L':'R';
+    const kick = [s,0,-s,0,s];
+    tracks.push(
+      qTrack('UpperArm'+side,t,kick.map(k=>[-2.72+.14*k,0,s*.18])),
+      qTrack('ForeArm'+side,t,kick.map(k=>[-.22-.09*k,0,-s*.1])),
+      qTrack('Thigh'+side,t,kick.map(k=>[-.11+k*.31,0,s*.1])),
+      qTrack('Shin'+side,t,[0,s,0,-s,0].map(k=>[.31+k*.28,0,0])),
+      qTrack('Foot'+side,t,kick.map(k=>[.64-.19*k,0,0]))
+    );
+  }
+  return new THREE.AnimationClip('dive',.92,tracks);
+}
+
 function swimCycle(moving) {
   const duration=moving ? 1.16 : 1.8;
   const t=[0,.27,.48,.72,1].map(k=>duration*k);
@@ -704,7 +727,7 @@ export function getCharacterClips() {
   ]);
 
   _clips = {
-    swim:swimCycle(true), tread:swimCycle(false),
+    dive:diveCycle(), swim:swimCycle(true), tread:swimCycle(false),
     dance:danceClip('dance',1), wave:danceClip('wave',-1),
     idle, walk, run, sprint, crouchIdle, crouchWalk,
     jumpStart, jumpAir, jumpLand, reload,

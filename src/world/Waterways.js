@@ -4,6 +4,11 @@ import { onByway, shoreAt } from './CoastRoad.js';
 // Metres below the waterline. Feet stop following the bed at shoulder depth.
 export const SWIM_DEPTH = 1.3;
 
+export const DIVE_SITES = [
+  { id:'reef', name:'Prism Reef', x:-185, z:375, color:'#51ecda', icon:'↓', onFoot:true },
+  { id:'ruins', name:'Sunken Court', x:235, z:405, color:'#51ecda', icon:'↓', onFoot:true },
+];
+
 // Cross sections in world metres. The river widens into a tidal inlet.
 // Bounded side lagoons taper to a point at each end.
 function channel(z0,z1,solve) {

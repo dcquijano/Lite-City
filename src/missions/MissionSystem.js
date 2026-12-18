@@ -569,12 +569,16 @@ export class MissionSystem {
       const m = this.game.markers.create({ x: d.start.x, z: d.start.z, color: 0xffd23c, radius: 2.8, height: 22, opacity: 0.22, beam: d.id !== 'solara' && !d.bus && !d.rivals });
       this.startMarkers.push({ def: d, marker: m });
     }
+    this.setStartMarkersVisible(true);
   }
 
   def(id) { return this.defs.find((d) => d.id === id); }
   prog(id) { return this.progress[id] || { completed: false, best: null, count: 0 }; }
 
+  get next() { return this.defs.find(d => !this.progress[d.id]?.completed); }
+
   canStart(def) {
+    if (!def || def !== this.next) return { ok:false, msg:'Follow the current mission first' };
     const g = this.game;
     if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
     if (def.rivals && g.vehicles.list.some(v=>v.active && v!==g.player.inVehicle &&
@@ -604,11 +608,13 @@ export class MissionSystem {
   }
 
   setStartMarkersVisible(v) {
-    for (const s of this.startMarkers) s.marker.hidden = !v;
+    const next = v && this.next;
+    for (const s of this.startMarkers) s.marker.hidden = s.def !== next;
   }
 
   // Only road starts are eligible for travel. Preserve the current vehicle and ownership.
   travelTo(def, retry = false) {
+    if (!def || def !== this.next) return false;
     const g = this.game, p = g.player;
     const v = p.inVehicle || (retry && !this.startCar?.driver && this.startCar);
     if (!v || !g.vehicles.list.includes(v)) return false;
@@ -629,7 +635,7 @@ export class MissionSystem {
 
   restart() {
     const def = this.last;
-    if (!def) return;
+    if (!def || def !== this.next) return;
     if (this.active) this.abort(true);
     if (def.bus) return this.game.life.driveBus(true);
     if (def.travel && this.travelTo(def, true)) return;
@@ -701,16 +707,14 @@ export class MissionSystem {
   /** Returns the start-marker definition near the player (for E prompt). */
   nearbyStart() {
     const p = this.game.player;
-    for (const s of this.startMarkers) {
-      const d = Math.hypot(s.def.start.x - p.x, s.def.start.z - p.z);
-      if (d < 3.6) return s.def;
-    }
-    return null;
+    const d = this.next;
+    return !this.active && d && Math.hypot(d.start.x-p.x, d.start.z-p.z) < 3.6 ? d : null;
   }
 
   getBlips() {
     if (this.active) return this.active.blips();
-    return this.defs.map((d) => ({ x: d.start.x, z: d.start.z, color: '#ffd23c', label: d.name, icon: d.icon, kind: 'mission' }));
+    const d = this.next;
+    return d ? [{ x: d.start.x, z: d.start.z, color: '#ffd23c', label: d.name, icon: d.icon, kind: 'mission' }] : [];
   }
 
   onPlayerDown() {
@@ -724,6 +728,7 @@ export class MissionSystem {
   }
   fromJSON(d) {
     this.progress = d || {};
+    this.setStartMarkersVisible(!this.active);
   }
 }
 export const _clamp = clamp;

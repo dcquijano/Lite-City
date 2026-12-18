@@ -82,7 +82,7 @@ export class CombatSystem {
   startReload() {
     const w = this.currentWeapon;
     const st = this.state;
-    if (w.type !== 'ranged' || this.reloading) return;
+    if (this.game.cheats?.ammo || w.type !== 'ranged' || this.reloading) return;
     if (st.mag >= w.mag || st.reserve <= 0) return;
     this.reloading = true;
     this.reloadT = w.reload;
@@ -288,13 +288,13 @@ export class CombatSystem {
 
   fire() {
     const g = this.game, p = g.player, w = this.currentWeapon, st = this.state;
-    if (st.mag <= 0) {
+    if (!g.cheats?.ammo && st.mag <= 0) {
       if (st.reserve > 0) this.startReload();
       else { g.audio.empty(); g.hud?.toast('Out of ammo — buy more at Gun & Ammo', 'warn', 1500); }
       this.cooldown = 0.3;
       return;
     }
-    st.mag--;
+    if (!g.cheats?.ammo) st.mag--;
     this.cooldown = w.rate;
     this.recoil = w.recoil || 0.4;
     this.lastShotT = g.time;

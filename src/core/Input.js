@@ -21,8 +21,8 @@ export const ACTIONS = {
   lookDown: ['Look down', 'ArrowDown'],
   sprint: ['Sprint', 'ShiftLeft'],
   walk: ['Walk slowly', 'AltLeft'],
-  jump: ['Jump / handbrake', 'Space'],
-  crouch: ['Crouch', 'KeyC'],
+  jump: ['Jump / rise / handbrake', 'Space'],
+  crouch: ['Crouch / dive', 'KeyC'],
   vehicle: ['Enter / exit vehicle', 'KeyF'],
   interact: ['Interact', 'KeyE'],
   attack: ['Attack / fire', 'Mouse0'],
@@ -50,7 +50,7 @@ export const bindingLabel = (action) => keyLabel(bindingCode(action));
 
 export function rebind(action, code) {
   if (!Object.hasOwn(ACTIONS, action)) return 'Unknown action.';
-  if (typeof code !== 'string' || !CODE_FORMAT.test(code) || /^(Escape|Unidentified|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|F\d+|(?:Control|Meta)(?:Left|Right))$/.test(code)) {
+  if (typeof code !== 'string' || !CODE_FORMAT.test(code) || /^(Escape|Backquote|Unidentified|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|F\d+|(?:Control|Meta)(?:Left|Right))$/.test(code)) {
     return 'Choose a different key. Escape closes menus.';
   }
   code = ALIAS[code] || code;

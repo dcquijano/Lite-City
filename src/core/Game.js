@@ -282,6 +282,7 @@ export class Game {
   }
 
   startSession(save) {
+    this.cheats = {};
     this.audio.init();
     const p = this.player;
     this.ui.closeAll();
@@ -300,6 +301,7 @@ export class Game {
       this.audio.stopEngine();
     }
     for (const v of [...this.vehicles.list]) if (v.owned || v.mission || v.role==='depot') this.vehicles.remove(v);
+    this.city.dives.found = new Set(save?.relics || []);
     if (save) {
       this.economy.fromJSON(save.economy);
       this.mission.fromJSON(save.missions);
@@ -372,6 +374,7 @@ export class Game {
       life: this.life.toJSON(),
       missions: this.mission.toJSON(),
       collected: this.pickups.foundIds,
+      relics: [...this.city.dives.found],
     };
   }
 
@@ -478,6 +481,12 @@ export class Game {
       return;
     }
     const ui = this.ui;
+    if (this.canControl && code === 'Backquote') {
+      event.preventDefault();
+      this.pause();
+      document.getElementById('cheat-code').focus();
+      return;
+    }
     if (code === 'Escape') {
       if (ui.stack.includes('confirm')) { ui.back(); return; }
       if (ui.stack.includes('shop')) return this.closeShop();
@@ -887,6 +896,8 @@ export class Game {
         ctl.right = i.isActionDown('right');
         ctl.sprint = i.isActionDown('sprint');
         ctl.jump = i.wasActionPressed('jump');
+        ctl.dive = i.isActionDown('crouch');
+        ctl.rise = i.isActionDown('jump');
         ctl.crouchToggle = i.wasActionPressed('crouch');
         ctl.walk = i.isActionDown('walk');
         ctl.aim = i.isActionDown('aim');
@@ -948,6 +959,16 @@ export class Game {
     // --- environment & visuals
     const focus = st === 'menu' ? this._menuFocus : player;
     this.env.update(dt, this.camera, focus);
+    const underwater = st !== 'menu' && player.swimming && this.camera.position.y < 0;
+    this.env.sky.visible = this.env.stars.visible = this.env.moonSprite.visible = !underwater;
+    if (underwater) {
+      const fog = this.scene.fog;
+      fog.color.setHex(player.diveDepth > 15 ? 0x07476a : 0x117d89);
+      fog.near = .5;
+      fog.far = 44 - player.diveDepth * .45;
+      this.renderer?.setClearColor(fog.color);
+      this.env.rain.visible = this.env.splashMesh.visible = false;
+    }
     this.city.update(dt, this.camera.position, this.time);
     this.ambient.update(dt, this.camera.position, this.time);
 
@@ -957,7 +978,7 @@ export class Game {
       const cameraPosition = this.camera.position;
       const forward = this.camera.getWorldDirection(this._listenerForward);
       this.audio.updateListener(cameraPosition, Math.atan2(forward.x, forward.z));
-      this.audio.setWorldMix(!!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen));
+      this.audio.setWorldMix(underwater || !!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen));
 
       let trafficNear = 0;
       for (const v of this.traffic.pool) {

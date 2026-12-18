@@ -157,6 +157,7 @@ export class CityLife {
     return true;
   }
   driveBus(start=false) {
+    if(start && this.game.mission.next?.id !== 'coastliner')return false;
     const g=this.game;
     if(!this.canTravel)return false;
     const {x,z,yaw}=DEPOT;

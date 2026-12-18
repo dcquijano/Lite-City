@@ -1,3 +1,4 @@
+import { bindingLabel } from '../core/Input.js';
 import { Vector3 } from 'three';
 import { fmtMoney, fmtTime, clamp } from '../utils/math.js';
 import { settings } from '../core/Settings.js';
@@ -213,10 +214,15 @@ export class HUD {
         this.el.wAmmo.classList.remove('empty');
         this._depth = null;
       }
-      const depth = Math.round(g.player.waterDepth * 10);
-      if (depth !== this._depth) {
-        this._depth = depth;
-        this.el.wAmmo.textContent = (depth / 10).toFixed(1) + ' m';
+      const p = g.player, air = Math.ceil(p.air);
+      const depth = p.diveDepth.toFixed(1) + ' / ' + p.waterDepth.toFixed(1) + ' m';
+      const label = p.surfacing ? 'Resurfacing' : p.diveDepth > .55 ? 'Air ' + air + '%' :
+        g.input.touch ? 'Dive / Rise' : bindingLabel('crouch') + ' ↓  ' + bindingLabel('jump') + ' ↑';
+      if (depth + label !== this._depth) {
+        this._depth = depth + label;
+        this.el.wName.textContent = label;
+        this.el.wAmmo.textContent = depth;
+        this.el.wAmmo.classList.toggle('empty', air < 20);
       }
       return;
     }
@@ -229,15 +235,15 @@ export class HUD {
       return;
     }
     const w = g.combat.currentWeapon, st = g.combat.state;
-    const key = `${w.id}:${st?.mag}:${st?.reserve}`;
+    const key = `${w.id}:${st?.mag}:${st?.reserve}:${!!g.cheats?.ammo}`;
     if (key === this._weaponKey) return;
     this._weaponKey = key;
     const e = this.el;
     e.wIcon.innerHTML = weaponIcon(w.id);
     e.wName.textContent = w.name;
     if (w.type === 'ranged') {
-      e.wAmmo.innerHTML = `${st.mag}<small> / ${st.reserve}</small>`;
-      e.wAmmo.classList.toggle('empty', st.mag === 0 && st.reserve === 0);
+      e.wAmmo.innerHTML = g.cheats?.ammo ? '∞' : `${st.mag}<small> / ${st.reserve}</small>`;
+      e.wAmmo.classList.toggle('empty', !g.cheats?.ammo && st.mag === 0 && st.reserve === 0);
     } else {
       e.wAmmo.textContent = '—';
       e.wAmmo.classList.remove('empty');

@@ -184,7 +184,7 @@ export class CharacterModel {
       desired = 'death';
       fade = 0.12;
     } else if (st.swim) {
-      desired = speed > .3 ? 'swim' : 'tread';
+      desired = st.dive ? 'dive' : speed > .3 ? 'swim' : 'tread';
       timeScale = st.sprint ? 1.35 : 1;
       fade = .25;
     } else if (st.dance) {

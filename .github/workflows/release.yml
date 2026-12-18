@@ -45,6 +45,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/**/gradle-wrapper.properties
       - name: Accept Android SDK licenses
         run: |
           SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
@@ -80,8 +84,13 @@ jobs:
           CODE=$(node -p "const [a,b,c]='$VERSION'.split('.').map(Number); a*10000+b*100+c")
           chmod +x gradlew
           set +e
-          ./gradlew --no-daemon assembleRelease -PappVersionName="$VERSION" -PappVersionCode="$CODE" 2>&1 | tee ../gradle.log
-          STATUS=${PIPESTATUS[0]}
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon assembleRelease -PappVersionName="$VERSION" -PappVersionCode="$CODE" 2>&1 | tee ../gradle.log
+            STATUS=${PIPESTATUS[0]}
+            if [ $STATUS -eq 0 ]; then break; fi
+            echo "Gradle attempt $attempt failed (exit $STATUS); retrying in 15s..."
+            sleep 15
+          done
           if [ $STATUS -ne 0 ]; then
             # Surface the tail of the build log as a public annotation.
             MSG=$(tail -n 60 ../gradle.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')

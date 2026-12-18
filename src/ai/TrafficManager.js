@@ -1,6 +1,7 @@
 import { Vehicle } from '../vehicles/Vehicle.js';
 import { TRAFFIC_TYPES, VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
-import { approachSpeed, cruiseSpeed, followingSpeed, planExit, turnSignal } from './DrivingPolicy.js';
+import { approachSpeed, cruiseSpeed, exitBlocked, followingSpeed, planExit, sirenResponse, trafficDemand, turnSignal } from './DrivingPolicy.js';
+import { coastExit, coastSlots, coastTarget } from './ParkwayTraffic.js';
 import { DIRS } from '../world/CityLayout.js';
 import { settings } from '../core/Settings.js';
 import { clamp, dist2, pick, rand, angleDiff, wrapAngle } from '../utils/math.js';
@@ -9,6 +10,7 @@ import * as THREE from 'three';
 const MAX_POOL = 76; // 200% on high, plus space for hijacked or disabled cars
 const NEAR = 78, SPAWN_MAX = 148, DESPAWN = 165;
 const STOP_BACK = 6.9;
+const SHOULDER = 1.15;
 const STUCK_TIMEOUT = 16;
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
@@ -37,6 +39,7 @@ export class TrafficManager {
   constructor(game) {
     this.game = game;
     this.pool = [];
+    this.responders = [];
     this.maintainT = 0;
     this.honkT = 0;
   }
@@ -60,7 +63,8 @@ export class TrafficManager {
   }
 
   get targetCount() {
-    return Math.round(settings.preset.maxTraffic * clamp(settings.get('trafficDensity'), 0, 2));
+    const density = settings.get('trafficDensity') * trafficDemand(this.game.env?.hourOfDay);
+    return Math.round(settings.preset.maxTraffic * clamp(density, 0, 2));
   }
 
   inView(x, z) {
@@ -89,6 +93,16 @@ export class TrafficManager {
   laneSlots(initial, fx, fz) {
     const { layout, player } = this.game;
     const front = [], local = [], approach = [], other = [];
+    const add = slot => {
+      const { x, z } = slot;
+      const distance = Math.hypot(x - player.x, z - player.z);
+      if (distance < (initial ? 17 : 34) || distance > SPAWN_MAX) return;
+      if (!initial && distance < 92 && visible(x, z)) return;
+      const ahead = this.ahead(x, z, distance, fx, fz);
+      const slots = distance < NEAR ? (ahead ? front : local) : (ahead ? approach : other);
+      slots.push(slot);
+    };
+    coastSlots(player, add, this.game.mission);
     for (const n of layout.nodes) {
       if (dist2(player.x, player.z, n.x, n.z) > (SPAWN_MAX + 70) ** 2) continue;
       for (let d = 0; d < 4; d++) {
@@ -99,20 +113,15 @@ export class TrafficManager {
         const length = (B.x - A.x)*dx + (B.z - A.z)*dz;
         for (let s = rand(6, 11); s < length - 11; s += rand(16, 21)) {
           const x = A.x + s*dx, z = A.z + s*dz;
-          const distance = Math.hypot(x - player.x, z - player.z);
-          if (distance < (initial ? 17 : 34) || distance > SPAWN_MAX) continue;
-          if (!initial && distance < 92 && visible(x, z)) continue;
-          const ahead = this.ahead(x, z, distance, fx, fz);
-          const slots = distance < NEAR ? (ahead ? front : local) : (ahead ? approach : other);
-          slots.push({ x, z, d, node: m, entry: B, remaining: length - s });
+          add({ x, z, d, node: m, entry: B, remaining: length - s });
         }
       }
     }
     return { front, local, approach, other };
   }
 
-  laneFree(v, { x, z, d }) {
-    const [dx, dz] = DIRS[d];
+  laneFree(v, { x, z, d, dir }) {
+    const [dx, dz] = dir || DIRS[d];
     const [width, length] = v.type.size;
     for (const o of this.game.vehicles.list) {
       if (!o.active || dist2(o.x, o.z, x, z) > 25 ** 2) continue;
@@ -123,6 +132,8 @@ export class TrafficManager {
       if (lateral > (width + (aligned ? o.type.size[0] : o.type.size[1]))/2 + .45) continue;
       if (Math.abs(ox*dx + oz*dz) < (length + o.type.size[1])/2 + 10) return false;
     }
+    const medic = this.game.emergency?.medic;
+    if (medic?.active && dist2(medic.x, medic.z, x, z) < 14 ** 2) return false;
     for (const p of this.game.peds.pool) {
       if (!p.active) continue;
       const px = p.x - x, pz = p.z - z;
@@ -131,21 +142,38 @@ export class TrafficManager {
     return true;
   }
 
-  spawn(v, { x, z, d, node, entry, remaining }) {
+  _planTurn(a) {
+    const { layout } = this.game;
+    const road = coastExit(a.node, a.d, this.game.mission);
+    a.dout = road && Math.random() < .55 ? a.d : planExit(layout, a.node, a.d);
+    a.departure = a.dout === a.d ? road : null;
+    a.outDir = DIRS[a.dout];
+    a.exit = layout.exitPoint(a.node, a.dout);
+  }
+
+  spawn(v, { x, z, d, node, entry, remaining, dir, road, pi }) {
     const { layout, worldTime, env } = this.game;
     v.setActive(true);
     v.resetState();
     v.setKinematic(true);
     v.driver = 'npc';
-    v.place(x, z, Math.atan2(DIRS[d][0], DIRS[d][1]));
-    const hw = node.highway && d % 2 === 1;
+    const [dx, dz] = dir || DIRS[d];
+    v.place(x, z, Math.atan2(dx, dz));
+    const hw = node?.highway && d % 2 === 1;
     const bus = v.typeId === 'bus';
     v.aiData = {
       mode: 'lane', node, entry, d, path: null, pi: 0, disabled: false, disabledT: 0,
       cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (bus ? 0.76 : v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
-      dout: planExit(layout, node, d), signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
+      signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
     };
     v.speed = Math.min(v.aiData.cruise * .7, 9);
+    if (road) {
+      v.aiData.mode = 'parkway';
+      v.aiData.road = road;
+      v.aiData.pi = pi;
+      return;
+    }
+    this._planTurn(v.aiData);
     if (this._lightState(layout, node, d, worldTime) !== 0) {
       v.speed = Math.min(v.speed, approachSpeed(remaining - STOP_BACK - (bus ? 1.95 : 0), 0, env.wetF));
     }
@@ -246,6 +274,11 @@ export class TrafficManager {
   }
 
   fixedStep(dt) {
+    this.responders.length = 0;
+    for (const o of this.game.vehicles.list) {
+      if (o.active && o.siren && !o.wrecked && o.speed > 1 &&
+        (o.role === 'ems' || o.role === 'police' || o.type?.sirenMount)) this.responders.push(o);
+    }
     for (const v of this.pool) {
       if (!v.active || !v.kinematic) continue;
       if (this.isAiDriven(v)) this._think(v, dt);
@@ -280,6 +313,27 @@ export class TrafficManager {
     }
   }
 
+  // Never head into parallel parking or onto the sidewalk to make way.
+  // Sweep the strip from lane center to shoulder, including the return path.
+  _shoulderClear(v, dx, dz) {
+    const { vehicles, peds, player, emergency } = this.game;
+    const { entry } = v.aiData;
+    const halfL = v.type.size[1] / 2, halfW = v.type.size[0] / 2;
+    const ahead = Math.max(12, v.speed * 1.6);
+    const occupied = (o, radius) => {
+      const along = (o.x - v.x)*dx + (o.z - v.z)*dz;
+      if (along < -halfL - radius || along > ahead + halfL + radius) return false;
+      const lateral = (o.z - entry.z)*dx - (o.x - entry.x)*dz;
+      return lateral > 0 && lateral < halfW + radius + SHOULDER + .4;
+    };
+    for (const o of vehicles.list) {
+      if (o !== v && o.active && occupied(o, o.type.size[1] / 2)) return false;
+    }
+    for (const p of peds.pool) if (p.active && occupied(p, .4)) return false;
+    if (emergency?.medic?.active && occupied(emergency.medic, .4)) return false;
+    return !!player.inVehicle || !occupied(player, .4);
+  }
+
   _lightState(lay, node, d, time) {
     return lay.lightState(node, d % 2, time);
   }
@@ -311,6 +365,15 @@ export class TrafficManager {
     }
 
     // --- steering target and light/obstacle limits -----------------------------------------
+    if (a.mode === 'parkway' && !coastTarget(v)) {
+      // Back to grid rules with four waypoints left to brake for the light.
+      const { end } = a.road;
+      a.node = lay.nearestNode(end.x, end.z);
+      a.entry = lay.entryPoint(a.node, a.d);
+      a.mode = 'lane';
+      a.road = null;
+      this._planTurn(a);
+    }
     const [dx, dz] = DIRS[a.d];
     let tx, tz;
     let limit = cruiseSpeed(a.cruise, wetF, fogF, stormF) * (a.panic > 0 ? 1.35 : 1);
@@ -319,12 +382,33 @@ export class TrafficManager {
       const B = a.entry;
       const along = (B.x - v.x) * dx + (B.z - v.z) * dz;
       if (a.d % 2 === 0) { tx = v.x + dx * 10; tz = B.z; } else { tx = B.x; tz = v.z + dz * 10; }
-      if (a.d !== a.dout) {
+      const stopDist = along - STOP_BACK - (T.id === 'bus' ? 1.95 : 0);
+      if (this.responders.length || a.pullingOver) {
+        const action = sirenResponse(v, this.responders, dx, dz);
+        // Leave the box clear for a crossing siren or an oncoming responder
+        // whose path we would cut by turning.
+        if (action && (action === 'wait' || a.d !== a.dout) && stopDist > 0) {
+          limit = Math.min(limit, approachSpeed(stopDist - .2, 0, wetF));
+          waitingForLight = true;
+        }
+        if (action === 'shoulder') limit = Math.min(limit, 5);
+        const pullOver = action === 'shoulder' && along > 16 && this._shoulderClear(v, dx, dz);
+        if (pullOver) {
+          tx -= dz * SHOULDER;
+          tz += dx * SHOULDER;
+          a.signal = 1;
+        } else if (a.pullingOver) {
+          a.signal = 0;
+        }
+        a.pullingOver = pullOver;
+      }
+      if (along < Math.max(36, 10 + v.speed * v.speed / 16) && stopDist > 0 && a.exit && exitBlocked(v, g.vehicles.list)) {
+        limit = Math.min(limit, approachSpeed(stopDist - .2, 0, wetF));
+      }
+      if (a.d !== a.dout && !a.pullingOver) {
         if (along < Math.max(22, v.speed * 2.5)) a.signal = turnSignal(a.d, a.dout);
         limit = Math.min(limit, approachSpeed(along, 6.2, wetF));
       }
-      // traffic light stop
-      const stopDist = along - STOP_BACK - (T.id === 'bus' ? 1.95 : 0);
       // A stop belongs to the eastbound curb. Dwell once per block and
       // leave the normal pedestrian and vehicle gap checks in effect.
       if (T.id === 'bus' && a.d === 0 && a.served !== a.node.id) {
@@ -363,20 +447,31 @@ export class TrafficManager {
       if (a.d !== a.dout) limit = Math.min(limit, 7);
       if (Math.hypot(tx - v.x, tz - v.z) < 2.4) {
         a.pi++;
-        if (a.pi >= a.path.length) {
+        if (a.pi >= a.path.length && a.departure) {
+          a.mode = 'parkway';
+          a.road = a.departure;
+          a.departure = a.path = null;
+          a.pi = 1;
+          a.signal = 0;
+        } else if (a.pi >= a.path.length) {
           a.node = lay.neighbor(a.node, a.dout);
           a.d = a.dout;
           a.mode = 'lane';
           a.path = null;
           if (!a.node) { this.recycle(v); return; }
           a.signal = 0;
-          a.dout = planExit(lay, a.node, a.d);
+          this._planTurn(a);
           const [ndx, ndz] = DIRS[a.d];
           tx = v.x + ndx * 10; tz = v.z + ndz * 10;
           const B = a.entry = lay.entryPoint(a.node, a.d);
           if (a.d % 2 === 0) tz = B.z; else tx = B.x;
         }
       }
+    }
+
+    if (a.mode === 'parkway') {
+      const p = a.road.lane[a.pi];
+      tx = p.x; tz = p.z;
     }
 
     // --- obstacle avoidance -----------------------------------------------------------------------
@@ -404,6 +499,11 @@ export class TrafficManager {
       for (const ped of g.peds.pool) {
         if (!ped.active || !ped.alive) continue;
         const gp = pedestrianGap(v, ped, sy, cy, halfW, halfL);
+        if (gp < gap) { gap = gp; blocker = null; }
+      }
+      const medic = g.emergency?.medic;
+      if (medic?.active) {
+        const gp = pedestrianGap(v, medic, sy, cy, halfW, halfL);
         if (gp < gap) { gap = gp; blocker = null; }
       }
       if (g.state === 'playing' && g.player.alive && !g.player.inVehicle) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ambulance } from './Ambulance.js';
 import { FLEET, coastliner } from './Fleet.js';
 import { swatTruck, armyTank, trackWheel } from './Armor.js';
 import { alloyWheel, coachwork } from './Coachwork.js';
@@ -26,6 +27,13 @@ export const VEHICLE_TYPES = {
     size: [1.88, 4.65], half: [0.94, 0.55, 2.32], wheel: { r: 0.35, w: 0.25, x: 0.85, zf: 1.46, zr: -1.44 }, engine: 1.1,
     exhaust: [0.54, 0.28, -2.32], sirenMount: [1.66, -0.15],
     desc: 'Heavy-duty patrol interceptor with bull bar and lightbar.', colors: [0xffffff],
+  },
+  ambulance: {
+    id: 'ambulance', name: 'Bayside EMS', price: 0, mass: 3550, maxSpeed: 41, accel: 6.7, brake: 10.8, reverse: 9, turn: 1.81, grip: 7.8, driftGrip: 2.4, hp: 200,
+    rollFactor: .016, pitchFactor: .006, suspStiff: 34, suspDamp: 6.7,
+    size: [2.28, 5.86], half: [1.14, 1.19, 2.93], wheel: { r: .43, w: .3, x: .953, zf: 1.85, zr: -1.65, spokes: 8, alloy: 0xc6cdd3 },
+    engine: .72, exhaust: [.77,.34,-2.84], seat: [.45,.48,1.29], cameraHeight: 2.63, headlightHeight: 1.08, sirenMount: [2.32,1.31],
+    desc: 'A high-roof medical response unit with all-around strobes.', colors: [0xf9ffff],
   },
   swat: {
     id: 'swat', name: 'SWAT Armored Truck', price: 0, mass: 3800, maxSpeed: 42, accel: 7.4, brake: 10.2, reverse: 9, turn: 1.78, grip: 8, driftGrip: 2.6, hp: 300,
@@ -63,7 +71,7 @@ const TRIM = 0x181b20, METAL = 0x9aa0a8, CHROME = 0xcfd4dc, DARK = 0x111317, BED
 const HEAD = 0xfff6d8, TAIL = 0xff2222, REV = 0xf4f8ff, AMBER = 0xffa818;
 const modelCache = new Map();
 const wheelCache = new Map();
-const modelParts = ['body', 'glass', 'plates', 'head', 'tail', 'rev', 'indL', 'indR', 'turret', 'tracks'];
+const modelParts = ['body', 'glass', 'plates', 'head', 'tail', 'rev', 'indL', 'indR', 'turret', 'tracks', 'sirenR', 'sirenB'];
 
 function addPlate(pl, x, y, z, w, h, facingBack = false) {
   const hw = w / 2, hh = h / 2;
@@ -98,9 +106,14 @@ function buildBodies(type, paint) {
   const rev = new GeoBuilder();
   const indL = new GeoBuilder();
   const indR = new GeoBuilder();
-  let turret = null, tracks = null;
+  let turret = null, tracks = null, strobes;
 
   switch (type) {
+    case 'ambulance':
+      strobes = ambulance(b, g, paint, head, tail, rev, indL, indR);
+      addPlate(pl, 0, .554, 2.94, .48, .16);
+      addPlate(pl, 0, .49, -2.94, .48, .16, true);
+      break;
     case 'swat':
       swatTruck(b, g, paint, head, tail, rev, indL, indR);
       addPlate(pl, 0, 0.59, 2.74, 0.48, 0.16);
@@ -228,7 +241,7 @@ function buildBodies(type, paint) {
 
   return {
     body: b.build(),
-    turret, tracks,
+    turret, tracks, ...strobes,
     glass: g.vertexCount ? g.build() : null,
     plates: pl.vertexCount ? pl.build() : null,
     head: head.vertexCount ? head.build() : null,

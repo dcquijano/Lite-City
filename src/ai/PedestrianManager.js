@@ -1,4 +1,5 @@
 import { Pedestrian } from './Pedestrian.js';
+import { StreetConversations } from './StreetConversations.js';
 import { settings } from '../core/Settings.js';
 import { clamp, dist2, rand, pick } from '../utils/math.js';
 import { CityLayout } from '../world/CityLayout.js';
@@ -20,6 +21,7 @@ export class PedestrianManager {
   constructor(game) {
     this.game = game;
     this.pool = [];
+    this.conversations = new StreetConversations(game, this.pool);
     this.maintainT = 0;
     this.lastX = this.lastZ = 0;
   }
@@ -39,7 +41,17 @@ export class PedestrianManager {
     return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 60 : 48) * settings.get('pedDensity') * settings.preset.maxPeds));
   }
 
+  talkTarget() { return this.conversations.talkTarget(); }
+  talk(ped) { return this.conversations.talk(ped); }
+
+  recycle(p) {
+    this.conversations.end(p);
+    p.despawn();
+  }
+
   placeOnRing(p, ring, s, dir) {
+    this.conversations.end(p);
+    p.talkCooldown = 0;
     p.ring = ring; p.s = s; p.dir = dir; p.lastCorner = -1;
     this.positionWalker(p);
     p.state = 'walk';
@@ -85,20 +97,22 @@ export class PedestrianManager {
     const { x, z } = player;
     this.lastX = x;
     this.lastZ = z;
-    const target = this.targetCount;
+    if (initial) this.conversations.subtitleT = 0;
     const yaw = initial ? player.inVehicle?.yaw ?? player.yaw : cam.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
 
     const free = [], distant = [];
-    let near = 0, ahead = 0;
+    let near = 0, ahead = 0, reserved = 0;
     for (const p of this.pool) {
       if (p.active) {
         const d = Math.hypot(p.x-x, p.z-z);
+        // Keep a casualty available to the rescue crew, even behind the camera.
+        if (!p.alive && p.awaitingMedic && d <= 140) { reserved++; continue; }
         const hidden = !this.inView(p.x,p.z);
-        if ((!p.alive && p.deadT > 10) || d > DESPAWN+60 || (d > DESPAWN && hidden)) {
-          p.despawn();
+        if ((!p.alive && (p.awaitingMedic || p.deadT > 10)) || d > DESPAWN+60 || (d > DESPAWN && hidden)) {
+          this.recycle(p);
         } else if (p.alive) {
           if (d <= NEAR) near++;
           else if ((p.x-x)*fx + (p.z-z)*fz > .75*d) ahead++;
@@ -108,10 +122,11 @@ export class PedestrianManager {
       if (!p.active) free.push(p);
     }
 
-    let active = this.pool.length - free.length;
+    const target = Math.min(this.targetCount, this.pool.length - reserved);
+    let active = this.pool.length - free.length - reserved;
     distant.sort((a,b)=>a.d-b.d);
     while (active > target && distant.length) {
-      distant.pop().p.despawn();
+      this.recycle(distant.pop().p);
       active--;
     }
     const moving = Math.abs(player.inVehicle?.speed || 0) > 4;
@@ -138,7 +153,7 @@ export class PedestrianManager {
         } else {
           if (!canRecycle()) break;
           ped = distant.pop().p;
-          ped.despawn();
+          this.recycle(ped);
         }
         ped.spawn(x,z);
         ped.brave = Math.random() < .2;
@@ -153,6 +168,7 @@ export class PedestrianManager {
     fill(local, nearGoal-near);
     fill(approach, aheadGoal-ahead);
     for (const slots of [other,front,local,approach]) fill(slots, target-active);
+    if (initial) this.conversations.meet(true);
   }
 
   // Sample by sidewalk length so long promenades and small downtown
@@ -208,6 +224,7 @@ export class PedestrianManager {
 
   flee(p, tx, tz, dur = 7) {
     if (!p.alive) return;
+    this.conversations.end(p);
     p.state = 'flee';
     p.stateT = dur;
     p.threatX = tx; p.threatZ = tz;
@@ -222,6 +239,7 @@ export class PedestrianManager {
       if (!p.active || !p.alive) continue;
       if (dist2(p.x, p.z, x, z) > r2) continue;
       if (p.state === 'flee' || p.state === 'fight') continue;
+      this.conversations.end(p);
       if (type === 'explosion' || type === 'gunshot') {
         if (Math.random() < 0.9) this.flee(p, x, z, rand(6, 11));
         else { p.state = 'cower'; p.stateT = 5; p.armsUp = true; }
@@ -238,12 +256,15 @@ export class PedestrianManager {
     const cam = g.camera.position;
     const px = g.player.x, pz = g.player.z;
     const ddSq = g.drawDistanceSq * 0.55;
+    this.conversations.subtitleT -= dt;
+    this.conversations.nextMeeting -= dt;
     this.maintainT -= dt;
     const relocated = dist2(px,pz,this.lastX,this.lastZ) > 50**2;
     if (this.maintainT <= 0 || relocated) {
       this.maintainT = .22;
       this.populate(relocated);
     }
+    if (this.conversations.nextMeeting <= 0) this.conversations.meet();
 
     const lay = g.layout;
     const player = g.player;
@@ -252,11 +273,13 @@ export class PedestrianManager {
     for (const p of this.pool) {
       if (!p.active) continue;
       if (!p.alive) {
+        this.conversations.end(p);
         p.deadT += dt;
         p.animate(dt, cam, ddSq);
         continue;
       }
       p.stateT -= dt;
+      if (p.talkCooldown > 0) p.talkCooldown -= dt;
       p.cd -= dt;
       // knockback
       if (p.kx || p.kz) {
@@ -291,12 +314,13 @@ export class PedestrianManager {
         }
         if (!p.alive) break;
       }
-      if (!p.alive) { p.animate(dt, cam, ddSq); continue; }
+      if (!p.alive) { this.conversations.end(p); p.animate(dt, cam, ddSq); continue; }
 
       switch (p.state) {
         case 'walk': this._walk(p, dt, lay, time); break;
         case 'idle':
           p.speed = 0;
+          if (p.conversation) { this.conversations.faceSpeaker(p, dt); break; }
           if (p.stateT <= 0) p.state = 'walk';
           else if (p.friendly && dist2(p.x,p.z,player.x,player.z) < 49) {
             p.faceTo(player.x, player.z, 4, dt);
@@ -325,6 +349,7 @@ export class PedestrianManager {
       // player aiming a gun at us -> hands up
       if (player.aiming && g.combat.currentWeapon.type === 'ranged' && pd < 14 && p.state !== 'flee' && p.state !== 'cower' && p.state !== 'fight') {
         if (this._facingPlayer(p, player, pd)) {
+          this.conversations.end(p);
           p.state = 'cower'; p.stateT = rand(3, 5); p.armsUp = true;
           p.threatX = player.x; p.threatZ = player.z;
         }

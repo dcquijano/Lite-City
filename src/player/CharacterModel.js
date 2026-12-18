@@ -10,6 +10,12 @@ export const DEFAULT_OUTFIT = {
   hat: 'none', hatColor: 0xcc2222, style: 'tee', hairStyle: 'short', shorts: false, backpack: false,
 };
 
+export const PARAMEDIC_OUTFIT = {
+  ...DEFAULT_OUTFIT, skin: 0x9a6a46, hair: 0x191922, style: 'paramedic',
+  shirt: 0x0c5565, pants: 0x153446, shoes: 0x182027, boots: true,
+  hat: 'cap', hatColor: 0x10435a,
+};
+
 const gunCache = new Map();
 
 export function gunGeometry(kind) {

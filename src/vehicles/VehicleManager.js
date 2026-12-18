@@ -66,6 +66,13 @@ export class VehicleManager extends Emitter {
         v.body.sleep();
       }
     }
+    // An off-duty ambulance is available on the hospital forecourt.
+    if (S.hospital) {
+      const { x0, z1 } = S.hospital.lot;
+      const ambulance = this.create('ambulance', null, 'parked');
+      ambulance.place(x0 + 6, z1 - 7, 0);
+      ambulance.body.sleep();
+    }
     // curb parked cars
     const spots = [];
     for (let k = 0; k < 10; k++) {
@@ -128,7 +135,7 @@ export class VehicleManager extends Emitter {
     const p = this.game.player;
     let best = null, bd = maxDist;
     for (const v of this.list) {
-      if (!v.active || v.wrecked) continue;
+      if (!v.active || v.wrecked || v.role === 'ems') continue;
       const d = v.distTo(p.x, p.z);
       if (d < bd) { bd = d; best = v; }
     }
@@ -138,7 +145,7 @@ export class VehicleManager extends Emitter {
   enter(v) {
     const g = this.game;
     const p = g.player;
-    if (!v || p.inVehicle || !p.alive) return false;
+    if (!v || v.role === 'ems' || p.inVehicle || !p.alive) return false;
     if (v.driver === 'npc' || v.driver === 'cop') {
       const wasCop = v.driver === 'cop';
       g.peds.ejectDriver(v, wasCop);

@@ -1,3 +1,4 @@
+import { CALL_FEE, CARE_HP } from '../ai/EmergencyManager.js';
 import { bindingLabel } from '../core/Input.js';
 import { DIVE_SITES } from '../world/Waterways.js';
 import { BAR, CLUB, PIER } from '../world/BeachClub.js';
@@ -43,6 +44,11 @@ export function renderCityLife(game,pane) {
     }
     parent.appendChild(item);
   }
+  const problem = game.emergency.callProblem;
+  tile(destinations,'ambulance','Ambulance',
+    `Wait by a city street for up to +${CARE_HP} HP. $${CALL_FEE} after treatment.`,[
+      [problem || 'Call ambulance',()=>{game.resume();game.emergency.call();},!!problem],
+    ]);
   for(const [id,title,desc,place] of [
     ...DIVE_SITES.map(site=>[site.id,site.name,game.city.dives.found.has(site.id) ?
       'Relic recovered · Dive again' : 'Dive to 30 m · Find the golden relic',site]),

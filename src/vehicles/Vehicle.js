@@ -48,7 +48,7 @@ export class Vehicle {
     this.health = T.hp;
     this.wrecked = false;
     this.wreckTimer = 0;
-    this.driver = null; // 'player' | 'npc' | 'cop' | null
+    this.driver = null; // 'player' | 'npc' | 'cop' | 'medic' | null
     this.stolen = false;
     this.owned = null;
     this.pooled = false;
@@ -167,10 +167,13 @@ export class Vehicle {
 
     if (T.sirenMount) {
       const [height, z] = T.sirenMount;
-      this.sirenR = new THREE.Mesh(sirenGeo, sh.red);
-      this.sirenB = new THREE.Mesh(sirenGeo, sh.blue);
-      this.sirenR.position.set(0.32, height, z);
-      this.sirenB.position.set(-0.32, height, z);
+      this.sirenR = new THREE.Mesh(this.model.sirenR ?? sirenGeo, sh.red);
+      this.sirenB = new THREE.Mesh(this.model.sirenB ?? sirenGeo, sh.blue);
+      // A full set of vehicle-specific strobes has its mounts baked into the mesh.
+      if (!this.model.sirenR) {
+        this.sirenR.position.set(0.32, height, z);
+        this.sirenB.position.set(-0.32, height, z);
+      }
       this.tilt.add(this.sirenR, this.sirenB);
       this.sirenR.visible = this.sirenB.visible = false;
     }
@@ -365,7 +368,7 @@ export class Vehicle {
     this.lightsOn = false;
     g.onExplosion(this.x, this.z, 7, 70, this, source);
     if (this.driver === 'player') g.vehicles.ejectPlayer(this, true);
-    else if (this.driver === 'npc' || this.driver === 'cop') this.driver = null;
+    else if (this.driver === 'npc' || this.driver === 'cop' || this.driver === 'medic') this.driver = null;
     this.controls.throttle = this.controls.brake = this.controls.steer = 0;
     this.body.setLinvel({ x: this.vx * 0.5, y: 0, z: this.vz * 0.5 }, true);
     this.body.setLinearDamping(1.5);

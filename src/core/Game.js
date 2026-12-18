@@ -21,6 +21,7 @@ import { Player } from '../player/Player.js';
 import { ThirdPersonCamera } from '../player/ThirdPersonCamera.js';
 import { VehicleManager } from '../vehicles/VehicleManager.js';
 import { PedestrianManager } from '../ai/PedestrianManager.js';
+import { EmergencyManager } from '../ai/EmergencyManager.js';
 import { TrafficManager } from '../ai/TrafficManager.js';
 import { CombatSystem } from '../combat/CombatSystem.js';
 import { WEAPON_ORDER } from '../combat/Weapons.js';
@@ -66,7 +67,7 @@ export class Game {
     this._ambience = {};
     this._playerControls = {};
     this._frameCallback = (now) => this.frame(now);
-    this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); };
+    this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); this.emergency.fixedStep(dt); };
     this._fixedPost = (dt) => this.vehicles.fixedPost(dt);
     this._targetsFrame = -1;
     this.frameNo = 0;
@@ -149,6 +150,7 @@ export class Game {
     this.combat = new CombatSystem(this);
     this.peds = new PedestrianManager(this);
     this.traffic = new TrafficManager(this);
+    this.emergency = new EmergencyManager(this);
     this.police = new PoliceManager(this);
     this.mission = new MissionSystem(this);
     this.hud = new HUD(this);
@@ -281,6 +283,7 @@ export class Game {
   }
 
   startSession(save) {
+    this.emergency.reset();
     this.cheats = {};
     this.audio.init();
     const p = this.player;
@@ -385,6 +388,7 @@ export class Game {
   }
 
   quitToMenu() {
+    this.emergency.reset();
     this.life.stopDance();
     this.life.detach();
     if (this.player.alive && this.state !== 'menu') this.saveGame(true);
@@ -566,6 +570,8 @@ export class Game {
       return;
     }
     if (this.life.interact()) return;
+    const civilian = this.peds.talkTarget();
+    if (civilian && this.peds.talk(civilian)) return;
     if (shop && p.inVehicle) this.hud.toast('Get out of the vehicle to enter this shop', 'warn', 1500);
   }
 
@@ -576,10 +582,11 @@ export class Game {
     const mission = this.mission.active || (shop && !p.inVehicle) ? null : this.mission.nearbyStart();
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
     const social = !shop && !mission && this.life.nearby();
-    const interact = social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
+    const civilian = !shop && !mission && !social && this.peds.talkTarget();
+    const interact = civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
     const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
       ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
-    const target = interact ? (mission?.start ?? shop?.pos ?? social) : enter ? vehicle : null;
+    const target = interact ? (mission?.start ?? shop?.pos ?? civilian ?? social) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
     if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
@@ -601,12 +608,16 @@ export class Game {
     out.length = 0;
     for (const p of this.peds.pool) if (p.active && p.alive) out.push(p);
     for (const c of this.police.cops) if (c.active && c.alive) out.push(c);
+    const medic = this.emergency.medic;
+    if (medic?.active && medic.alive) out.push(medic);
     this._targetsFrame = this.frameNo;
     return out;
   }
 
   getBlips() {
-    return this.mission.getBlips();
+    const blips = this.mission.getBlips();
+    const response = this.emergency.blip;
+    return response ? [...blips, response] : blips;
   }
   getPoliceBlips() {
     const out = this._policeBlips;
@@ -620,7 +631,7 @@ export class Game {
   onPedHurt(ped, source) {
     if (source !== 'player') return;
     if (ped.role === 'cop') this.police.reportCrime('assault_cop', ped.x, ped.z);
-    else if (ped.role === 'civ') this.police.reportCrime('hit_ped', ped.x, ped.z);
+    else if (ped.role === 'civ' || ped.role === 'medic') this.police.reportCrime('hit_ped', ped.x, ped.z);
   }
 
   onPedKilled(ped, source) {
@@ -631,9 +642,9 @@ export class Game {
         eco.stats.copsKilled++;
         this.police.reportCrime('kill_cop', ped.x, ped.z);
         this.pickups.spawn('ammo', ped.x + rand(-0.5, 0.5), ped.z + rand(-0.5, 0.5), 12);
-      } else if (ped.role === 'civ') {
+      } else if (ped.role === 'civ' || ped.role === 'medic') {
         this.police.reportCrime('kill_ped', ped.x, ped.z);
-        if (Math.random() < 0.75) this.pickups.dropCash(ped.x, ped.z, Math.floor(rand(15, 110)));
+        if (ped.role === 'civ' && Math.random() < 0.75) this.pickups.dropCash(ped.x, ped.z, Math.floor(rand(15, 110)));
       }
     }
     if (ped.role === 'civ') this.peds.notify('attack', ped.x, ped.z, 30, source);
@@ -913,6 +924,7 @@ export class Game {
         this.vehicles.update(dt);
         this.combat.update(dt);
         this.police.update(dt);
+        this.emergency.update(dt);
         this.mission.update(dt);
         this.life.update(dt);
         this.pickups.update(dt);

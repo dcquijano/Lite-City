@@ -309,7 +309,8 @@ export function buildCharacterGeometry(outfit) {
   const style = outfit.style || 'tee';
   const army = style === 'army', tactical = army || style === 'swat';
   const cargo = outfit.cargo ?? (tactical ? style : false);
-  const glove = tactical ? (army ? 0x49432c : 0x151920) : skin;
+  const medic = style === 'paramedic';
+  const glove = medic ? 0x4bbde2 : tactical ? (army ? 0x49432c : 0x151920) : skin;
   const shorts = !!outfit.shorts;
   const shirtDark = shade(shirt, 0.78);
   const pantsDark = shade(pants, 0.82);
@@ -357,6 +358,23 @@ export function buildCharacterGeometry(outfit) {
     b.box(0, 1.3, 0.138, 0.38, 0.04, 0.02, 0xe8edf2, 2);
     b.box(0, 1.12, -0.136, 0.36, 0.04, 0.02, 0xe8edf2, 1);
     b.box(0, 1.3, -0.138, 0.38, 0.04, 0.02, 0xe8edf2, 2);
+  } else if (style === 'paramedic') {
+    const lime = 0xe2fa4c, navy = 0x132e44;
+    // Reflective tape, two-way radio, glove pouch and rescue patch.
+    for (const z of [-.135, .135]) {
+      b.box(0, 1.135, z, .317, .038, .014, lime, 1);
+      b.box(0, 1.184, z, .322, .017, .014, 0xe2edf2, 1);
+    }
+    b.box(-.112, 1.353, .126, .07, .103, .05, navy, 2);
+    b.box(-.134, 1.441, .125, .012, .076, .011, navy, 2);
+    b.box(-.112, 1.409, .155, .053, .021, .008, lime, 2);
+    b.box(.136, .961, .105, .086, .083, .061, navy, 0);
+    for (const face of [-1, 1]) {
+      const x = face < 0 ? 0 : .094, w = face < 0 ? .174 : .087;
+      b.box(x, 1.38 - w*.6, face*.143, w*1.34, w*1.2, .03, navy, 2);
+      b.box(x, 1.38 - w*.16, face*.159, w, w*.32, .01, lime, 2);
+      b.box(x, 1.38 - w*.5, face*.159, w*.32, w, .01, lime, 2);
+    }
   } else if (style === 'police') {
     b.box(0.09, 1.36, 0.136, 0.05, 0.055, 0.015, 0xe8c448, 2); // badge
     b.box(0, 1.24, 0.136, 0.032, 0.22, 0.015, 0x10141c, 2); // tie
@@ -373,7 +391,7 @@ export function buildCharacterGeometry(outfit) {
   for (const side of [1, -1]) {
     const upper = side === 1 ? 5 : 7, elbow = upper + 1;
     const x = side * 0.24, shoulder = side * (mira ? 0.192 : 0.205);
-    const long = tactical || ['blazer', 'hoodie', 'jacket'].includes(style);
+    const long = medic || tactical || ['blazer', 'hoodie', 'jacket'].includes(style);
     const sleeve = long ? shirt : skin;
     b.profile([[0.941, 0.032, 0.038, 0, x], [1.02, 0.039, 0.044, 0, x],
       [1.125, 0.057, 0.061, -0.004, x], [1.175, 0.056, 0.056, -0.009, x, upper, 0.16],
@@ -386,6 +404,9 @@ export function buildCharacterGeometry(outfit) {
         [1.38, 0.071, 0.079, 0, x], [1.44, 0.077, 0.089, 0, shoulder + side * 0.016, 2, 0.13],
         [1.48, 0.072, 0.081, 0, shoulder, 2, 0.31],
         [1.511, 0.036, 0.055, 0, shoulder - 0.023 * side, 2, 0.64]], shirt, upper, 12, army);
+    }
+    if (medic) {
+      b.profile([[1.335,.07,.079,0,x], [1.374,.075,.083,0,x]], 0xe2fa4c, upper);
     }
     if (long || side === 1) {
       b.profile([[0.959, 0.039, 0.046, 0, x], [1, 0.043, 0.047, 0, x]], long ? shirtDark : 0x392c27, elbow);
@@ -411,6 +432,9 @@ export function buildCharacterGeometry(outfit) {
       b.oval(lx, 0.455, 0.07, 0.072, 0.091, 0.043, pads, shin);
       b.box(side * 0.192, 0.628, 0, 0.06, 0.147, 0.152, pantsDark, leg);
       b.box(side * 0.216, 0.735, 0, 0.025, 0.045, 0.155, pads, leg);
+    }
+    if (medic) {
+      b.profile([[.223,.068,.078,0,lx], [.265,.07,.081,-.006,lx]], 0xe2fa4c, shin);
     }
     if (shorts) b.profile([[0.56, 0.097, 0.107, 0, lx], [0.805, 0.105, 0.125, 0, lx],
       [0.944, 0.1, 0.12, 0, lx]], pants, leg);
@@ -576,6 +600,39 @@ function streetClips() {
     const tracks = Object.entries(poses).map(([bone, keys]) => qTrack(bone, times, keys));
     clips[name] = new THREE.AnimationClip(name, times.at(-1), tracks);
   }
+
+  gesture('chat', [0, .32, .61, .96, 1.24, 1.6, 2.1, 2.6], {
+    Chest: [rest, [.06,.1,.02], [.05,.16,.03], [.02,.12,0], [.03,.05,0], [.05,-.12,-.04], [.03,-.1,0], rest],
+    Head: [rest, [-.06,-.07,0], [.15,-.12,-.04], [.04,-.11,0], [-.03,0,.02], [.03,.08,.06], [.14,.08,0], rest],
+    UpperArmR: [right, [-.31,0,-.17], [-.43,0,-.32], [-.28,0,-.28], [-.5,0,-.18], [-.2,0,-.11], right, right],
+    ForeArmR: [elbow, [-1.34,0,.31], [-1.62,0,.45], [-1.23,0,.14], [-1.3,0,.33], [-.74,0,.12], elbow, elbow],
+    UpperArmL: [left, [.06,0,.14], [.04,0,.09], left, [-.17,0,.16], [-.41,0,.33], [-.3,0,.22], left],
+    ForeArmL: [elbow, elbow, elbow, [-.43,0,-.08], [-.82,0,-.12], [-1.62,0,-.32], [-1.3,0,-.26], elbow],
+  });
+
+  // The shins stay planted as the medic shifts weight over the patient.
+  // Counter-rotate the shoulders as the spine flexes to keep both hands low.
+  const t = [0, .32, .66, .98, 1.33, 1.68, 2.1, 2.48, 2.8];
+  const pulse = [0, 1, 0, 1, 0, 1, .2, -.3, 0];
+  const treatment = [
+    pTrack('Hips', [0, 2.8], [[0,.444,0], [0,.444,0]]),
+    qTrack('Hips', [0, 2.8], [[.36,0,0], [.36,0,0]]),
+    qTrack('Spine', t, pulse.map(a => [.55+.085*a, 0, 0])),
+    qTrack('Chest', t, pulse.map(a => [.23+.035*a, 0, 0])),
+    qTrack('Head', t, pulse.map((a,i) => [.18-.12*a, i===7 ? .23 : 0, 0])),
+  ];
+  for (const s of [-1, 1]) {
+    const side = s > 0 ? 'L' : 'R';
+    const fixed = (bone, pose) => qTrack(bone+side, [0, 2.8], [pose, pose]);
+    treatment.push(
+      fixed('Thigh', [-.99, 0, s*.19]),
+      fixed('Shin', [2.48, 0, 0]),
+      fixed('Foot', [.3, 0, 0]),
+      qTrack('UpperArm'+side, t, pulse.map(a => [-1.45-.09*a,0,-s*.17])),
+      qTrack('ForeArm'+side, t, pulse.map(a => [-.37+.18*a,0,-s*.255]))
+    );
+  }
+  clips.treat = new THREE.AnimationClip('treat', 2.8, treatment);
 
   gesture('greet', [0, .42, .65, .88, 1.1, 1.34, 1.6, 2.12], {
     Chest: [rest, [0,.13,.04], [0,.17,.06], [0,.14,.04], [0,.16,.06], [0,.14,.04], [0,.1,.02], rest],

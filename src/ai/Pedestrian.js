@@ -79,6 +79,9 @@ export class Pedestrian {
     this.animationState.stridePhase = Math.abs(x + z) % 1;
     this.stepDistance = this.animationState.stridePhase * .7;
     this.gesture = null;
+    this.conversation = null;
+    this.talkCooldown = 0;
+    this.awaitingMedic = false;
     this.attackAnim = -1;
     this.hitT = 0;
     this.aimPose = false;
@@ -96,6 +99,9 @@ export class Pedestrian {
 
   despawn() {
     this.active = false;
+    this.conversation = null;
+    this.talkCooldown = 0;
+    this.awaitingMedic = false;
     this.model.group.visible = false;
     this.state = 'walk';
   }
@@ -119,6 +125,19 @@ export class Pedestrian {
     if (hx || hz) {
       const l = Math.hypot(hx, hz) || 1;
       this.kx += (hx / l) * 1.5; this.kz += (hz / l) * 1.5;
+    }
+    // Reserve injured civilians for the crew before entering the usual
+    // death/recycling path. A rescue is an injury, not a kill or cash drop.
+    const roadInjury = source === 'vehicle' || (source === 'player' && this.game.player.inVehicle);
+    if (this.role === 'civ' && this.health <= this.maxHealth / 2 &&
+        (this.health > 0 || roadInjury) && this.game.emergency?.dispatch(this)) {
+      this.alive = false;
+      this.state = 'down';
+      this.deadT = this.speed = 0;
+      this.health = 1;
+      this.game.onPedHurt(this, source);
+      this.game.peds.notify('attack', this.x, this.z, 25, source);
+      return;
     }
     if (this.health <= 0) {
       this.kill(source);
@@ -186,8 +205,11 @@ export class Pedestrian {
         if (this.walkPace > 3.6) state.gait = 'jog';
         else if (this.walkPace < 1.48) state.gait = 'stroll';
       }
-      if (state.gesture && state.gesture !== 'greet') lookYaw = 0;
+      if (this.conversation && !this.conversation.withPlayer) lookYaw = 0;
+    } else if (this.role === 'medic') {
+      state.gesture = this.gesture;
     }
+    if (state.gesture && state.gesture !== 'greet') lookYaw = 0;
     state.speed = this.speed;
     state.aim = this.aimPose;
     state.attack = this.attackAnim;

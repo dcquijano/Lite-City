@@ -706,10 +706,19 @@ export class CityLayout {
       r.W = r.x1 - r.x0; r.H = r.z1 - r.z0; r.P = 2 * (r.W + r.H);
       this.rings.push(r);
     }
-    const beach = { id: this.rings.length, block: null, x0: -195, x1: 195, z0: 225.5, z1: 250 };
-    beach.W = beach.x1 - beach.x0; beach.H = beach.z1 - beach.z0; beach.P = 2 * (beach.W + beach.H);
-    this.rings.push(beach);
-    this.beachRing = beach;
+    // Keep the block indices stable for crosswalks. These paths stay on the
+    // pedestrian side of the waterfront road and clear of the ride and cranes.
+    const promenade = (x0, x1, z0, z1) => {
+      const W = x1 - x0, H = z1 - z0;
+      const ring = { id: this.rings.length, block:null, x0, x1, z0, z1, W, H, P:2*(W+H) };
+      this.rings.push(ring);
+      return ring;
+    };
+    this.beachRing = promenade(-195, 195, 225.5, 250);
+    promenade(-413, 413, 218.3, 223.9); // Boardwalk
+    promenade(-375, -343, 231, 255);    // Beach club
+    promenade(-274, -249, 228, 258);    // Solara plaza
+    promenade(230, 413, 229, 260);      // Port Cobre
   }
   ringPoint(r, s, out = {}) {
     s = ((s % r.P) + r.P) % r.P;

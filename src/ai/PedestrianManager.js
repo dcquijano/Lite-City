@@ -5,7 +5,10 @@ import { CityLayout } from '../world/CityLayout.js';
 import * as THREE from 'three';
 
 const POOL = 72;
-const SPAWN_MIN = 45, SPAWN_MAX = 105, DESPAWN = 135;
+const NEAR = 36, SPAWN_MAX = 96, DESPAWN = 108;
+const SLOT_SPACING = 3.6;
+const MIN_SPACING = 2.2;
+const RECYCLE_DISTANCE = NEAR + 10;
 const _tmp = {};
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
@@ -18,7 +21,7 @@ export class PedestrianManager {
     this.game = game;
     this.pool = [];
     this.maintainT = 0;
-    this.thinkT = 0;
+    this.lastX = this.lastZ = 0;
   }
 
   init() {
@@ -33,54 +36,140 @@ export class PedestrianManager {
     return this.pool.filter((p) => p.active);
   }
   get targetCount() {
-    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 42 : 30) * settings.get('pedDensity') * settings.preset.maxPeds));
+    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 60 : 48) * settings.get('pedDensity') * settings.preset.maxPeds));
   }
 
   placeOnRing(p, ring, s, dir) {
-    const lay = this.game.layout;
     p.ring = ring; p.s = s; p.dir = dir; p.lastCorner = -1;
-    lay.ringPoint(ring, s, _tmp);
-    p.x = _tmp.x; p.z = _tmp.z;
+    this.positionWalker(p);
     p.state = 'walk';
-    p.cross = null;
+    p.cross = p.ringTarget = null;
     p.walkPace = Math.random() < .14 ? rand(3.7,4.2) : rand(1.18, 1.82);
     p.friendly = Math.random() < .4;
     p.speed = p.walkPace;
-    p.yaw = Math.atan2(_tmp.dx * dir, _tmp.dz * dir);
+  }
+
+  // Opposing walkers pass on separate sides of the pavement, easing
+  // back onto the crosswalk line at each corner.
+  positionWalker(p) {
+    const r = p.ring;
+    this.game.layout.ringPoint(r, p.s, _tmp);
+    const end = _tmp.dx ? Math.min(_tmp.x-r.x0, r.x1-_tmp.x) : Math.min(_tmp.z-r.z0, r.z1-_tmp.z);
+    const side = .38 * p.dir * Math.min(1, end / 1.5);
+    p.x = _tmp.x - _tmp.dz * side;
+    p.z = _tmp.z + _tmp.dx * side;
+    p.yaw = Math.atan2(_tmp.dx * p.dir, _tmp.dz * p.dir);
   }
 
   inView(x, z) {
-    const cam = this.game.camera;
-    _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    _frustum.setFromProjectionMatrix(_pv);
     _sph.center.set(x, 1, z);
     _sph.radius = 2;
     return _frustum.intersectsSphere(_sph);
   }
 
-  trySpawn(initial = false) {
-    const g = this.game, lay = g.layout;
-    const free = this.pool.find((p) => !p.active);
-    if (!free) return false;
-    const px = g.player.x, pz = g.player.z;
-    const nearby = lay.rings.filter(r => r.x1 >= px - SPAWN_MAX && r.x0 <= px + SPAWN_MAX
-      && r.z1 >= pz - SPAWN_MAX && r.z0 <= pz + SPAWN_MAX);
-    if (!nearby.length) return false;
-    const minD = initial ? 14 : SPAWN_MIN;
-    for (let tries = 0; tries < 12; tries++) {
-      const ring = pick(nearby);
-      const s = Math.random() * ring.P;
-      lay.ringPoint(ring, s, _tmp);
-      const d2 = dist2(_tmp.x, _tmp.z, px, pz);
-      if (d2 < minD * minD || d2 > SPAWN_MAX * SPAWN_MAX) continue;
-      if (!initial && this.inView(_tmp.x, _tmp.z)) continue;
-      if (this.pool.some(p => p.active && dist2(p.x,p.z,_tmp.x,_tmp.z)<2.25)) continue;
-      free.spawn(_tmp.x, _tmp.z, 0);
-      free.brave = Math.random() < 0.2;
-      this.placeOnRing(free, ring, s, Math.random() < 0.5 ? 1 : -1);
-      return true;
+  // Fill nearby pavement first and keep a reserve on streets the player
+  // is approaching. A pedestrian behind a building doesn't fill that quota.
+  populate(initial = false) {
+    const { player, camera, vehicles, cam } = this.game;
+    const { x, z } = player;
+    this.lastX = x;
+    this.lastZ = z;
+    const target = this.targetCount;
+    const yaw = initial ? player.inVehicle?.yaw ?? player.yaw : cam.yaw;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_pv);
+
+    const free = [], distant = [];
+    let near = 0, ahead = 0;
+    for (const p of this.pool) {
+      if (p.active) {
+        const d = Math.hypot(p.x-x, p.z-z);
+        const hidden = !this.inView(p.x,p.z);
+        if ((!p.alive && p.deadT > 10) || d > DESPAWN+60 || (d > DESPAWN && hidden)) {
+          p.despawn();
+        } else if (p.alive) {
+          if (d <= NEAR) near++;
+          else if ((p.x-x)*fx + (p.z-z)*fz > .75*d) ahead++;
+          if (hidden && (p.state === 'walk' || p.state === 'idle')) distant.push({p,d});
+        }
+      }
+      if (!p.active) free.push(p);
     }
-    return false;
+
+    let active = this.pool.length - free.length;
+    distant.sort((a,b)=>a.d-b.d);
+    while (active > target && distant.length) {
+      distant.pop().p.despawn();
+      active--;
+    }
+    const moving = Math.abs(player.inVehicle?.speed || 0) > 4;
+    const nearGoal = Math.round(target * (moving ? .36 : .5));
+    const aheadGoal = Math.round(target * (moving ? .48 : .27));
+    const canRecycle = () => distant.length && distant.at(-1).d >= RECYCLE_DISTANCE;
+    if (active >= target && ((near >= nearGoal && ahead >= aheadGoal) || !canRecycle())) return;
+
+    const { front, local, approach, other } = this.spawnSlots(initial, fx, fz);
+    let budget = initial ? target : 10;
+    const fill = (slots, count) => {
+      let added = 0;
+      while (slots.length && added < count && budget > 0) {
+        const i = Math.floor(Math.random() * slots.length);
+        const { x, z, ring, s } = slots[i];
+        slots[i] = slots[slots.length-1];
+        slots.pop();
+        if (this.pool.some(p => p.active && dist2(p.x,p.z,x,z) < MIN_SPACING**2)) continue;
+        if (vehicles.list.some(v => v.active && dist2(v.x,v.z,x,z)<64 && v.distTo(x,z)<1.2)) continue;
+        let ped;
+        if (active < target) {
+          ped = free.pop();
+          active++;
+        } else {
+          if (!canRecycle()) break;
+          ped = distant.pop().p;
+          ped.despawn();
+        }
+        ped.spawn(x,z);
+        ped.brave = Math.random() < .2;
+        this.placeOnRing(ped,ring,s,Math.random()<.5 ? 1 : -1);
+        added++;
+        budget--;
+      }
+      return added;
+    };
+    near += fill(front, Math.min(nearGoal-near, Math.ceil(target*.21)));
+    fill(local, nearGoal-near);
+    fill(approach, aheadGoal-ahead);
+    for (const slots of [other,front,local,approach]) fill(slots, target-active);
+  }
+
+  // Sample by sidewalk length so long promenades and small downtown
+  // blocks have the same chance to attract a walker per metre.
+  spawnSlots(initial, fx, fz) {
+    const { player: { x, z }, layout } = this.game;
+    const front = [], local = [], approach = [], other = [];
+    for (const ring of layout.rings) {
+      if (ring.x1 < x-SPAWN_MAX || ring.x0 > x+SPAWN_MAX ||
+          ring.z1 < z-SPAWN_MAX || ring.z0 > z+SPAWN_MAX) continue;
+      for (let s = Math.random()*SLOT_SPACING; s < ring.P; s += rand(SLOT_SPACING-.9, SLOT_SPACING+.9)) {
+        layout.ringPoint(ring, s, _tmp);
+        const dx = _tmp.x-x, dz = _tmp.z-z, d = Math.hypot(dx,dz);
+        if (d < (initial ? 6 : 12) || d > SPAWN_MAX) continue;
+        if (!initial && d < 58 && this.inView(_tmp.x,_tmp.z)) continue;
+        const forward = dx*fx + dz*fz > .79*d;
+        let clear = true;
+        if (forward || d <= NEAR) {
+          for (let t=3; t<d; t+=3) {
+            if (layout.insideBuilding(x+dx*t/d, z+dz*t/d)) { clear=false; break; }
+          }
+        }
+        let group = other;
+        if (clear && d <= NEAR) group = forward ? front : local;
+        else if (clear && forward) group = approach;
+        group.push({ring,s,x:_tmp.x,z:_tmp.z});
+      }
+    }
+    return {front, local, approach, other};
   }
 
   /** Spawn a fleeing civilian (ejected driver). */
@@ -138,31 +227,10 @@ export class PedestrianManager {
     const px = g.player.x, pz = g.player.z;
     const ddSq = g.drawDistanceSq * 0.55;
     this.maintainT -= dt;
-    if (this.maintainT <= 0) {
-      this.maintainT = 0.35;
-      let activeN = 0;
-      for (const p of this.pool) {
-        if (!p.active) continue;
-        activeN++;
-        const d2 = dist2(p.x, p.z, px, pz);
-        const far = d2 > DESPAWN * DESPAWN;
-        const deadOld = !p.alive && p.deadT > 10;
-        if ((far && !this.inView(p.x, p.z)) || deadOld || d2 > (DESPAWN + 60) ** 2) {
-          p.despawn();
-          activeN--;
-        }
-      }
-      if (activeN < this.targetCount) this.trySpawn();
-      else if (activeN > this.targetCount + 2) {
-        // density lowered: retire the farthest hidden ped
-        let worst = null, wd = 0;
-        for (const p of this.pool) {
-          if (!p.active || !p.alive) continue;
-          const d2 = dist2(p.x, p.z, px, pz);
-          if (d2 > wd && !this.inView(p.x, p.z)) { wd = d2; worst = p; }
-        }
-        worst?.despawn();
-      }
+    const relocated = dist2(px,pz,this.lastX,this.lastZ) > 50**2;
+    if (this.maintainT <= 0 || relocated) {
+      this.maintainT = .22;
+      this.populate(relocated);
     }
 
     const lay = g.layout;
@@ -202,7 +270,12 @@ export class PedestrianManager {
             g.audio.thud(p.model.group.position);
           }
         } else if (d < 7 && (p.state === 'walk' || p.state === 'wait' || p.state === 'idle' || p.state === 'cross')) {
-          if (v.driver === 'player' && sp > 6) this.flee(p, v.x, v.z, 4);
+          if (v.driver === 'player' && sp > 6) {
+            // React to an approaching car, not one safely passing in its lane.
+            const lateral = dx*Math.cos(v.yaw) - dz*Math.sin(v.yaw);
+            if (Math.abs(lateral) < v.type.size[0]/2 + 1.4 && dx*v.vx + dz*v.vz < 0)
+              this.flee(p, v.x, v.z, 4);
+          }
         }
         if (!p.alive) break;
       }
@@ -307,10 +380,8 @@ export class PedestrianManager {
       p.stateT = rand(2, 6);
       return;
     }
-    p.s += p.dir * step;
-    lay.ringPoint(ring, p.s, _tmp);
-    p.x = _tmp.x; p.z = _tmp.z;
-    p.yaw = Math.atan2(_tmp.dx * p.dir, _tmp.dz * p.dir);
+    p.s = (p.s + p.dir * step + ring.P) % ring.P;
+    this.positionWalker(p);
     void time;
   }
 

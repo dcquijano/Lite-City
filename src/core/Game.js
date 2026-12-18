@@ -209,12 +209,12 @@ export class Game {
 
   /** Pre-populate traffic/peds so the menu backdrop is alive. */
   warmup() {
+    this.peds.populate(true);
     for (let i = 0; i < 40; i++) {
       this.traffic.update(0.5);
       this.peds.update(0.5);
     }
     for (const v of this.traffic.pool) if (!v.active) { this.traffic.spawn(v, true); }
-    for (let i = 0; i < 14; i++) this.peds.trySpawn(true);
   }
 
   initShopMarkers() {
@@ -351,7 +351,7 @@ export class Game {
       const v = this.traffic.pool.find((x) => !x.active);
       if (v) this.traffic.spawn(v, true);
     }
-    for (let i = 0; i < this.peds.targetCount; i++) this.peds.trySpawn(true);
+    this.peds.populate(true);
     this._autosaveT = 0;
     this.input.requestLock();
     if (!save) {

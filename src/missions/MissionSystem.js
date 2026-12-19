@@ -583,6 +583,7 @@ export class MissionSystem {
     this.last = null;
     this.progress = {};
     this.startMarkers = [];
+    this.bonusMarkers = new Map();
   }
 
   init() {
@@ -595,13 +596,22 @@ export class MissionSystem {
 
   def(id) { return this.defs.find((d) => d.id === id) || this.bonusDefs.find((d) => d.id === id); }
   prog(id) { return this.progress[id] || { completed: false, best: null, count: 0 }; }
+  isBonusUnlocked(idOrDef) {
+    const id = typeof idOrDef === 'string' ? idOrDef : idOrDef?.id;
+    if (id === 'lastferry') return !!this.prog('coastliner').completed;
+    return true;
+  }
+  isBonusVisible(def) {
+    return !!def?.bonus && this.isBonusUnlocked(def) && (!this.prog(def.id).completed || this.replay === def);
+  }
 
   get next() { return this.defs.find(d => !this.progress[d.id]?.completed) || this.replay; }
 
   selectReplay(id) {
     const def = this.def(id);
-    if (!def || (!def.bonus && (this.active || this.defs.some(d=>!this.progress[d.id]?.completed)))) return false;
-    if (this.active) return false;
+    if (!def || this.active) return false;
+    if (def.bonus && !this.isBonusUnlocked(def)) return false;
+    if (!def.bonus && this.defs.some(d=>!this.progress[d.id]?.completed)) return false;
     this.replay = def;
     this.checkpoint = null;
     this.setStartMarkersVisible(true);
@@ -611,7 +621,9 @@ export class MissionSystem {
 
   canStart(def) {
     if(this.game.services?.job||this.game.excursions?.active)return {ok:false,msg:'Finish your current activity first'};
-    if (!def || (!def.bonus && def !== this.next)) return { ok:false, msg:'Follow the current mission first' };
+    if (!def) return { ok:false, msg:'Follow the current mission first' };
+    if (def.bonus && !this.isBonusUnlocked(def)) return { ok:false, msg:'Complete Coastliner 02 first' };
+    if (!def.bonus && def !== this.next) return { ok:false, msg:'Follow the current mission first' };
     const g = this.game;
     if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
     if (def.rivals && g.vehicles.list.some(v=>v.active && v!==g.player.inVehicle &&
@@ -646,6 +658,25 @@ export class MissionSystem {
   setStartMarkersVisible(v) {
     const next = v && this.next;
     for (const s of this.startMarkers) s.marker.hidden = s.def !== next;
+    for (const b of this.bonusDefs) {
+      const show = !!v && this.isBonusVisible(b);
+      let bm = this.bonusMarkers.get(b.id);
+      if (show && !bm) {
+        bm = this.game.markers.create({ x: b.start.x, z: b.start.z, color: 0x38bdf8, radius: 2.8, height: 18, opacity: 0.24, beam: true });
+        this.bonusMarkers.set(b.id, bm);
+        if (b.id === 'lastferry' && !this.dockContact && this.game.scene && this.game.layout) {
+          const contact = new Pedestrian(this.game, {
+            shirt: 0x1d4ed8, pants: 0x1e293b, hat: 'cap', hatColor: 0xf59e0b, style: 'jacket',
+          });
+          contact.spawn(b.start.x + 1.8, b.start.z + 1.8, 'idle', Math.PI);
+          this.dockContact = contact;
+        }
+      }
+      if (bm) bm.hidden = !show;
+      if (b.id === 'lastferry' && this.dockContact?.group) {
+        this.dockContact.group.visible = show;
+      }
+    }
   }
 
   // Only road starts are eligible for travel. Preserve the current vehicle and ownership.
@@ -671,7 +702,8 @@ export class MissionSystem {
 
   restart() {
     const def = this.last;
-    if (!def || def !== this.next) return;
+    if (!def) return;
+    if (def.bonus ? !this.isBonusUnlocked(def) : def !== this.next) return;
     if (this.active) this.abort(true);
     if (def.bus) return this.game.life.driveBus(true);
     if (def.travel && this.travelTo(def, true)) return;
@@ -690,6 +722,7 @@ export class MissionSystem {
   }
 
   complete(m, bonus = 0, detail = '') {
+    if (!m || this.active !== m) return;
     const g = this.game, d = m.def;
     const pr = this.prog(d.id);
     const first = !pr.completed;
@@ -749,9 +782,15 @@ export class MissionSystem {
 
   /** Returns the start-marker definition near the player (for E prompt). */
   nearbyStart() {
+    if (this.active) return null;
     const p = this.game.player;
     const d = this.next;
-    return !this.active && d && Math.hypot(d.start.x-p.x, d.start.z-p.z) < 3.6 ? d : null;
+    if (d && Math.hypot(d.start.x - p.x, d.start.z - p.z) < 3.6) return d;
+    for (const b of this.bonusDefs) {
+      if (!this.isBonusVisible(b)) continue;
+      if (Math.hypot(b.start.x - p.x, b.start.z - p.z) < 3.6) return b;
+    }
+    return null;
   }
 
   getBlips() {

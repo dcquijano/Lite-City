@@ -440,6 +440,14 @@ export class UI {
       <div><div class="mission-place">${g.layout.districtAt(d.start.x,d.start.z).name}${d.needsVehicle?' · Vehicle required':''}</div>
       <h4>${d.name}</h4><p>${d.brief}</p><p>${guide}</p></div>
       <div class="meta"><b>${fmtMoney(d.reward)}</b></div></div>`;
+    const ferry = g.mission.def('lastferry');
+    if (ferry && !g.mission.active && g.mission.isBonusUnlocked(ferry) && g.mission.prog('lastferry').completed) {
+      const btn = document.createElement('button');
+      btn.className = 'btn inline';
+      btn.textContent = 'Replay Last Ferry (Marina Dock)';
+      btn.onclick = () => { if (g.mission.selectReplay('lastferry')) g.resume(); };
+      list.appendChild(btn);
+    }
   }
 
   // ---- shop ----------------------------------------------------------------------------------------------------------

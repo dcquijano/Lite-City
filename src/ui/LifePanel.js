@@ -64,6 +64,15 @@ export function renderCityLife(game,pane) {
     ['Firefighter',()=>game.services.start('firetruck'),locked],
     ['Paramedic',()=>game.services.start('ambulance'),locked]
   ]);
+  const ferry = game.mission?.def('lastferry');
+  if (ferry && game.mission.isBonusUnlocked(ferry)) {
+    const ferryDone = !!game.mission.prog('lastferry').completed;
+    tile(destinations, 'lastferry', 'Bayside Dock · Last Ferry',
+      ferryDone ? 'Bonus rescue complete · Replay from Marina Pier' : 'Dock contact waiting at Marina Pier · $' + ferry.reward, [
+        ['GPS', () => { game.waypoint = { ...ferry.start }; game.resume(); game.hud.toast('Route to Marina Dock', 'good', 1400); }],
+        [ferryDone ? 'Replay' : 'Mark Dock', () => { if (game.mission.selectReplay('lastferry')) { game.resume(); game.hud.toast('Last Ferry marked at Marina Pier', 'good', 1500); } }, locked],
+      ]);
+  }
   const problem = game.emergency.callProblem;
   tile(destinations,'ambulance','Ambulance',
     `Wait by a city street for up to +${CARE_HP} HP. $${game.mission?.freeCare ? 0 : CALL_FEE} after treatment.`,[

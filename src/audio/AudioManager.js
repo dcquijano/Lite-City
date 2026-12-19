@@ -148,12 +148,22 @@ export class AudioManager {
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
-  setWorldMix(inCabin, paused, cockpit = false) {
-    if (this.cabin === inCabin && this.paused === paused && this.cockpit === cockpit) return;
+  setWorldMix(inCabin, paused, cockpit = false, room = null, windowOpen = 0) {
+    const win = Math.max(0, Math.min(1, windowOpen || 0));
+    if (this.cabin === inCabin && this.paused === paused && this.cockpit === cockpit && this.room === room && this.windowOpen === win) return;
     this.cabin = inCabin;
     this.cockpit = cockpit;
     this.paused = paused;
+    this.room = room;
+    this.windowOpen = win;
     if (this.ctx) this._applyWorldMix();
+  }
+
+  setSpeechVolume(v) {
+    this.speechVol = Math.max(0, Math.min(1.5, Number(v) || 0));
+    if (this.ctx && this.musicDuck) {
+      this.musicDuck.gain.setTargetAtTime(this.ducking ? 0.3 : 1, this.ctx.currentTime, 0.08);
+    }
   }
 
   /** Smoothly ducks radio/music under dialogue, phone calls and police dispatch. */
@@ -166,7 +176,15 @@ export class AudioManager {
   }
 
   _applyWorldMix(immediate = false) {
-    const worldHz = this.paused ? 690 : this.cockpit ? 1350 : this.cabin ? 1950 : 19000;
+    let worldHz = this.paused ? 690 : this.cockpit ? 1350 : this.cabin ? 1950 : 19000;
+    if (!this.paused) {
+      if (this.room === 'underwater') worldHz = 420;
+      else if (this.room === 'cafe') worldHz = 1150;
+      else if (this.room === 'garage') worldHz = 2800;
+      else if (this.cabin && this.windowOpen > 0) {
+        worldHz = worldHz + (11000 - worldHz) * this.windowOpen;
+      }
+    }
     const musicHz = this.paused ? 760 : this.cockpit ? 4600 : this.cabin ? 5300 : 8500;
     const gain = this.paused ? 0.45 : 1;
     const t = this.ctx.currentTime;

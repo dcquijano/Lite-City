@@ -1138,7 +1138,8 @@ export class Game {
       const forward = this.camera.getWorldDirection(this._listenerForward);
       this.audio.updateListener(cameraPosition, Math.atan2(forward.x, forward.z));
       const inCockpit = this.cam?.mode === 'cockpit' && !!vehicle && vehicle.typeId !== 'motorcycle';
-      this.audio.setWorldMix(underwater || !!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen), inCockpit);
+      const room = underwater ? 'underwater' : (this.excursions?.indoor ? this.excursions.active : null);
+      this.audio.setWorldMix(underwater || !!room || (!!vehicle && vehicle.typeId !== 'motorcycle'), st === 'paused' || (st !== 'menu' && this.ui.modalOpen), inCockpit, room, 0);
       this.audio.setDucking?.((this.hud?._subtitleT || 0) > 0.05 || (this.police?.wanted > 0 && !!this.police?.sirenVehicle && this.police.sirenDist < 65));
 
       let trafficNear = 0;

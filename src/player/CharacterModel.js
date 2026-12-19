@@ -369,6 +369,24 @@ export class CharacterModel {
         if (this.bones[14]) this.bones[14].rotation.x += slope;
         if (this.bones[15]) this.bones[15].rotation.x += slope;
       }
+      if (st.curbStep) {
+        const stepH = clamp(st.curbStep, 0, 0.35);
+        if (this.bones[9]) this.bones[9].rotation.x -= stepH * 1.4;
+        if (this.bones[10]) this.bones[10].rotation.x += stepH * 1.6;
+        if (this.bones[14]) this.bones[14].rotation.x -= stepH * 0.4;
+      }
+      if (st.handleReach) {
+        const reach = clamp(st.handleReach, 0, 1);
+        if (this.bones[7]) this.bones[7].rotation.x = lerp(this.bones[7].rotation.x, -1.05, reach);
+        if (this.bones[8]) this.bones[8].rotation.x = lerp(this.bones[8].rotation.x, -0.42, reach);
+      }
+      if (st.carry) {
+        const carry = clamp(st.carry, 0, 1);
+        if (this.bones[5]) this.bones[5].rotation.x = lerp(this.bones[5].rotation.x, -0.82, carry);
+        if (this.bones[6]) this.bones[6].rotation.x = lerp(this.bones[6].rotation.x, -0.58, carry);
+        if (this.bones[7]) this.bones[7].rotation.x = lerp(this.bones[7].rotation.x, -0.82, carry);
+        if (this.bones[8]) this.bones[8].rotation.x = lerp(this.bones[8].rotation.x, -0.58, carry);
+      }
     }
   }
 

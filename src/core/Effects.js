@@ -57,6 +57,7 @@ export class WorldEffects {
     this.skidNext = 0;
     this.skidFilled = false;
     scene.add(this.skidMesh);
+    this.wetTraceT = new Float32Array(MAX_SKIDS);
 
     // 2. Bullet impact decals
     this.decalTex = makeBulletDecalTex();
@@ -125,10 +126,41 @@ export class WorldEffects {
     _s.set(width, 1, length);
     _m.compose(_p, _q, _s);
     this.skidMesh.setMatrixAt(this.skidNext, _m);
+    this.wetTraceT[this.skidNext] = 0;
     this.skidNext = (this.skidNext + 1) % MAX_SKIDS;
     if (this.skidNext === 0) this.skidFilled = true;
     this.skidMesh.count = this.skidFilled ? MAX_SKIDS : this.skidNext;
     this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Pooled wet footprints / fading tire tracks that return to baseline after weather clears. */
+  addWetTrace(x, y, z, yaw, kind = 'tire', ttl = 6.5) {
+    const idx = this.skidNext;
+    const width = kind === 'footprint' ? 0.14 : 0.22;
+    const length = kind === 'footprint' ? 0.26 : 0.85;
+    this.addSkid(x, y, z, yaw, width, length);
+    this.wetTraceT[idx] = ttl;
+  }
+
+  decayWetTraces(dt) {
+    let anyExpired = false;
+    for (let i = 0; i < MAX_SKIDS; i++) {
+      if (this.wetTraceT[i] > 0) {
+        this.wetTraceT[i] -= dt;
+        if (this.wetTraceT[i] <= 0) {
+          this.wetTraceT[i] = 0;
+          this.skidMesh.setMatrixAt(i, _zero);
+          anyExpired = true;
+        }
+      }
+    }
+    if (anyExpired) this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  activeWetTraceCount() {
+    let n = 0;
+    for (let i = 0; i < MAX_SKIDS; i++) if (this.wetTraceT[i] > 0) n++;
+    return n;
   }
 
   addBulletDecal(x, y, z, nx, ny, nz, size = 0.22) {

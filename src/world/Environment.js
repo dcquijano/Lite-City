@@ -363,11 +363,15 @@ export class Environment {
     return false;
   }
 
-  /** Deterministic puddle depth [0..1] along roads that swells during rain and drains gradually. */
+  /** Deterministic puddle depth [0..1] along roads that swells during rain, pools toward drains, and drains gradually. */
   puddleDepthAt(x, z) {
     if (this.wetF <= 0.08 || this.isShelteredAt(x, z)) return 0;
     const basin = 0.5 + 0.5 * Math.sin(x * 0.095 + Math.cos(z * 0.072) * 1.8) * Math.cos(z * 0.11 - Math.sin(x * 0.068) * 1.4);
-    const mask = smoothstep(0.62, 0.92, basin);
+    const drainProximity = Math.max(
+      smoothstep(3.2, 0.2, Math.abs(z - 216.6)),
+      smoothstep(3.2, 0.2, Math.abs(z - 203.4)),
+    );
+    const mask = smoothstep(0.58, 0.90, basin + drainProximity * 0.22);
     return clamp(mask * this.wetF, 0, 1);
   }
 
@@ -571,8 +575,9 @@ export class Environment {
     this.scene.fog.far = Math.max(58, far);
     this.scene.fog.near = this.scene.fog.far * lerp(0.3, 0.04, Math.max(rain, fog));
 
-    // Exposure adaptation
-    const expoTgt = sky.expo * lerp(1, 1.15, ov) * lerp(1, 1.08, storm) * (1 + this.lightningF * 0.35);
+    // Exposure adaptation (smooth balance between bright exteriors and indoor café/rooms)
+    const indoorBoost = game.excursions?.indoor ? 1.16 : 1;
+    const expoTgt = sky.expo * lerp(1, 1.15, ov) * lerp(1, 1.08, storm) * (1 + this.lightningF * 0.35) * indoorBoost;
     this.exposure = damp(this.exposure, expoTgt, 3.2, dt);
     if (game.renderer) game.renderer.toneMappingExposure = this.exposure;
 

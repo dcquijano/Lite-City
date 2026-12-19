@@ -648,6 +648,15 @@ export class City {
     patchB.box(0, 0.015, 0, 3.4, 0.02, 2.2, 0x1a1d22);
     addProp(patchB.build(), [-120, -68, -14, 48, 92].map((x, idx) => matrixAt(x, 0.015, 209 + (idx % 2) * 2.5, (idx % 3) * 0.12)));
 
+    // Soft contact shading pads under static waterfront shelters & stalls (shared material)
+    const aoB = new GeoBuilder();
+    aoB.box(0, 0.008, 0, 3.2, 0.012, 1.5, 0x0c0f14);
+    addProp(aoB.build(), [
+      matrixAt(112.5, CURB_H, 223.2, Math.PI),
+      matrixAt(-41.0, CURB_H, 223.2, Math.PI),
+      ...P.busStops.slice(0, 6).map((p) => matrixAt(p.x, CURB_H, p.z, p.yaw)),
+    ]);
+
     // 6. Street Signs (post + reflective sign plate)
     const sgB = new GeoBuilder();
     sgB.cyl(0, 0, 0, 0.045, 0.045, 2.55, 5, 0x8c929a);
@@ -989,21 +998,37 @@ export class City {
     this._lightUpdateT = 99;
   }
 
-  _updateChunks(camPos, drawDist, detailDist) {
-    const facadeDist2 = drawDist * drawDist + 1800;
+  _updateChunks(camPos, drawDist, detailDist, vel = null) {
+    const spd = vel ? Math.hypot(vel.x || 0, vel.z || 0) : 0;
+    const heightBoost = Math.max(0, Math.min(35, ((camPos.y || 0) - 4) * 0.5));
+    const speedPrefetch = Math.max(0, Math.min(55, spd * 1.4)) + heightBoost;
+    const dirX = spd > 1 ? (vel.x || 0) / spd : 0;
+    const dirZ = spd > 1 ? (vel.z || 0) / spd : 0;
+
+    const facadeDist2 = (drawDist + speedPrefetch * 0.5) ** 2 + 1800;
     const facadeRelease2 = (Math.sqrt(facadeDist2) + CHUNK_RELEASE_MARGIN) ** 2;
-    const detailDist2 = detailDist * detailDist;
-    const detailExit2 = (detailDist + DETAIL_LOD_HYSTERESIS) ** 2;
-    const detailRelease2 = (detailDist + CHUNK_RELEASE_MARGIN) ** 2;
+    const detailBase2 = detailDist * detailDist;
+    const detailPrefetch2 = (detailDist + speedPrefetch) ** 2;
+    const detailExit2 = (detailDist + speedPrefetch + DETAIL_LOD_HYSTERESIS) ** 2;
+    const detailRelease2 = (detailDist + speedPrefetch + CHUNK_RELEASE_MARGIN) ** 2;
     let releaseBudget = MAX_CHUNK_RELEASES_PER_FRAME;
+    let uploadBudget = 4;
     for (const c of this.chunks) {
       const dx = c.x - camPos.x, dz = c.z - camPos.z;
       const d2 = dx * dx + dz * dz;
+      const ahead = spd > 1 && (dx * dirX + dz * dirZ) > 0;
+      const targetDetail2 = ahead ? detailPrefetch2 : detailBase2;
+
       c.group.visible = d2 < facadeDist2;
-      if (c.bld && c.group.visible) c.facadeRetained = true;
+      if (c.bld && c.group.visible && !c.facadeRetained) {
+        if (uploadBudget > 0) { c.facadeRetained = true; uploadBudget--; }
+      }
       if (c.dec) {
-        c.dec.visible = c.group.visible && d2 < (c.dec.visible ? detailExit2 : detailDist2);
-        if (c.dec.visible) c.detailRetained = true;
+        c.dec.visible = c.group.visible && d2 < (c.dec.visible ? detailExit2 : targetDetail2);
+        if (c.dec.visible && !c.detailRetained && uploadBudget > 0) {
+          c.detailRetained = true;
+          uploadBudget--;
+        }
       }
       // Release GPU buffers for far chunks. The retained attributes upload again on re-entry.
       if (releaseBudget && c.detailRetained && !c.dec.visible && d2 > detailRelease2) {
@@ -1026,7 +1051,9 @@ export class City {
     this.club.update(dt,camPos,time);
     const q = settings.get('quality');
     const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
-    this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist);
+    const pv = this.game?.player?.inVehicle;
+    const vel = pv ? { x: pv.vx || 0, z: pv.vz || 0 } : null;
+    this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist, vel);
 
     // Shared world shader uniforms (wind sway, water scrolling, rain wetness, puddles)
     const U = this.assets.uniforms;

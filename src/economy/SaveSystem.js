@@ -1,6 +1,26 @@
+import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
+import { Economy } from './Economy.js';
+
 const BASE_KEY = 'litecity.save.v1';
 const ACTIVE_SLOT_KEY = 'litecity.save.slot';
 export const SLOT_COUNT = 3;
+
+const KNOWN_MISSION_IDS = new Set([
+  'solara', 'freight', 'coldchain', 'pacific', 'crown', 'lastlight', 'lastferry',
+  'strip', 'switchbacks', 'ridge',
+  'coastliner', 'package', 'taxi', 'race', 'collect', 'escape', 'dash',
+]);
+
+const CHECKPOINT_MAX_STAGE = {
+  solara: 1,
+  freight: 1,
+  coldchain: 1,
+  pacific: 1,
+  crown: 2,
+  lastlight: 1,
+  coastliner: 5,
+  lastferry: 2,
+};
 
 function clampSlot(slot) {
   const n = Number(slot);
@@ -17,18 +37,106 @@ export function backupKey(slot = 1) {
   return `${slotKey(slot)}.backup`;
 }
 
+function isPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Validates a raw JSON string or save object against the versioned Lite City v1 schema.
+ * Returns { ok: true, data } or { ok: false, data: null, error: string }.
+ */
+export function validateSave(raw) {
+  let d = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return { ok: false, data: null, error: 'Save file is empty.' };
+    try {
+      d = JSON.parse(raw);
+    } catch {
+      return { ok: false, data: null, error: 'Invalid JSON syntax in save file.' };
+    }
+  }
+  if (!isPlainObject(d)) {
+    return { ok: false, data: null, error: 'Save root must be a JSON object.' };
+  }
+  if (d.v !== 1) {
+    return { ok: false, data: null, error: `Unsupported save version "${String(d.v ?? 'none')}" (expected 1).` };
+  }
+  if (!isPlainObject(d.economy)) {
+    return { ok: false, data: null, error: 'Save file is missing economy data.' };
+  }
+  if (d.economy.cash != null && (typeof d.economy.cash !== 'number' || !Number.isFinite(d.economy.cash) || d.economy.cash < 0)) {
+    return { ok: false, data: null, error: 'Invalid cash amount in save file.' };
+  }
+  if (d.economy.ownedClothes != null && !Array.isArray(d.economy.ownedClothes)) {
+    return { ok: false, data: null, error: 'Invalid clothing inventory array in save file.' };
+  }
+  if (d.economy.vehicles != null) {
+    if (!Array.isArray(d.economy.vehicles)) {
+      return { ok: false, data: null, error: 'Invalid vehicles list in save file.' };
+    }
+    for (let i = 0; i < d.economy.vehicles.length; i++) {
+      const v = d.economy.vehicles[i];
+      if (!isPlainObject(v) || typeof v.type !== 'string') {
+        return { ok: false, data: null, error: `Invalid vehicle entry at index ${i}.` };
+      }
+      if (!Object.hasOwn(VEHICLE_TYPES, v.type)) {
+        return { ok: false, data: null, error: `Unknown vehicle type "${v.type}".` };
+      }
+      if ((v.x != null && (typeof v.x !== 'number' || !Number.isFinite(v.x))) ||
+          (v.z != null && (typeof v.z !== 'number' || !Number.isFinite(v.z)))) {
+        return { ok: false, data: null, error: `Invalid coordinates on vehicle "${v.type}".` };
+      }
+      if (v.fuel != null && (typeof v.fuel !== 'number' || !Number.isFinite(v.fuel) || v.fuel < 0 || v.fuel > 1)) {
+        return { ok: false, data: null, error: `Invalid fuel level on vehicle "${v.type}".` };
+      }
+    }
+  }
+  for (const key of ['properties', 'collected', 'relics']) {
+    if (d[key] != null && !Array.isArray(d[key])) {
+      return { ok: false, data: null, error: `Invalid "${key}" array in save file.` };
+    }
+  }
+  if (d.pos != null) {
+    if (!isPlainObject(d.pos) ||
+        typeof d.pos.x !== 'number' || !Number.isFinite(d.pos.x) ||
+        typeof d.pos.z !== 'number' || !Number.isFinite(d.pos.z) ||
+        (d.pos.yaw != null && (typeof d.pos.yaw !== 'number' || !Number.isFinite(d.pos.yaw)))) {
+      return { ok: false, data: null, error: 'Invalid player position in save file.' };
+    }
+  }
+  if (d.missions != null) {
+    if (!isPlainObject(d.missions)) {
+      return { ok: false, data: null, error: 'Invalid missions progress map in save file.' };
+    }
+    for (const id of Object.keys(d.missions)) {
+      if (!KNOWN_MISSION_IDS.has(id)) {
+        return { ok: false, data: null, error: `Unknown mission "${id}" in save file.` };
+      }
+    }
+  }
+  if (d.checkpoint != null) {
+    const cp = d.checkpoint;
+    if (!isPlainObject(cp) || typeof cp.id !== 'string' || !KNOWN_MISSION_IDS.has(cp.id)) {
+      return { ok: false, data: null, error: `Unknown mission checkpoint "${String(cp?.id ?? 'none')}".` };
+    }
+    const maxStage = CHECKPOINT_MAX_STAGE[cp.id];
+    if (maxStage == null || !Number.isInteger(cp.stage) || cp.stage < 0 || cp.stage > maxStage) {
+      return { ok: false, data: null, error: `Checkpoint stage out of range for mission "${cp.id}".` };
+    }
+    if (cp.route != null && cp.route !== 'bus' && cp.route !== 'boat') {
+      return { ok: false, data: null, error: `Invalid checkpoint route "${String(cp.route)}".` };
+    }
+    if (cp.completedStopIds != null && !Array.isArray(cp.completedStopIds)) {
+      return { ok: false, data: null, error: 'Invalid checkpoint completedStopIds array.' };
+    }
+  }
+  return { ok: true, data: d, error: null };
+}
+
 function parseSave(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  try {
-    const d = JSON.parse(raw);
-    if (!d || typeof d !== 'object' || d.v !== 1) return null;
-    if (!d.economy || typeof d.economy !== 'object' || Array.isArray(d.economy)) return null;
-    if (d.economy.vehicles != null && (!Array.isArray(d.economy.vehicles) ||
-        d.economy.vehicles.some(v=>!v || typeof v.type !== 'string'))) return null;
-    return d;
-  } catch {
-    return null;
-  }
+  const res = validateSave(raw);
+  return res.ok ? res.data : null;
 }
 
 function summarize(d) {
@@ -129,11 +237,17 @@ export const SaveSystem = {
 
   importSlot(rawJson, slot = currentSlot) {
     const s = clampSlot(slot);
-    const parsed = parseSave(rawJson);
-    if (!parsed) {
-      return { ok: false, error: 'Invalid save file. Choose a Lite City JSON save backup.' };
+    const check = validateSave(rawJson);
+    if (!check.ok) {
+      return { ok: false, error: check.error };
     }
-    if (!this.save(parsed, s)) {
+    try {
+      const tempEconomy = new Economy();
+      tempEconomy.fromJSON(check.data.economy);
+    } catch {
+      return { ok: false, error: 'Save file failed temporary economy validation.' };
+    }
+    if (!this.save(check.data, s)) {
       return { ok: false, error: 'Could not write save to browser storage.' };
     }
     return { ok: true, slot: s, info: summarize(this.load(s)) };

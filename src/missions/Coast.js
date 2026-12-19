@@ -78,10 +78,32 @@ export function coastJobs() {
 /** Optional side-story rescue mission (Last Ferry) kept separate from the 16-mission campaign order. */
 export function lastFerryMission() {
   return {
-    id: 'lastferry', name: 'Last Ferry', type: 'coast', icon: '⚓', difficulty: 4, reward: 3200, limit: 210,
-    effect: 'celebrate', needsVehicle: false, travel: false, bonus: true,
-    brief: 'A coastal squall stranded commuters at Bayside Marina. Drive the Coastliner bus or take a boat to Harbor West Shelter.',
+    id: 'lastferry', name: 'Last Ferry', type: 'lastferry', icon: '⚓', difficulty: 4, reward: 3200, limit: 210,
+    effect: 'celebrate', needsVehicle: false, travel: false, bonus: true, totalPassengers: 6,
+    brief: 'A coastal squall stranded commuters at Bayside Marina. Pick up passengers by Coastliner bus or board the mission boat at the wet dock.',
     start: { x: 105, z: 214.4, yaw: east },
+    wetDock: { x: 105, z: 268, yaw: Math.PI },
+    routes: {
+      bus: {
+        label: 'Coastliner Bus',
+        pickups: [
+          { id: 'marina_bus', x: 105, z: 214.4, radius: 6.0, hold: 1.5, passengers: 3, label: 'Board 3 commuters at Marina Pier (Bus)' },
+          { id: 'bayside_bus', x: -35, z: 214.4, radius: 6.0, hold: 1.5, passengers: 3, label: 'Board 3 commuters at Bayside Pier (Bus)' },
+        ],
+        dropoff: { id: 'shelter_bus', x: -175, z: 214.4, radius: 6.2, hold: 1.5, label: 'Drop off rescued passengers at Harbor West Shelter' },
+        confirm: { id: 'confirm_bus', x: -175, z: 222, radius: 4.0, hold: 0.5, mode: 'walk', label: 'Confirm everyone is inside the storm shelter' },
+      },
+      boat: {
+        label: 'Wet Dock Boat',
+        board: { id: 'board_boat', x: 105, z: 268, radius: 4.5, label: 'Board the mission boat at the wet dock (On foot)' },
+        pickups: [
+          { id: 'east_pier_boat', x: 140, z: 274, radius: 7.5, hold: 1.2, passengers: 3, label: 'Rescue 3 commuters from flooded East Pier (Boat)' },
+          { id: 'bayside_boat', x: -35, z: 274, radius: 7.5, hold: 1.2, passengers: 3, label: 'Rescue 3 commuters from Bayside Shoal (Boat)' },
+        ],
+        dropoff: { id: 'shelter_boat', x: -175, z: 268, radius: 7.5, hold: 1.2, label: 'Dock at Harbor West Pier' },
+        confirm: { id: 'confirm_boat', x: -175, z: 222, radius: 4.0, hold: 0.5, mode: 'walk', label: 'Escort passengers into Harbor West Shelter' },
+      },
+    },
     stages: [
       [park(105, 214.4, 'Pick up stranded passengers at Marina Pier'), park(-35, 214.4, 'Check Bayside Pier shelter')],
       park(-175, 214.4, 'Deliver passengers safely to Harbor West Shelter'),

@@ -4,6 +4,7 @@ import { raceEvents, RaceGrid } from './Rivals.js';
 import { coastJobs, lastFerryMission } from './Coast.js';
 import { Pedestrian, randomOutfit } from '../ai/Pedestrian.js';
 import { fmtMoney, clamp } from '../utils/math.js';
+import * as THREE from 'three';
 
 const rp = (b, edge, f) => {
   const i = 2.6;
@@ -571,7 +572,248 @@ class CoastMission extends Base {
   }
 }
 
-const TYPES = { coast: CoastMission, delivery: Delivery, taxi: Taxi, race: Checkpoints, checkpoints: Checkpoints, collect: Collect, escape: Escape };
+class LastFerryMission extends Base {
+  start() {
+    const cp = this.sys.checkpoint;
+    const resume = cp?.id === this.def.id && (cp.route === 'bus' || cp.route === 'boat');
+    this.route = resume ? cp.route : null;
+    this.stage = resume && Number.isInteger(cp.stage) ? cp.stage : 0;
+    this.left = resume && Number.isFinite(cp.left) ? Math.min(this.def.limit, Math.max(45, cp.left)) : this.def.limit;
+    this.totalPassengers = this.def.totalPassengers || 6;
+    this.completedStopIds = new Set(resume && Array.isArray(cp.completedStopIds) ? cp.completedStopIds : []);
+    this.rescuedPassengers = resume && Number.isFinite(cp.rescuedPassengers)
+      ? clamp(cp.rescuedPassengers, 0, this.totalPassengers)
+      : 0;
+    this.remainingPassengers = Math.max(0, this.totalPassengers - this.rescuedPassengers);
+    this.hold = 0;
+    this.inBoat = false;
+    this.boatSpeed = 0;
+    this.boatGroup = null;
+    this._setupStageTargets();
+    if (this.route === 'boat' && this.stage < 2) {
+      const dock = this.stage === 0 ? this.def.routes.boat.board : this.def.routes.boat.dropoff;
+      this._boardMissionBoat(dock.x, dock.z + 6, Math.PI / 2);
+    }
+  }
+
+  _saveCheckpoint() {
+    this.sys.checkpoint = {
+      id: this.def.id,
+      route: this.route,
+      stage: this.stage,
+      left: this.left,
+      rescuedPassengers: this.rescuedPassengers,
+      remainingPassengers: this.remainingPassengers,
+      completedStopIds: [...this.completedStopIds],
+    };
+    this.game._autosaveT = 45;
+  }
+
+  _setupStageTargets() {
+    this.cleanupMarkersOnly();
+    this.targets = [];
+    if (!this.route) {
+      // Stage 0 before route lock: show Coastliner pickups + Wet Dock boat boarding
+      for (const s of this.def.routes.bus.pickups) {
+        if (this.completedStopIds.has(s.id)) continue;
+        this.targets.push({ ...s, routeType: 'bus', marker: this.marker(s.x, s.z, 0x4daaff, s.radius, 18, 0.22) });
+      }
+      const b = this.def.routes.boat.board;
+      this.targets.push({ ...b, routeType: 'boat_board', marker: this.marker(b.x, b.z, 0x49edb2, b.radius, 18, 0.25) });
+      return;
+    }
+
+    const cfg = this.def.routes[this.route];
+    if (this.stage === 0) {
+      for (const s of cfg.pickups) {
+        if (this.completedStopIds.has(s.id)) continue;
+        this.targets.push({ ...s, routeType: this.route, marker: this.marker(s.x, s.z, 0x4daaff, s.radius, 18, 0.22) });
+      }
+      if (!this.targets.length) {
+        this.stage = 1;
+      }
+    }
+    if (this.stage === 1) {
+      const d = cfg.dropoff;
+      this.targets.push({ ...d, routeType: this.route, marker: this.marker(d.x, d.z, 0xffd23c, d.radius, 20, 0.24) });
+    } else if (this.stage === 2) {
+      const c = cfg.confirm;
+      this.targets.push({ ...c, routeType: 'walk', marker: this.marker(c.x, c.z, 0x49edb2, c.radius, 16, 0.24) });
+    }
+  }
+
+  cleanupMarkersOnly() {
+    for (const m of this.markers) m.remove();
+    this.markers = [];
+  }
+
+  _boardMissionBoat(x = 105, z = 274, yaw = -Math.PI / 2) {
+    this.inBoat = true;
+    this.boatSpeed = 0;
+    const p = this.game.player;
+    p.x = x; p.z = z; p.yaw = yaw;
+    p.setVisible?.(false);
+    if (this.game.scene && !this.boatGroup) {
+      const g = new THREE.Group();
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(2.1, 0.85, 5.4),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
+      );
+      hull.position.y = 0.35;
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(2.16, 0.24, 5.2),
+        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }),
+      );
+      trim.position.y = 0.65;
+      g.add(hull, trim);
+      g.position.set(x, 0, z);
+      g.rotation.y = yaw;
+      this.game.scene.add(g);
+      this.boatGroup = g;
+    }
+  }
+
+  _disembarkMissionBoat(x = -175, z = 260) {
+    this.inBoat = false;
+    const p = this.game.player;
+    p.x = x; p.z = z;
+    p.setVisible?.(true);
+    if (this.boatGroup && this.game.scene) {
+      this.game.scene.remove(this.boatGroup);
+      this.boatGroup = null;
+    }
+  }
+
+  _stepBoatControls(dt) {
+    if (!this.inBoat) return;
+    const p = this.game.player;
+    const i = this.game.input;
+    const key = (k) => (i?.isActionDown ? Number(i.isActionDown(k)) : 0);
+    const throttle = key('forward') - key('back');
+    const turn = key('left') - key('right');
+    this.boatSpeed = clamp(this.boatSpeed + throttle * 18 * dt - this.boatSpeed * 1.4 * dt, -8, 24);
+    p.yaw += turn * 1.75 * dt;
+    const nx = p.x + Math.sin(p.yaw) * this.boatSpeed * dt;
+    const nz = p.z + Math.cos(p.yaw) * this.boatSpeed * dt;
+    const waterOk = !this.game.layout?.waterDepthAt || this.game.layout.waterDepthAt(nx, nz) > 0.4 || nz >= 265;
+    if (waterOk && Math.abs(nx) < 680 && nz < 465) {
+      p.x = nx; p.z = nz;
+    } else {
+      this.boatSpeed *= -0.25;
+    }
+    if (this.boatGroup) {
+      this.boatGroup.position.set(p.x, Math.sin(this.game.time * 2.5) * 0.08, p.z);
+      this.boatGroup.rotation.y = p.yaw;
+    }
+  }
+
+  update(dt) {
+    this.left -= dt;
+    this.timer = this.left;
+    if (this.left <= 0) return this.fail('Time ran out');
+    this._stepBoatControls(dt);
+
+    const v = this.game.player.inVehicle;
+    const activeTarget = this.targets.find((t) => this.near(t.x, t.z, t.radius));
+    if (!activeTarget) {
+      this.hold = 0;
+      return;
+    }
+
+    if (activeTarget.routeType === 'boat_board') {
+      // Ordinary car cannot satisfy boat boarding; must be on foot at the wet dock
+      if (v) {
+        this.hold = 0;
+        return;
+      }
+      this.route = 'boat';
+      this._boardMissionBoat(activeTarget.x, activeTarget.z + 6, -Math.PI / 2);
+      this.game.audio.checkpoint();
+      this._saveCheckpoint();
+      this._setupStageTargets();
+      this.game.hud.toast('Mission boat boarded · Rescue commuters along the piers', 'good', 2000);
+      return;
+    }
+
+    let ready = false;
+    if (activeTarget.routeType === 'bus') {
+      ready = v?.typeId === 'bus' && Math.hypot(v.speed || 0, v.latSpeed || 0) < 1.2;
+    } else if (activeTarget.routeType === 'boat') {
+      ready = this.inBoat && !v;
+    } else if (activeTarget.routeType === 'walk') {
+      ready = !v && !this.inBoat;
+    }
+
+    if (!ready) {
+      this.hold = 0;
+      return;
+    }
+
+    this.hold += dt;
+    if (this.hold < (activeTarget.hold || 0)) return;
+    this.hold = 0;
+    this.game.audio.checkpoint();
+    this.removeMarker(activeTarget.marker);
+    this.targets = this.targets.filter((t) => t !== activeTarget);
+
+    if (this.stage === 0) {
+      if (!this.route) this.route = 'bus';
+      if (!this.completedStopIds.has(activeTarget.id)) {
+        this.completedStopIds.add(activeTarget.id);
+        this.rescuedPassengers = Math.min(this.totalPassengers, this.rescuedPassengers + (activeTarget.passengers || 0));
+        this.remainingPassengers = Math.max(0, this.totalPassengers - this.rescuedPassengers);
+      }
+      if (!this.targets.length) {
+        this.stage = 1;
+      }
+      this._saveCheckpoint();
+      this._setupStageTargets();
+      this.game.hud.toast(`Rescued ${this.rescuedPassengers}/${this.totalPassengers} passengers`, 'good', 1600);
+      return;
+    }
+
+    if (this.stage === 1) {
+      if (this.route === 'boat') this._disembarkMissionBoat(-175, 260);
+      this.stage = 2;
+      this._saveCheckpoint();
+      this._setupStageTargets();
+      this.game.hud.toast('Checkpoint reached · Confirm shelter check-in', 'good', 1500);
+      return;
+    }
+
+    if (this.def.effect) this.game.city.landmarks[this.def.effect]();
+    this.complete(Math.floor(this.left) * 4, `${this.rescuedPassengers} rescued (${this.def.routes[this.route].label})`);
+  }
+
+  objective() {
+    const t = this.targets[0];
+    if (!t) return { title: this.def.name, lines: ['Complete rescue'], timer: this.left };
+    let hint = `Rescued ${this.rescuedPassengers}/${this.totalPassengers}`;
+    if (t.routeType === 'boat_board' && this.game.player.inVehicle) hint = 'Exit car to board mission boat at wet dock';
+    else if (t.routeType === 'bus' && this.game.player.inVehicle?.typeId !== 'bus') hint = 'Requires Coastliner bus (or take wet dock boat)';
+    return {
+      title: this.def.name,
+      lines: [t.label, hint],
+      timer: this.left,
+      distance: this.distanceTo(t.x, t.z),
+    };
+  }
+
+  blips() {
+    return this.targets.map((t) => ({
+      x: t.x, z: t.z,
+      color: t.routeType === 'walk' || t.routeType === 'boat_board' ? '#49edb2' : '#4daaff',
+      label: t.label, pulse: true, onFoot: t.routeType === 'walk',
+    }));
+  }
+
+  cleanup() {
+    if (this.inBoat) this._disembarkMissionBoat(this.game.player.x, Math.min(this.game.player.z, 260));
+    super.cleanup();
+  }
+}
+
+const TYPES = { coast: CoastMission, lastferry: LastFerryMission, delivery: Delivery, taxi: Taxi, race: Checkpoints, checkpoints: Checkpoints, collect: Collect, escape: Escape };
 
 /** Mission registry, lifecycle (start / complete / fail / restart) and progress. */
 export class MissionSystem {

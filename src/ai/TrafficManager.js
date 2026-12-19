@@ -82,31 +82,33 @@ export class TrafficManager {
 
   // A car on the next block behind a building does not fill the road ahead.
   ahead(x, z, distance, fx, fz) {
-    const { player, layout } = this.game;
-    const dx = x - player.x, dz = z - player.z;
+    const { layout } = this.game;
+    const focus = this.game.activeFocus || this.game.player;
+    const dx = x - focus.x, dz = z - focus.z;
     if (dx * fx + dz * fz < distance * .8) return false;
     for (let k = 4; k < distance; k += 4) {
-      if (layout.insideBuilding(player.x + dx*k/distance, player.z + dz*k/distance)) return false;
+      if (layout.insideBuilding(focus.x + dx*k/distance, focus.z + dz*k/distance)) return false;
     }
     return true;
   }
 
   // Sample both directions of each nearby street, clear of the junctions.
   laneSlots(initial, fx, fz) {
-    const { layout, player } = this.game;
+    const { layout } = this.game;
+    const focus = this.game.activeFocus || this.game.player;
     const front = [], local = [], approach = [], other = [];
     const add = slot => {
       const { x, z } = slot;
-      const distance = Math.hypot(x - player.x, z - player.z);
+      const distance = Math.hypot(x - focus.x, z - focus.z);
       if (distance < (initial ? 17 : 34) || distance > SPAWN_MAX) return;
       if (!initial && distance < 92 && visible(x, z)) return;
       const ahead = this.ahead(x, z, distance, fx, fz);
       const slots = distance < NEAR ? (ahead ? front : local) : (ahead ? approach : other);
       slots.push(slot);
     };
-    coastSlots(player, add, this.game.mission);
+    coastSlots(focus, add, this.game.mission);
     for (const n of layout.nodes) {
-      if (dist2(player.x, player.z, n.x, n.z) > (SPAWN_MAX + 70) ** 2) continue;
+      if (dist2(focus.x, focus.z, n.x, n.z) > (SPAWN_MAX + 70) ** 2) continue;
       for (let d = 0; d < 4; d++) {
         const m = layout.neighbor(n, d);
         if (!m) continue;
@@ -189,8 +191,9 @@ export class TrafficManager {
 
   populate(initial = false) {
     const { player, camera, cam } = this.game;
-    const { x, z } = player;
-    const yaw = initial ? player.inVehicle?.yaw ?? player.yaw : cam.yaw;
+    const focus = this.game.activeFocus || player;
+    const { x, z } = focus;
+    const yaw = initial ? player.inVehicle?.yaw ?? focus.yaw ?? player.yaw : cam.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const target = this.targetCount;
     this.lastX = x;

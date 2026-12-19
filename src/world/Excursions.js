@@ -52,6 +52,13 @@ export class Excursions {
     this.label.style.cssText='position:fixed;top:8%;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:#102335ed;color:white;pointer-events:none;text-align:center;font:600 14px system-ui;z-index:5';
     preloadExcursionModels();
   }
+
+  get focusLocation() {
+    if (!this.active) return null;
+    if (this.indoor) return this.entrances[this.active] || null;
+    return { x: this.body.position.x, z: this.body.position.z, yaw: this.yaw };
+  }
+
   nearby(p){
     for(const spot of Object.values(this.entrances))
       if(Math.hypot(spot.x-p.x,spot.z-p.z)<3.1)return spot;

@@ -101,11 +101,12 @@ export class PedestrianManager {
   // is approaching. A pedestrian behind a building doesn't fill that quota.
   populate(initial = false) {
     const { player, camera, vehicles, cam } = this.game;
-    const { x, z } = player;
+    const focus = this.game.activeFocus || player;
+    const { x, z } = focus;
     this.lastX = x;
     this.lastZ = z;
     if (initial) this.conversations.subtitleT = 0;
-    const yaw = initial ? player.inVehicle?.yaw ?? player.yaw : cam.yaw;
+    const yaw = initial ? player.inVehicle?.yaw ?? focus.yaw ?? player.yaw : cam.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
@@ -275,7 +276,8 @@ export class PedestrianManager {
   update(dt) {
     const g = this.game;
     const cam = g.camera.position;
-    const px = g.player.x, pz = g.player.z;
+    const focus = g.activeFocus || g.player;
+    const px = focus.x, pz = focus.z;
     const ddSq = g.drawDistanceSq * 0.55;
     this.conversations.subtitleT -= dt;
     this.conversations.nextMeeting -= dt;

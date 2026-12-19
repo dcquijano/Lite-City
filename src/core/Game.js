@@ -71,6 +71,7 @@ export class Game {
     this._menuFocus = HARBOR;
     this._listenerForward = new THREE.Vector3();
     this._ambience = {};
+    this._cityFocusVec = new THREE.Vector3();
     this._playerControls = {};
     this._frameCallback = (now) => this.frame(now);
     this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); this.emergency.fixedStep(dt); this.services.fixedStep(dt); };
@@ -87,6 +88,7 @@ export class Game {
 
   get worldTime() { return this.time; }
   get canControl() { return this.state === 'playing' && !this.ui.modalOpen; }
+  get activeFocus() { return this.excursions?.focusLocation || this.player; }
 
   // ======================================================================================================
   // initialisation
@@ -991,11 +993,7 @@ export class Game {
       else if (this.ui.modalOpen) scale = 0;
     } else if (st === 'dead') scale = 0.35;
     const dt = rawDt * scale;
-    if(this.excursions.active){
-      if(dt>0)this.excursions.update(dt);
-      this.touch?.sync(st==='playing'&&!this.ui.modalOpen,false);
-      return;
-    }
+    const activityActive = !!this.excursions.active;
     const player = this.player;
 
     if (dt > 0) {
@@ -1003,45 +1001,54 @@ export class Game {
       const playing = st === 'playing' || st === 'dead';
       const inGame = st !== 'menu';
 
-      // --- input -> player / vehicle controls
       let ctl = null;
-      if (playing && st === 'playing' && this.canControl && player.alive && !player.inVehicle) {
-        const i = this.input;
-        ctl = this._playerControls;
-        ctl.fwd = i.isActionDown('forward');
-        ctl.back = i.isActionDown('back');
-        ctl.left = i.isActionDown('left');
-        ctl.right = i.isActionDown('right');
-        ctl.sprint = i.isActionDown('sprint');
-        ctl.jump = i.wasActionPressed('jump');
-        ctl.dive = i.isActionDown('crouch');
-        ctl.rise = i.isActionDown('jump');
-        ctl.crouchToggle = i.wasActionPressed('crouch');
-        ctl.walk = i.isActionDown('walk');
-        ctl.aim = i.isActionDown('aim');
-        ctl.fire = i.isActionDown('attack');
+      if (activityActive) {
+        this.excursions.update(dt);
+      } else {
+        // --- input -> player / vehicle controls
+        if (playing && st === 'playing' && this.canControl && player.alive && !player.inVehicle) {
+          const i = this.input;
+          ctl = this._playerControls;
+          ctl.fwd = i.isActionDown('forward');
+          ctl.back = i.isActionDown('back');
+          ctl.left = i.isActionDown('left');
+          ctl.right = i.isActionDown('right');
+          ctl.sprint = i.isActionDown('sprint');
+          ctl.jump = i.wasActionPressed('jump');
+          ctl.dive = i.isActionDown('crouch');
+          ctl.rise = i.isActionDown('jump');
+          ctl.crouchToggle = i.wasActionPressed('crouch');
+          ctl.walk = i.isActionDown('walk');
+          ctl.aim = i.isActionDown('aim');
+          ctl.fire = i.isActionDown('attack');
+        }
+
+        // Sample once before simulation so a slow frame never advances multiple
+        // physics ticks using a stale brake or steering command.
+        this.vehicles.sampleControls(dt);
       }
 
-      // Sample once before simulation so a slow frame never advances multiple
-      // physics ticks using a stale brake or steering command.
-      this.vehicles.sampleControls(dt);
       // --- physics
       this.physics.update(dt, this._fixedPre, this._fixedPost);
 
-      // --- player
+      // --- player & world systems (shared single city tick even during activities)
       if (inGame) {
-        if (player.inVehicle) player.followVehicle(dt);
-        else if (st === 'playing' || st === 'dead') player.update(dt, ctl);
+        if (!activityActive) {
+          if (player.inVehicle) player.followVehicle(dt);
+          else if (st === 'playing' || st === 'dead') player.update(dt, ctl);
+        }
         this.vehicles.update(dt);
-        this.combat.update(dt);
-        this.police.update(dt);
+        if (!activityActive) {
+          this.combat.update(dt);
+          this.police.update(dt);
+          this.mission.update(dt);
+          this.life.update(dt);
+          this.pickups.update(dt);
+          if (player.alive && player.inVehicle) this.economy.stats.distance += Math.abs(player.inVehicle.speed) * dt;
+        }
         this.emergency.update(dt);
         this.services.update(dt);
-        this.mission.update(dt);
-        this.life.update(dt);
-        this.pickups.update(dt);
         this.economy.stats.playTime += dt;
-        if (player.alive && player.inVehicle) this.economy.stats.distance += Math.abs(player.inVehicle.speed) * dt;
       } else {
         this.vehicles.update(dt);
       }
@@ -1053,7 +1060,7 @@ export class Game {
       this.effects.update(dt);
 
       // --- death sequence
-      if (st === 'dead') {
+      if (st === 'dead' && !activityActive) {
         this.deadT += rawDt;
         if (this.deadT > (this.deathKind === 'busted' ? 2.1 : 2.6) && !this.ui.stack.includes('gameover')) {
           this.suppressUnlock();
@@ -1065,7 +1072,7 @@ export class Game {
       }
 
       // --- autosave
-      if (st === 'playing') {
+      if (st === 'playing' && !activityActive) {
         this._autosaveT += dt;
         if (this._autosaveT > 45) { this._autosaveT = 0; this.saveGame(true); }
       }
@@ -1073,8 +1080,8 @@ export class Game {
 
     // --- camera (always)
     if (st === 'menu') this.opening.frame(rawDt);
-    else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0);
-    if (this.mission.active && this.mission.intro>0) {
+    else if (!activityActive && (dt > 0 || st === 'paused')) this.cam.update(dt > 0 ? rawDt : 0);
+    if (!activityActive && this.mission.active && this.mission.intro>0) {
       const t=this.mission.intro/2.4, a=this.cam.yaw+1.2*t;
       this.camera.position.set(player.x-Math.sin(a)*(6+12*t),3+11*t,player.z-Math.cos(a)*(6+12*t));
       this.camera.lookAt(player.x,1,player.z);
@@ -1083,9 +1090,9 @@ export class Game {
     this.camera.updateMatrixWorld();
 
     // --- environment & visuals
-    const focus = st === 'menu' ? this._menuFocus : player;
+    const focus = st === 'menu' ? this._menuFocus : this.activeFocus;
     this.env.update(dt, this.camera, focus);
-    const underwater = st !== 'menu' && player.swimming && this.camera.position.y < 0;
+    const underwater = st !== 'menu' && !activityActive && player.swimming && this.camera.position.y < 0;
     this.env.sky.visible = this.env.stars.visible = this.env.moonSprite.visible = !underwater;
     if (underwater) {
       const fog = this.scene.fog;
@@ -1095,8 +1102,12 @@ export class Game {
       this.renderer?.setClearColor(fog.color);
       this.env.rain.visible = this.env.splashMesh.visible = false;
     }
-    this.city.update(dt, this.camera.position, this.time);
-    this.ambient.update(dt, this.camera.position, this.time);
+    const cityTarget = activityActive
+      ? this._cityFocusVec.set(focus.x, this.excursions.indoor ? 0 : this.camera.position.y, focus.z)
+      : this.camera.position;
+    this.city.update(dt, cityTarget, this.time);
+    this.ambient.update(dt, cityTarget, this.time);
+    if (activityActive) this.touch?.sync(st === 'playing' && !this.ui.modalOpen, false);
 
     // The camera is the spatial listener. Menus and enclosed cabins filter the world bus.
     if (this.audio.ok) {
@@ -1135,16 +1146,18 @@ export class Game {
     }
 
     // --- HUD
-    if (st !== 'menu' && st !== 'loading') {
+    if (!activityActive && st !== 'menu' && st !== 'loading') {
       this.computePrompt();
       this.hud.update(rawDt, this.fps);
       const lockHint = st === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback;
       this.hud.el.lock.classList.toggle('hidden', !lockHint);
     }
-    this.touch?.sync(
-      st === 'playing' && !this.ui.modalOpen && !!this.player?.alive,
-      !!this.player?.inVehicle,
-    );
+    if (!activityActive) {
+      this.touch?.sync(
+        st === 'playing' && !this.ui.modalOpen && !!this.player?.alive,
+        !!this.player?.inVehicle,
+      );
+    }
   }
 
   fatal(err) {

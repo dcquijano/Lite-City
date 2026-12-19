@@ -132,7 +132,7 @@ export class Player {
   takeDamage(amount, source = null, sourceX, sourceZ) {
     if (!this.alive || amount <= 0) return;
     const g = this.game;
-    if (g.state === 'cutscene' || g.cheats?.god) return;
+    if (g.state === 'cutscene' || g.cheats?.god || g.excursions?.active) return;
     this.lastDamageT = g.time;
     let a = amount;
     if (this.armor > 0) {

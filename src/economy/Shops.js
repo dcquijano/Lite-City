@@ -286,9 +286,27 @@ function hospitalShop(game) {
 function gasShop(game) {
   const p = game.player, eco = game.economy;
   const near = nearestVehicleTo(game, game.layout.specials.gas.marker);
+  const fuelNeed = near ? Math.max(0, 1 - (near.fuelPct ?? 1)) : 0;
+  const fuelCost = near && fuelNeed > 0.02 ? Math.max(15, Math.round(fuelNeed * 95)) : 0;
+  const fuelItems = near ? [{
+    id: 'fuel_' + near.id,
+    preview: { vehicle: near.typeId, color: near.color },
+    name: `Refuel ${near.type.name}`,
+    desc: fuelNeed <= 0.02 ? 'Tank is full.' : `Tank at ${Math.round((near.fuelPct ?? 1) * 100)}% — fill to 100% and cool engine.`,
+    price: fuelCost,
+    label: fuelNeed <= 0.02 ? 'Full' : 'Refuel',
+    disabled: fuelNeed <= 0.02 || near.wrecked,
+    run: () => {
+      if (!eco.spend(fuelCost)) return fail('Not enough cash');
+      near.refuel?.();
+      if (near.drivetrain) { near.drivetrain.engineTemp = Math.min(near.drivetrain.engineTemp, 86); near.drivetrain.overheating = false; }
+      return ok(`${near.type.name} refueled`);
+    },
+  }] : [{ id: 'fuel_none', name: 'Fuel Pump', desc: 'Park a vehicle near the pumps to refuel.', price: 0, label: '—', disabled: true }];
   return {
-    id: 'gas', title: 'Roadside Market & Service', subtitle: 'Snacks, drinks and quick repairs',
+    id: 'gas', title: 'Roadside Market & Service', subtitle: 'Fuel, snacks, drinks and quick repairs',
     tabs: [
+      { id: 'fuel', name: 'Fuel', items: fuelItems },
       {
         id: 'snacks', name: 'Snacks', items: [
           {

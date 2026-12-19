@@ -163,12 +163,16 @@ export class TrafficManager {
     v.place(x, z, Math.atan2(dx, dz));
     const hw = node?.highway && d % 2 === 1;
     const bus = v.typeId === 'bus';
+    const rStyle = Math.random();
+    const style = bus ? 'cautious' : rStyle < 0.26 ? 'cautious' : rStyle > 0.78 ? 'impatient' : 'ordinary';
     v.aiData = {
       mode: 'lane', node, entry, d, path: null, pi: 0, disabled: false, disabledT: 0,
+      style,
       cruise: (hw ? rand(19, 24) : rand(10.5, 14)) * (bus ? 0.76 : v.typeId === 'sports' ? 1.15 : v.typeId === 'pickup' ? 0.92 : 1),
       signal: 0, panic: 0, blockedT: 0, honkCd: rand(0, 4),
       breakdown: false, breakdownT: 0, breakdownExited: false,
       passing: null, passShift: 0, passOffset: 0, passT: 0, tailT: 0, crashSeverity: 0,
+      parkingT: 0, parkingCooldown: rand(12, 30),
     };
     v.speed = Math.min(v.aiData.cruise * .7, 9);
     if (road) {
@@ -483,7 +487,7 @@ export class TrafficManager {
     }
     const [dx, dz] = DIRS[a.d];
     let tx, tz;
-    const rawLimit = cruiseSpeed(a.cruise, wetF, fogF, stormF) * (a.panic > 0 ? 1.35 : 1);
+    const rawLimit = cruiseSpeed(a.cruise, wetF, fogF, stormF, a.style) * (a.panic > 0 ? 1.35 : 1);
     let limit = rawLimit;
     let waitingForLight = false;
     let laneAlong = 0;
@@ -546,21 +550,39 @@ export class TrafficManager {
         limit = Math.min(limit, approachSpeed(stopDist - .2, 0, wetF));
       }
       if (a.d !== a.dout && !a.pullingOver && !a.breakdown && !a.passing) {
-        if (along < Math.max(22, v.speed * 2.5)) a.signal = turnSignal(a.d, a.dout);
-        limit = Math.min(limit, approachSpeed(along, 6.2, wetF));
+        if (along < Math.max(24, v.speed * 2.7)) a.signal = turnSignal(a.d, a.dout);
+        limit = Math.min(limit, approachSpeed(along, a.style === 'cautious' ? 5.2 : a.style === 'impatient' ? 7.0 : 6.2, wetF, stormF));
       }
-      // A stop belongs to the eastbound curb. Dwell once per block and
-      // leave the normal pedestrian and vehicle gap checks in effect.
+      // Occasional safe curb parking maneuver on quiet straight blocks
+      if (!a.breakdown && !a.pullingOver && !a.passing && a.d === a.dout && T.id !== 'bus' && a.style === 'cautious') {
+        if (a.parkingT > 0) {
+          a.parkingT -= dt;
+          a.signal = 1;
+          tx -= dz * (SHOULDER * 0.95);
+          tz += dx * (SHOULDER * 0.95);
+          limit = Math.min(limit, a.parkingT > 2.2 ? 3.5 : 0);
+        } else {
+          a.parkingCooldown -= dt;
+          if (a.parkingCooldown <= 0 && along > 26 && along < 48 && Math.random() < 0.08 && this._shoulderClear(v, dx, dz)) {
+            a.parkingT = rand(4.5, 7.5);
+            a.parkingCooldown = rand(28, 50);
+          } else if (a.parkingCooldown <= 0) {
+            a.parkingCooldown = rand(14, 24);
+          }
+        }
+      }
+      // A stop belongs to the eastbound curb. Dwell once per block and keep the bus
+      // stopped while passengers are in the doorway.
       if (T.id === 'bus' && a.d === 0 && a.served !== a.node.id) {
         const stop = lay.props.busStops.find(s => Math.abs(s.z - B.z - 6.75) < 1 && Math.abs(s.x - B.x + 28) < 6);
         if (stop) {
           const gap = stop.x - v.x;
-          if (gap > 0.65) limit = Math.min(limit, approachSpeed(gap, 0, wetF));
+          if (gap > 0.65) limit = Math.min(limit, approachSpeed(gap, 0, wetF, stormF));
           else if (gap > -3.5) {
             limit = 0;
             waitingForLight = true;
             a.dwell = (a.dwell || 0) + dt;
-            if (a.dwell >= 3.6) { a.served = a.node.id; a.dwell = 0; }
+            if (a.dwell >= 3.6 && !v.doorBusy) { a.served = a.node.id; a.dwell = 0; }
           }
         }
       }
@@ -693,7 +715,7 @@ export class TrafficManager {
         limit = Math.min(limit, passCrawl);
       } else {
         const lead = blocker ? Math.max(0, blocker.vx * sy + blocker.vz * cy) : 0;
-        limit = Math.min(limit, followingSpeed(gap, lead, wetF, fogF));
+        limit = Math.min(limit, followingSpeed(gap, lead, wetF, fogF, a.style));
       }
     }
 

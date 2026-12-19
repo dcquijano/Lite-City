@@ -350,6 +350,34 @@ export class Environment {
     this.thunderQueue.length = 0;
   }
 
+  /** True under awnings, storefront overhangs, or bus shelters so pavement stays drier. */
+  isShelteredAt(x, z) {
+    const lay = this.game.layout;
+    if (!lay?.buildings) return false;
+    for (const b of lay.buildings) {
+      if (!b.storefront && b.kind !== 'shelter') continue;
+      if (Math.abs(x - b.x) < b.w * 0.54 && z > b.z + b.d * 0.5 - 0.5 && z < b.z + b.d * 0.5 + 2.6) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Deterministic puddle depth [0..1] along roads that swells during rain and drains gradually. */
+  puddleDepthAt(x, z) {
+    if (this.wetF <= 0.08 || this.isShelteredAt(x, z)) return 0;
+    const basin = 0.5 + 0.5 * Math.sin(x * 0.095 + Math.cos(z * 0.072) * 1.8) * Math.cos(z * 0.11 - Math.sin(x * 0.068) * 1.4);
+    const mask = smoothstep(0.62, 0.92, basin);
+    return clamp(mask * this.wetF, 0, 1);
+  }
+
+  /** Shared local wetness [0..1] used identically by tire grip, wet tire audio, and spray FX. */
+  localWetnessAt(x, z) {
+    if (this.wetF <= 0.01) return 0;
+    if (this.isShelteredAt(x, z)) return this.wetF * 0.25;
+    return clamp(this.wetF * 0.85 + this.puddleDepthAt(x, z) * 0.35, 0, 1);
+  }
+
   triggerLightning() {
     this.lightningF = 1.0;
     const dist = rand(180, 950); // metres away -> sound delay dist / 343 s

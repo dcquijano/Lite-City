@@ -66,6 +66,7 @@ export function applyPerformanceSpec(out, type, upgrades) {
   out.grip = type.grip * gripMult;
   out.driftGrip = type.driftGrip;
   out.tracked = !!type.tracked;
+  out.wheel = type.wheel;
   return out;
 }
 

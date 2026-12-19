@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { bindingLabel } from '../core/Input.js';
 import { RUNWAY } from './CityLayout.js';
@@ -7,6 +8,18 @@ export const venues = {house:['Sunset house',1200],mall:['Pier market',4500],caf
 export const rentals = {boat:'Speedboat',ski:'Jet ski',plane:'Seaplane',heli:'Helicopter',garage:'Underground parking & tunnel'};
 const clamp=THREE.MathUtils.clamp;
 const cream=0xfff1cf,blue=0x285468,teal=0x22aeac,red=0xe35039,gold=0xf6b849;
+
+let _boatTemplate = null;
+let _cafeTemplate = null;
+let _loadingAssets = false;
+function preloadExcursionModels() {
+  if (_loadingAssets || typeof window === 'undefined' || typeof fetch === 'undefined') return;
+  _loadingAssets = true;
+  const loader = new GLTFLoader();
+  loader.loadAsync('assets/models/coastal-speedboat.glb').then((g) => { _boatTemplate = g.scene; }).catch(() => {});
+  loader.loadAsync('assets/models/waterfront-cafe.glb').then((g) => { _cafeTemplate = g.scene; }).catch(() => {});
+}
+
 export class Excursions {
   constructor(g){
     this.g=g;
@@ -27,8 +40,17 @@ export class Excursions {
     this.palette=new Map();
     this.root=new THREE.Group();
     this.avatar=new CharacterModel(g.assets);
+    this.server=new CharacterModel(g.assets,{skin:0xc68a64,hair:0x2b1d14,shirt:0x1e8e8e,pants:0x243442,shoes:0x181c22,style:'tee',hairStyle:'short'});
+    this.patron=new CharacterModel(g.assets,{skin:0xe0ac86,hair:0x3c2818,shirt:0xf4a261,pants:0x2f4d80,shoes:0x202020,style:'tank',hairStyle:'long'});
+    this.cafeDoor=null;
+    this.cafeOrderCd=0;
+    this.boatProp=null;
+    this.boatHelm=null;
+    this.boatPitch=0;
+    this.boatRoll=0;
     this.label=document.createElement('div');
     this.label.style.cssText='position:fixed;top:8%;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:#102335ed;color:white;pointer-events:none;text-align:center;font:600 14px system-ui;z-index:5';
+    preloadExcursionModels();
   }
   nearby(p){
     for(const spot of Object.values(this.entrances))
@@ -51,7 +73,31 @@ export class Excursions {
     parent.add(mesh);
     return mesh;
   }
+  /** Multi-point wave elevation helper used by speedboat buoyancy physics. */
+  waveHeight(x, z, t) {
+    return Math.sin(x * 0.24 + t * 2.1) * 0.08 + Math.cos(z * 0.19 + t * 1.65) * 0.09
+      + Math.sin((x + z) * 0.42 - t * 2.8) * 0.035;
+  }
   interior(id){
+    this.cafeDoor = null;
+    if (id === 'cafe' && _cafeTemplate) {
+      const cafe = _cafeTemplate.clone(true);
+      this.root.add(cafe);
+      cafe.traverse((o) => {
+        if (o.name === 'Cafe_Door') this.cafeDoor = o;
+      });
+      // Warm interior lighting + seated customer + counter server
+      const light = new THREE.PointLight(0xffd28e, 14, 18, 1.5);
+      light.position.set(0, 3.0, 0.2);
+      this.root.add(light);
+      this.server.group.position.set(0, 0.12, -2.55);
+      this.server.group.rotation.y = 0;
+      this.root.add(this.server.group);
+      this.patron.group.position.set(-3.2, 0.05, 1.35);
+      this.patron.group.rotation.y = Math.PI * 0.5;
+      this.root.add(this.patron.group);
+      return;
+    }
     const garage=id==='garage', end=garage?125:9;
     const box=(...args)=>this.box(this.root,...args);
     box(0,-.15,(end-9)/2,20,.3,end+9,garage?0x576979:0xcfac85);
@@ -96,9 +142,19 @@ export class Excursions {
       box(0,.015,1,5,.03,9,red);
       box(0,2,8.78,5,2.4,.15,blue);
       box(0,2,8.67,.1,2.4,.12,cream);
+      if (id === 'cafe') {
+        this.server.group.position.set(0, 0, 7.1);
+        this.server.group.rotation.y = Math.PI;
+        this.root.add(this.server.group);
+        this.patron.group.position.set(-6, 0, 0.2);
+        this.patron.group.rotation.y = 0;
+        this.root.add(this.patron.group);
+      }
     }
   }
   craft(id){
+    this.boatProp = null;
+    this.boatHelm = null;
     const box=(...args)=>this.box(this.body,...args);
     const jet=id==='ski',heli=id==='heli';
     if(this.air){
@@ -120,6 +176,16 @@ export class Excursions {
         box(.68*s,.7,-2.12,.45,.2,.1,gold);
         for(const z of [-1.3,1.3])box(.93*s,.37,z,.32,.74,.7,0x182230);
       }
+    }else if (id === 'boat' && _boatTemplate) {
+      const hull = _boatTemplate.clone(true);
+      this.body.add(hull);
+      hull.traverse((o) => {
+        if (o.name === 'Propeller') this.boatProp = o;
+        else if (o.name === 'SteeringWheel') this.boatHelm = o;
+      });
+      this.body.add(this.avatar.group);
+      this.avatar.group.position.set(0.36, 0.36, -0.34);
+      this.avatar.group.rotation.y = 0;
     }else{
       box(0,.1,0,jet?1:2.2,.55,jet?2.6:5,jet?gold:teal);
       box(0,.52,jet?.6:1.55,jet?.8:2,.48,jet?.8:1.7,cream);
@@ -130,6 +196,21 @@ export class Excursions {
       this.avatar.group.rotation.y=0;
     }
   }
+  orderCafeCoffee() {
+    if (this.active !== 'cafe' || this.cafeOrderCd > 0) return false;
+    const g = this.g;
+    if (!g.economy.spend(12)) {
+      g.hud?.toast('Need $12 for harbor coffee', 'warn', 1600);
+      return false;
+    }
+    this.cafeOrderCd = 2.0;
+    g.player.heal(25);
+    g.player.stamina = 100;
+    g.life?.change?.(6, 2, false);
+    g.audio.cash?.();
+    g.hud?.toast('Ordered espresso & pastry · +25 HP, +6 Happiness', 'good', 2400);
+    return true;
+  }
   start(id){
     const g=this.g;
     if(this.active||!g.life.canTravel)return;
@@ -138,14 +219,14 @@ export class Excursions {
     this.room=!!venues[id];
     this.air=id==='plane'||id==='heli';
     this.indoor=this.room||id==='garage';
-    this.speed=this.yaw=this.elapsed=0;
+    this.speed=this.yaw=this.elapsed=this.boatPitch=this.boatRoll=0;
     this.rotor=null;
     this.avatar.setOutfit(g.player.model.outfit);
     this.body=this.room?this.avatar.group:new THREE.Group();
     this.root.add(this.body);
     g.scene.add(this.root);
     this.root.position.y=this.indoor?220:0;
-    this.body.position.set(0,this.air ? .35 : 0,this.air?RUNWAY.z:this.indoor?-4:340);
+    this.body.position.set(0,this.air ? .35 : 0,this.air?RUNWAY.z:this.indoor?(id==='cafe'?2.8:-4):340);
     if(this.air)this.yaw=Math.PI/2;
     if(this.indoor)this.interior(id);
     if(!this.room)this.craft(id);
@@ -153,21 +234,35 @@ export class Excursions {
     g.player.setVisible(false);
     g.hud.hide();
     document.body.append(this.label);
-    this.label.textContent=(venues[id]?.[0]||rentals[id])+(id==='plane'?' · Accelerate before takeoff':' · Move / steer')+(this.air?' · Jump to climb · Crouch to descend':'')+' · '+(g.input.touch?'USE':bindingLabel('interact'))+' to return';
+    const cafeHint = id === 'cafe' ? ' · Walk to counter & Space to order coffee ($12)' : '';
+    this.label.textContent=(venues[id]?.[0]||rentals[id])+(id==='plane'?' · Accelerate before takeoff':' · Move / steer')+cafeHint+(this.air?' · Jump to climb · Crouch to descend':'')+' · '+(g.input.touch?'USE':bindingLabel('interact'))+' to return';
   }
   update(dt){
     const g=this.g,id=this.active,p=this.body.position;
     const key=k=>Number(g.input.isActionDown(k));
     const throttle=key('forward')-key('back'),turn=key('left')-key('right');
     this.elapsed+=dt;
+    this.cafeOrderCd = Math.max(0, this.cafeOrderCd - dt);
     if(this.room){
-      p.x=clamp(p.x+turn*dt*4,-3.8,3.8);
-      p.z=clamp(p.z+throttle*dt*4,-6,7);
+      p.x=clamp(p.x+turn*dt*4,-4.4,4.4);
+      p.z=clamp(p.z+throttle*dt*4,id==='cafe'?-0.8:-6,id==='cafe'?3.4:7);
       if(turn||throttle)this.body.rotation.y=Math.atan2(turn,throttle);
       this.avatar.update(dt,{speed:Math.hypot(turn,throttle)*3});
+      if (id === 'cafe') {
+        this.server.update(dt, { speed: 0, gesture: 'checkWatch' });
+        this.patron.update(dt, { drive: true });
+        if (this.cafeDoor) {
+          const nearDoor = Math.hypot(p.x, p.z - 3.3) < 2.1;
+          this.cafeDoor.rotation.y = THREE.MathUtils.damp(this.cafeDoor.rotation.y, nearDoor ? 1.25 : 0, 8, dt);
+        }
+        if (p.z < 0.2 && Math.abs(p.x) < 2.6 && g.input.wasActionPressed('jump')) {
+          this.orderCafeCoffee();
+        }
+      }
     }else{
-      const max={plane:60,heli:34,boat:23,ski:31,garage:16}[id];
+      const max={plane:60,heli:34,boat:24,ski:31,garage:16}[id];
       const cruise=id==='plane'&&p.y>2;
+      const prevSpeed = this.speed;
       this.speed=THREE.MathUtils.damp(this.speed,cruise?Math.max(18,throttle*max):throttle*max*(throttle<0 ? .38 : 1),2,dt);
       this.yaw+=turn*dt*(this.air ? .94 : 1.65);
       const x=p.x+Math.sin(this.yaw)*this.speed*dt,z=p.z+Math.cos(this.yaw)*this.speed*dt;
@@ -190,17 +285,51 @@ export class Excursions {
         const edge=p.z>6?1.65:7;
         p.x=clamp(x,-edge,edge);
       }else{
+        // Shoreline collision check with gentle bounce so boat stays navigable
         if(Math.abs(x)<680&&z<465&&g.layout.waterDepthAt(x,z)>1){p.x=x;p.z=z;}
-        p.y=.1*Math.sin(this.elapsed*3);
+        else { this.speed *= -0.25; }
+
+        // Multi-point water surface buoyancy (bow, stern, port, starboard)
+        const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+        const stormAmp = 1 + (g.env?.stormF || 0) * 1.4;
+        const t = g.time + this.elapsed;
+        const hBow = this.waveHeight(p.x + sy * 2.1, p.z + cy * 2.1, t) * stormAmp;
+        const hStern = this.waveHeight(p.x - sy * 2.1, p.z - cy * 2.1, t) * stormAmp;
+        const hPort = this.waveHeight(p.x + cy * 1.0, p.z - sy * 1.0, t) * stormAmp;
+        const hStbd = this.waveHeight(p.x - cy * 1.0, p.z + sy * 1.0, t) * stormAmp;
+        const avgH = (hBow + hStern + hPort + hStbd) * 0.25;
+        p.y = avgH;
+
+        const accel = (this.speed - prevSpeed) / Math.max(dt, 0.001);
+        const bowRise = clamp(-accel * 0.018 - (this.speed / max) * 0.09, -0.18, 0.14);
+        const wavePitch = Math.atan2(hStern - hBow, 4.2);
+        const targetPitch = clamp(wavePitch + bowRise, -0.26, 0.24);
+        const turnRoll = clamp(turn * (this.speed / max) * 0.24, -0.26, 0.26);
+        const waveRoll = Math.atan2(hPort - hStbd, 2.0);
+        const targetRoll = clamp(waveRoll + turnRoll, -0.32, 0.32);
+
+        this.boatPitch = THREE.MathUtils.damp(this.boatPitch, targetPitch, 5.5, dt);
+        this.boatRoll = THREE.MathUtils.damp(this.boatRoll, targetRoll, 5.5, dt);
+        this.body.rotation.x = this.boatPitch;
+        this.body.rotation.z = this.boatRoll;
+
+        if (this.boatProp) this.boatProp.rotation.z += dt * (4 + Math.abs(this.speed) * 2.6);
+        if (this.boatHelm) this.boatHelm.rotation.z = turn * 1.1;
+
         this.avatar.update(dt,{drive:true});
-        if(Math.abs(this.speed)>4&&Math.floor(this.elapsed*8)!==Math.floor((this.elapsed-dt)*8))
-          g.fx.waterSplash(p.x,.12,p.z,1);
+        // Propeller foam & fading wake trail
+        if(Math.abs(this.speed)>2.5&&Math.floor(this.elapsed*12)!==Math.floor((this.elapsed-dt)*12)) {
+          const sx = p.x - sy * 2.75, sz = p.z - cy * 2.75;
+          g.fx.spray?.(sx + cy * 0.7, avgH + 0.1, sz - sy * 0.7, -sy * 2, -cy * 2, 1);
+          g.fx.spray?.(sx - cy * 0.7, avgH + 0.1, sz + sy * 0.7, -sy * 2, -cy * 2, 1);
+          if (Math.abs(this.speed) > 7) g.fx.waterSplash?.(sx, avgH + 0.12, sz, clamp(Math.abs(this.speed) / 20, 0.4, 1.2));
+        }
         g.fx.update(dt,g.camera,g.renderer);
       }
       this.body.rotation.y=this.yaw;
     }
-    const camera=g.camera,reach=this.air?14:this.room?5:7;
-    camera.position.set(p.x-reach*Math.sin(this.yaw),p.y+this.root.position.y+(this.air?5:id==='garage'?2.6:3.6),p.z-reach*Math.cos(this.yaw));
+    const camera=g.camera,reach=this.air?14:this.room?4.6:7.4;
+    camera.position.set(p.x-reach*Math.sin(this.yaw),p.y+this.root.position.y+(this.air?5:id==='garage'?2.6:this.room?2.4:3.6),p.z-reach*Math.cos(this.yaw));
     camera.lookAt(p.x,p.y+this.root.position.y+1,p.z);
     camera.updateMatrixWorld();
     if(!this.indoor){
@@ -211,10 +340,13 @@ export class Excursions {
   exit(){
     if(!this.active)return;
     this.avatar.group.removeFromParent();
+    this.server.group.removeFromParent();
+    this.patron.group.removeFromParent();
     this.root.removeFromParent();
     this.root.clear();
     this.label.remove();
     this.active=null;
+    this.boatProp=this.boatHelm=this.cafeDoor=null;
     this.g.player.setVisible(true);
     this.g.hud.show();
     this.g.cam.snap=true;

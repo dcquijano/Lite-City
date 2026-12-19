@@ -56,8 +56,15 @@ export class PedestrianManager {
     this.positionWalker(p);
     p.state = 'walk';
     p.cross = p.ringTarget = null;
-    p.walkPace = Math.random() < .14 ? rand(3.7,4.2) : rand(1.18, 1.82);
-    p.friendly = Math.random() < .4;
+    const hour = this.game.env?.hourOfDay ?? 12;
+    const roleRoll = Math.random();
+    if (hour >= 21 || hour < 6) p.routineRole = roleRoll < 0.65 ? 'nightWorker' : 'tourist';
+    else if (hour >= 7 && hour <= 9.5) p.routineRole = roleRoll < 0.5 ? 'commuter' : roleRoll < 0.78 ? 'student' : 'vendor';
+    else if (hour >= 11.5 && hour <= 14) p.routineRole = roleRoll < 0.35 ? 'vendor' : roleRoll < 0.7 ? 'commuter' : 'tourist';
+    else p.routineRole = roleRoll < 0.3 ? 'tourist' : roleRoll < 0.55 ? 'student' : roleRoll < 0.8 ? 'commuter' : 'vendor';
+    const paceMul = p.routineRole === 'commuter' ? 1.15 : p.routineRole === 'tourist' ? 0.82 : p.routineRole === 'nightWorker' ? 1.05 : 1.0;
+    p.walkPace = Math.random() < .14 ? rand(3.7, 4.2) : rand(1.18, 1.82) * paceMul;
+    p.friendly = Math.random() < (p.routineRole === 'tourist' ? 0.6 : 0.4);
     p.speed = p.walkPace;
   }
 
@@ -385,13 +392,22 @@ export class PedestrianManager {
     const ring = p.ring;
     if (!ring) { p.state = 'return'; return; }
     const rain = this.game.env.rainF;
-    let pace = (p.walkPace ?? 1.45) * (1 + rain * 0.38);
-    // Ease into a queue behind slower walkers instead of merging their meshes.
-    for (const other of this.pool) {
-      if (!other.active || !other.alive || other === p || other.ring !== ring || other.dir !== p.dir) continue;
-      if (!['walk', 'idle', 'wait'].includes(other.state)) continue;
-      const gap = ((other.s - p.s) * p.dir % ring.P + ring.P) % ring.P;
-      if (gap < 2.5) pace = Math.min(pace, Math.max(0, (gap - 0.82) * 1.6));
+    const sheltered = rain > 0.25 && this.game.env.isShelteredAt?.(p.x, p.z);
+    if (sheltered && p.routineRole !== 'commuter' && Math.random() < dt * 0.45) {
+      this.pause(p, rand(4, 8));
+      return;
+    }
+    let pace = (p.walkPace ?? 1.45) * (1 + rain * (sheltered ? 0 : 0.38));
+    // Ease into a queue behind slower walkers instead of merging their meshes, and skip dense scans at long range.
+    const cam = this.game.camera?.position;
+    const nearCam = !cam || dist2(p.x, p.z, cam.x, cam.z) < 48 * 48;
+    if (nearCam) {
+      for (const other of this.pool) {
+        if (!other.active || !other.alive || other === p || other.ring !== ring || other.dir !== p.dir) continue;
+        if (!['walk', 'idle', 'wait'].includes(other.state)) continue;
+        const gap = ((other.s - p.s) * p.dir % ring.P + ring.P) % ring.P;
+        if (gap < 2.5) pace = Math.min(pace, Math.max(0, (gap - 0.82) * 1.6));
+      }
     }
     p.speed += clamp(pace - p.speed, -dt * 3, dt * 1.6);
     const step = p.speed * dt;

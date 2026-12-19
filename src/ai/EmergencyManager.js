@@ -15,7 +15,7 @@ export class EmergencyManager {
     this.game = game;
     this.phase = 'idle';
     this.cooldown = 0;
-    this.van = this.medic = this.patient = null;
+    this.van = this.medic = this.medic2 = this.patient = null;
   }
 
   get blip() {
@@ -85,7 +85,8 @@ export class EmergencyManager {
       else this.van.setKinematic(false);
     }
     this.medic?.destroy();
-    this.patient = this.van = this.medic = null;
+    this.medic2?.destroy();
+    this.patient = this.van = this.medic = this.medic2 = null;
     this.phase = 'idle';
     this.cooldown = 0;
   }
@@ -134,6 +135,11 @@ export class EmergencyManager {
       this.door = { x,z };
       this.medic = new Pedestrian(this.game, 'medic', PARAMEDIC_OUTFIT);
       this.medic.spawn(x, z, Math.atan2(p.x-x,p.z-z));
+      const x2 = x - dx * 1.15, z2 = z - dz * 1.15;
+      if (this.walkable(x2, z2)) {
+        this.medic2 = new Pedestrian(this.game, 'medic', PARAMEDIC_OUTFIT);
+        this.medic2.spawn(x2, z2, Math.atan2(p.x - x2, p.z - z2));
+      }
       this.phase = 'walk';
       v.siren = false;
       return;
@@ -235,6 +241,12 @@ export class EmergencyManager {
       p.yaw=m.yaw;
       p.x=m.x-.38*Math.sin(m.yaw);
       p.z=m.z-.38*Math.cos(m.yaw);
+      if (this.medic2) {
+        this.medic2.x = m.x - 1.25 * Math.sin(m.yaw);
+        this.medic2.z = m.z - 1.25 * Math.cos(m.yaw);
+        this.medic2.yaw = m.yaw;
+        this.medic2.speed = m.speed;
+      }
       if(loaded){
         p.despawn();
         this.leave();
@@ -242,7 +254,8 @@ export class EmergencyManager {
     } else if (this.phase === 'return') {
       if (this.walkTo(this.door,.48,dt)) {
         m.destroy();
-        this.medic = null;
+        this.medic2?.destroy();
+        this.medic = this.medic2 = null;
         this.phase = 'depart';
         this.age = this.blocked = 0;
         return;
@@ -267,5 +280,16 @@ export class EmergencyManager {
       }
     }
     m.animate(dt,g.camera.position,g.drawDistanceSq);
+    if (this.medic2) {
+      if (this.phase !== 'carry') {
+        const sx = m.x - Math.sin(m.yaw) * 1.1 + Math.cos(m.yaw) * 0.7;
+        const sz = m.z - Math.cos(m.yaw) * 1.1 - Math.sin(m.yaw) * 0.7;
+        this.medic2.x = sx; this.medic2.z = sz;
+        this.medic2.yaw = m.yaw;
+        this.medic2.speed = m.speed;
+        this.medic2.gesture = this.phase === 'care' ? 'checkWatch' : null;
+      }
+      this.medic2.animate(dt, g.camera.position, g.drawDistanceSq);
+    }
   }
 }

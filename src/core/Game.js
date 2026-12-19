@@ -56,6 +56,8 @@ export class Game {
     this.radioName = '';
     this.dynRes = 1;
     this.frameMsEMA = 16.7;
+    this.slowestFrameMs = 16.7;
+    this._slowResetT = 0;
     this.bench = null;
     this._resCooldownT = 0;
     this._highMsCount = 0;
@@ -573,11 +575,15 @@ export class Game {
       }
     }
     if (this.input.matches('dance',code)) return this.life.toggleDance();
+    if (this.input.matches('camera', code) && this.player.inVehicle) return this.cam.toggleView();
     if (this.input.matches('vehicle', code)) {
-      if (this.player.inVehicle) this.vehicles.exit();
-      else {
+      if (this.vehicles.transition?.kind === 'enter') {
+        this.vehicles.cancelTransition();
+      } else if (this.player.inVehicle) {
+        this.vehicles.beginExit(false);
+      } else {
         const v = this.vehicles.nearestEnterable();
-        if (v) this.vehicles.enter(v);
+        if (v) this.vehicles.beginEnter(v);
       }
     } else if (this.input.matches('interact', code)) this.interact();
     else if (this.input.matches('radio', code) && this.player.inVehicle) this.cycleRadio();
@@ -843,6 +849,9 @@ export class Game {
     if (!document.hidden) {
       if (!this.bench) {
         this.frameMsEMA = this.frameMsEMA ? this.frameMsEMA * 0.9 + realMs * 0.1 : realMs;
+        this._slowResetT += elapsed;
+        if (this._slowResetT > 4) { this.slowestFrameMs = realMs; this._slowResetT = 0; }
+        else if (realMs > this.slowestFrameMs && realMs < 500) this.slowestFrameMs = realMs;
       } else {
         const b = this.bench;
         b.t += elapsed;
@@ -1055,14 +1064,22 @@ export class Game {
       const cameraPosition = this.camera.position;
       const forward = this.camera.getWorldDirection(this._listenerForward);
       this.audio.updateListener(cameraPosition, Math.atan2(forward.x, forward.z));
-      this.audio.setWorldMix(underwater || !!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen));
+      const inCockpit = this.cam?.mode === 'cockpit' && !!vehicle && vehicle.typeId !== 'motorcycle';
+      this.audio.setWorldMix(underwater || !!vehicle && vehicle.typeId !== 'motorcycle', st === 'paused' || (st !== 'menu' && this.ui.modalOpen), inCockpit);
+      this.audio.setDucking?.((this.hud?._subtitleT || 0) > 0.05 || (this.police?.wanted > 0 && !!this.police?.sirenVehicle && this.police.sirenDist < 65));
 
       let trafficNear = 0;
+      const pvX = vehicle?.vx ?? 0, pvZ = vehicle?.vz ?? 0;
       for (const v of this.traffic.pool) {
         if (!v.active || !v.kinematic) continue;
         const d2 = dist2(v.x, v.z, cameraPosition.x, cameraPosition.z);
         if (d2 >= 60 ** 2) continue;
-        trafficNear = Math.max(trafficNear, (1 - Math.sqrt(d2) / 60) * clamp(Math.abs(v.speed) / 10, 0.3, 1));
+        const d = Math.sqrt(d2);
+        trafficNear = Math.max(trafficNear, (1 - d / 60) * clamp(Math.abs(v.speed) / 10, 0.3, 1));
+        if (d < 14) {
+          const relSpd = Math.hypot((v.vx || 0) - pvX, (v.vz || 0) - pvZ);
+          if (relSpd > 11) this.audio.passingTraffic?.(relSpd, d, v.group.position, this.env.wetF);
+        }
       }
       const ambience = this._ambience;
       ambience.rain = this.env.rainF;

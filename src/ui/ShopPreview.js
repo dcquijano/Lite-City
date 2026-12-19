@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CharacterModel, gunGeometry } from '../player/CharacterModel.js';
 import { acquireModel, releaseModel, VEHICLE_TYPES, wheelGeometry } from '../vehicles/VehicleTypes.js';
+import { createSedanInstance, isSedanTemplateReady, loadSedanTemplate } from '../vehicles/SedanModel.js';
 import { RIM_COLORS, spoilerGeometry } from '../vehicles/Customization.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 
@@ -51,6 +52,7 @@ export class ShopPreview {
   clear() {
     this.pivot.clear();
     if (this.vehicle) releaseModel(this.vehicle);
+    if (this.sedanGlb) { this.sedanGlb.dispose(); this.sedanGlb = null; }
     this.character?.dispose();
     this.itemGeometry?.dispose();
     for (const g of this.extraGeos) g.dispose();
@@ -71,9 +73,15 @@ export class ShopPreview {
     if (spec.vehicle) {
       const type = VEHICLE_TYPES[spec.vehicle];
       const paint = color ?? spec.color ?? type.colors[0];
-      this.vehicle = acquireModel(spec.vehicle, paint);
-      model.add(new THREE.Mesh(this.vehicle.body, this.vertex));
-      if (this.vehicle.glass) model.add(new THREE.Mesh(this.vehicle.glass, this.glass));
+      if (spec.vehicle === 'sedan' && isSedanTemplateReady()) {
+        this.sedanGlb = createSedanInstance(paint, null, true);
+        if (this.sedanGlb) model.add(this.sedanGlb.root);
+      } else {
+        if (spec.vehicle === 'sedan') loadSedanTemplate();
+        this.vehicle = acquireModel(spec.vehicle, paint);
+        model.add(new THREE.Mesh(this.vehicle.body, this.vertex));
+        if (this.vehicle.glass) model.add(new THREE.Mesh(this.vehicle.glass, this.glass));
+      }
       const wheel = type.wheel;
       const geometry = wheelGeometry(spec.vehicle);
       const rimHex = spec.rims ? RIM_COLORS[spec.rims] : null;

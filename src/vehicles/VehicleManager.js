@@ -2,10 +2,13 @@ import { inBounds } from '../world/CityLayout.js';
 import * as THREE from 'three';
 import { Vehicle } from './Vehicle.js';
 import { VEHICLE_TYPES } from './VehicleTypes.js';
+import { CockpitRig } from './CockpitRig.js';
+import { loadSedanTemplate } from './SedanModel.js';
 import { clamp, damp, pick, rand } from '../utils/math.js';
 import { Emitter } from '../core/Emitter.js';
 import { settings } from '../core/Settings.js';
 import { bindingLabel } from '../core/Input.js';
+import { RAY_STATIC } from '../physics/PhysicsWorld.js';
 
 /** Owns every vehicle in the world and the player's enter/exit/driving logic. */
 export class VehicleManager extends Emitter {
@@ -17,6 +20,9 @@ export class VehicleManager extends Emitter {
     this.steerIn = 0;
     this.hornT = 0;
     this.ownedRecords = [];
+    this.cockpit = new CockpitRig(game);
+    this.transition = null; // animated door entry/exit sequence state
+    loadSedanTemplate();
 
     // Small pool of real vehicle lights (2 headlights SpotLights + 1 siren PointLight on Medium/High)
     this.headSpots = [];
@@ -108,6 +114,10 @@ export class VehicleManager extends Emitter {
     const v = this.create(rec.type, rec.color, 'owned');
     v.owned = rec;
     v.health = clamp(rec.health ?? v.maxHealth, 1, v.maxHealth);
+    if (typeof rec.fuel === 'number') {
+      v.drivetrain.fuel = clamp(rec.fuel, 0.05, 1) * v.drivetrain.fuelMax;
+      v.drivetrain.outOfFuel = false;
+    }
     if (rec.upgrades) v.applyUpgrades(rec.upgrades);
     v.applyDamageTint();
     let x = rec.x, z = rec.z, yaw = rec.yaw;
@@ -127,6 +137,7 @@ export class VehicleManager extends Emitter {
       const v = r.live;
       if (v && v.active && !v.wrecked) {
         r.x = v.x; r.z = v.z; r.yaw = v.yaw; r.health = v.health; r.color = v.color;
+        r.fuel = v.fuelPct;
         if (v.upgrades) r.upgrades = { ...v.upgrades };
       }
     }
@@ -144,10 +155,143 @@ export class VehicleManager extends Emitter {
     return best;
   }
 
+  /** Measures available outward door swing angle (radians) before hitting a wall or curb prop. */
+  doorClearance(v, side = 1) {
+    const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    const hw = v.type.size[0] / 2;
+    const ox = v.x + cy * side * hw;
+    const oz = v.z - sy * side * hw;
+    const dirX = cy * side, dirZ = -sy * side;
+    const hit = this.game.physics.raycast(ox, 0.85, oz, dirX, 0, dirZ, 1.35, RAY_STATIC, v.collider);
+    if (!hit) return 1.05; // wide open (~60 deg)
+    if (hit.t < 0.35) return 0; // wall flush against door
+    return clamp((hit.t - 0.22) * 0.95, 0.25, 1.05);
+  }
+
+  /** Starts an animated entry sequence (reach handle, swing door, sit, close, start engine). */
+  beginEnter(v) {
+    const g = this.game, p = g.player;
+    if (!v || v.role === 'ems' || p.inVehicle || !p.alive || v.wrecked || v.flooded) return false;
+    if (settings.get('reducedMotion') || v.typeId === 'motorcycle' || Math.abs(v.speed) > 1.5 || v.driver) {
+      return this.enter(v);
+    }
+    if (this.transition) {
+      this.cancelTransition();
+      return false;
+    }
+    let side = 1;
+    let clearance = this.doorClearance(v, 1);
+    if (clearance < 0.28) {
+      const passClear = this.doorClearance(v, -1);
+      if (passClear > clearance) { side = -1; clearance = passClear; }
+      else clearance = Math.max(clearance, 0.24);
+    }
+    const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    const hw = v.type.size[0] / 2 + 0.55;
+    this.transition = {
+      kind: 'enter',
+      vehicle: v,
+      side,
+      doorKey: side > 0 ? 'fl' : 'fr',
+      maxAngle: clearance,
+      t: 0,
+      dur: 0.78,
+      startX: p.x,
+      startZ: p.z,
+      doorX: v.x + cy * side * hw,
+      doorZ: v.z - sy * side * hw,
+    };
+    return true;
+  }
+
+  /** Cancels an active animated entry sequence and closes the door cleanly. */
+  cancelTransition() {
+    if (!this.transition) return false;
+    const tr = this.transition;
+    tr.vehicle?.setDoorTarget?.(tr.doorKey, 0);
+    this.transition = null;
+    this.game.player.enterT = 0;
+    return true;
+  }
+
+  /** Starts a smooth exit sequence, or exits immediately for emergencies (speed, flood, wreck, reducedMotion). */
+  beginExit(immediate = false) {
+    const g = this.game, p = g.player, v = p.inVehicle;
+    if (!v) return false;
+    const emergency = immediate || settings.get('reducedMotion') || v.typeId === 'motorcycle'
+      || Math.abs(v.speed) > 2.5 || v.wrecked || v.flooded || v.healthPct < 0.2;
+    if (emergency || this.transition?.kind === 'exit') {
+      this.cancelTransition();
+      return this.exit();
+    }
+    let side = 1;
+    let clearance = this.doorClearance(v, 1);
+    if (clearance < 0.28) {
+      const passClear = this.doorClearance(v, -1);
+      if (passClear > clearance) { side = -1; clearance = passClear; }
+    }
+    this.transition = {
+      kind: 'exit',
+      vehicle: v,
+      side,
+      doorKey: side > 0 ? 'fl' : 'fr',
+      maxAngle: Math.max(0.32, clearance),
+      t: 0,
+      dur: 0.52,
+    };
+    v.setDoorTarget?.(this.transition.doorKey, this.transition.maxAngle);
+    return true;
+  }
+
+  _updateTransition(dt) {
+    const tr = this.transition;
+    if (!tr) return;
+    const g = this.game, p = g.player, v = tr.vehicle;
+    if (!v || !v.active || v.wrecked || v.flooded || !p.alive) {
+      const wasExit = tr.kind === 'exit';
+      this.cancelTransition();
+      if (wasExit && p.inVehicle) this.exit();
+      return;
+    }
+    if (tr.kind === 'enter' && (g.input.isActionDown('forward') || g.input.isActionDown('back')
+      || g.input.isActionDown('left') || g.input.isActionDown('right'))) {
+      this.cancelTransition();
+      return;
+    }
+    tr.t += dt;
+    const f = clamp(tr.t / tr.dur, 0, 1);
+    if (tr.kind === 'enter') {
+      if (f < 0.42) {
+        const s = f / 0.42;
+        p.teleport(tr.startX + (tr.doorX - tr.startX) * s, tr.startZ + (tr.doorZ - tr.startZ) * s, v.yaw + tr.side * -Math.PI * 0.5);
+        p.enterT = 0.25;
+        if (f > 0.14) v.setDoorTarget?.(tr.doorKey, tr.maxAngle);
+      } else if (f < 0.85) {
+        const s = (f - 0.42) / 0.43;
+        p.teleport(tr.doorX + (v.x - tr.doorX) * s * 0.6, tr.doorZ + (v.z - tr.doorZ) * s * 0.6, v.yaw);
+        p.enterT = 0.25;
+      } else {
+        v.setDoorTarget?.(tr.doorKey, 0);
+      }
+      if (f >= 1) {
+        v.setDoorTarget?.(tr.doorKey, 0);
+        this.transition = null;
+        this.enter(v);
+      }
+    } else if (tr.kind === 'exit') {
+      if (f >= 0.72) {
+        v.setDoorTarget?.(tr.doorKey, 0);
+        this.transition = null;
+        this.exit();
+      }
+    }
+  }
+
   enter(v) {
     const g = this.game;
     const p = g.player;
     if (!v || v.role === 'ems' || p.inVehicle || !p.alive) return false;
+    this.transition = null;
     if (v.driver === 'npc' || v.driver === 'cop') {
       const wasCop = v.driver === 'cop';
       g.peds.ejectDriver(v, wasCop);
@@ -172,6 +316,7 @@ export class VehicleManager extends Emitter {
     g.cam.snap = true;
     g.audio.doorClose();
     g.audio.startEngine(v.typeId, v.type.engine);
+    this.cockpit.attach(v);
     g.events.emit('enterVehicle', v);
     g.mission?.onEnterVehicle?.(v);
     return true;
@@ -200,6 +345,10 @@ export class VehicleManager extends Emitter {
     const spd = Math.abs(v.speed);
     const spot = this._exitSpot(v);
     v.driver = null;
+    v.setDoorTarget?.('fl', 0);
+    v.setDoorTarget?.('fr', 0);
+    this.cockpit.detach();
+    if (g.cam?.mode === 'cockpit') g.cam.setMode('third');
     v.controls.throttle = v.controls.brake = v.controls.steer = 0;
     v.controls.handbrake = spd > 3;
     p.exitVehicle(spot.x, spot.z, v.yaw);
@@ -217,6 +366,9 @@ export class VehicleManager extends Emitter {
     const p = g.player;
     if (!p.inVehicle) return;
     const spot = this._exitSpot(v);
+    this.cancelTransition();
+    this.cockpit.detach();
+    if (g.cam?.mode === 'cockpit') g.cam.setMode('third');
     v.driver = null;
     p.exitVehicle(spot.x, spot.z, v.yaw);
     g.audio.stopEngine();
@@ -278,8 +430,30 @@ export class VehicleManager extends Emitter {
         this.hornOn = false;
         g.audio.hornStop();
       }
-      g.audio.updateEngine(clamp(sp / pv.type.maxSpeed, 0, 1.1), c.throttle, c.handbrake,
-        pv.gear, clamp(Math.abs(pv.latSpeed) / 6.5, 0, 1), g.layout.surfaceAt(pv.x, pv.z));
+      const surf = g.layout.surfaceAt(pv.x, pv.z);
+      const localWet = g.env.localWetnessAt ? g.env.localWetnessAt(pv.x, pv.z) : g.env.wetF;
+      const inCockpit = g.cam?.mode === 'cockpit';
+      const enclosed = pv.typeId !== 'motorcycle' && pv.typeId !== 'spider';
+      g.audio.updateEngine(
+        clamp(sp / pv.type.maxSpeed, 0, 1.1),
+        c.throttle,
+        c.handbrake,
+        pv.gear,
+        clamp(Math.abs(pv.latSpeed) / 6.5, 0, 1),
+        surf,
+        {
+          rpmNorm: pv.rpmNorm,
+          load: pv.engineLoad,
+          shifting: pv.shifting,
+          shiftCount: pv.shiftCount,
+          shiftDir: pv.drivetrain.lastShiftDir,
+          wetness: localWet,
+          rain: enclosed ? g.env.rainF : 0,
+          cockpit: inCockpit,
+          outOfFuel: pv.outOfFuel,
+          sheltered: g.env.isShelteredAt ? g.env.isShelteredAt(pv.x, pv.z) : false,
+        },
+      );
     } else if (pv) {
       pv.controls.throttle = 0; pv.controls.brake = 0;
       pv.controls.handbrake = true; pv.controls.steer = this.steerIn = 0;
@@ -289,6 +463,8 @@ export class VehicleManager extends Emitter {
 
   update(dt) {
     const g = this.game, p = g.player, pv = p.inVehicle;
+    this._updateTransition(dt);
+    this.cockpit.update(dt);
 
     const cam = g.camera.position;
     let nearestSiren = null, sirenD2 = 75 * 75;

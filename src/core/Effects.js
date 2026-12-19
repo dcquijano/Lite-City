@@ -4,6 +4,7 @@ import { settings } from './Settings.js';
 const MAX_SKIDS = 240;
 const MAX_DECALS = 80;
 const MAX_SHELLS = 48;
+const MAX_DEBRIS = 64;
 
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
@@ -91,7 +92,26 @@ export class WorldEffects {
     this.shellNext = 0;
     this._shellsActive = false;
 
-    // 4. Pooled brief muzzle flash light
+    // 4. Pooled collision debris (glass, plastic, bumper trim shards — 1 instanced draw call)
+    this.debrisGeo = new THREE.BoxGeometry(0.11, 0.035, 0.14);
+    this.debrisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.25 });
+    game.shadowRig?.registerMaterial(this.debrisMat);
+    this.debrisMesh = new THREE.InstancedMesh(this.debrisGeo, this.debrisMat, MAX_DEBRIS);
+    this.debrisMesh.frustumCulled = false;
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.debrisMesh.setMatrixAt(i, _zero);
+      this.debrisMesh.setColorAt(i, _c.setHex(0x8899aa));
+    }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    this.debrisMesh.instanceColor.needsUpdate = true;
+    scene.add(this.debrisMesh);
+    this.debris = Array.from({ length: MAX_DEBRIS }, () => ({
+      life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, groundY: 0.05, scale: 1,
+    }));
+    this.debrisNext = 0;
+    this._debrisActive = false;
+
+    // 5. Pooled brief muzzle flash light
     this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 12, 2);
     this.muzzleLight.visible = false;
     this.muzzleT = 0;
@@ -145,6 +165,34 @@ export class WorldEffects {
     this._shellsActive = true;
   }
 
+  /** Spawns short-lived glass/plastic/paint fragments on moderate-to-hard collisions. */
+  addDebris(x, y, z, count = 6, color = 0xc8d8e8, speed = 5.5) {
+    const low = settings.get('quality') === 'low';
+    const n = low ? Math.min(3, count) : Math.min(12, count);
+    const ground = this.game.layout.groundY(x, z) + 0.025;
+    for (let k = 0; k < n; k++) {
+      const i = this.debrisNext;
+      this.debrisNext = (this.debrisNext + 1) % MAX_DEBRIS;
+      const d = this.debris[i];
+      d.life = 2.6 + Math.random() * 1.4;
+      d.x = x + (Math.random() - 0.5) * 0.3;
+      d.y = y + Math.random() * 0.2;
+      d.z = z + (Math.random() - 0.5) * 0.3;
+      const ang = Math.random() * Math.PI * 2;
+      const sp = speed * (0.4 + Math.random() * 0.8);
+      d.vx = Math.cos(ang) * sp;
+      d.vy = 1.8 + Math.random() * 3.0;
+      d.vz = Math.sin(ang) * sp;
+      d.rx = Math.random() * 6; d.ry = Math.random() * 6; d.rz = Math.random() * 6;
+      d.wx = (Math.random() - 0.5) * 18; d.wy = (Math.random() - 0.5) * 18; d.wz = (Math.random() - 0.5) * 18;
+      d.groundY = ground;
+      d.scale = 0.6 + Math.random() * 0.9;
+      this.debrisMesh.setColorAt(i, _c.setHex(color));
+    }
+    this.debrisMesh.instanceColor.needsUpdate = true;
+    this._debrisActive = true;
+  }
+
   flashMuzzle(x, y, z) {
     if (!this.muzzleLight.visible) return;
     this.muzzleLight.position.set(x, y, z);
@@ -170,49 +218,88 @@ export class WorldEffects {
       }
     }
 
-    if (!this._shellsActive) return;
-    let any = false;
-    for (let i = 0; i < MAX_SHELLS; i++) {
-      const sh = this.shells[i];
-      if (sh.life <= 0) continue;
-      sh.life -= dt;
-      if (sh.life <= 0) {
-        this.shellMesh.setMatrixAt(i, _zero);
-        continue;
+    if (this._shellsActive) {
+      let any = false;
+      for (let i = 0; i < MAX_SHELLS; i++) {
+        const sh = this.shells[i];
+        if (sh.life <= 0) continue;
+        sh.life -= dt;
+        if (sh.life <= 0) {
+          this.shellMesh.setMatrixAt(i, _zero);
+          continue;
+        }
+        any = true;
+        sh.vy -= 14 * dt;
+        sh.x += sh.vx * dt;
+        sh.y += sh.vy * dt;
+        sh.z += sh.vz * dt;
+        if (sh.y < sh.groundY) {
+          sh.y = sh.groundY;
+          sh.vy = -sh.vy * 0.35;
+          sh.vx *= 0.62;
+          sh.vz *= 0.62;
+          sh.wx *= 0.5; sh.wy *= 0.5; sh.wz *= 0.5;
+        }
+        sh.rx += sh.wx * dt; sh.ry += sh.wy * dt; sh.rz += sh.wz * dt;
+        _p.set(sh.x, sh.y, sh.z);
+        _q.setFromEuler(_e.set(sh.rx, sh.ry, sh.rz));
+        _s.set(1, 1, 1);
+        _m.compose(_p, _q, _s);
+        this.shellMesh.setMatrixAt(i, _m);
       }
-      any = true;
-      sh.vy -= 14 * dt;
-      sh.x += sh.vx * dt;
-      sh.y += sh.vy * dt;
-      sh.z += sh.vz * dt;
-      if (sh.y < sh.groundY) {
-        sh.y = sh.groundY;
-        sh.vy = -sh.vy * 0.35;
-        sh.vx *= 0.62;
-        sh.vz *= 0.62;
-        sh.wx *= 0.5; sh.wy *= 0.5; sh.wz *= 0.5;
-      }
-      sh.rx += sh.wx * dt; sh.ry += sh.wy * dt; sh.rz += sh.wz * dt;
-      _p.set(sh.x, sh.y, sh.z);
-      _q.setFromEuler(_e.set(sh.rx, sh.ry, sh.rz));
-      _s.set(1, 1, 1);
-      _m.compose(_p, _q, _s);
-      this.shellMesh.setMatrixAt(i, _m);
+      this.shellMesh.instanceMatrix.needsUpdate = true;
+      this._shellsActive = any;
     }
-    this.shellMesh.instanceMatrix.needsUpdate = true;
-    this._shellsActive = any;
+
+    if (this._debrisActive) {
+      let anyD = false;
+      for (let i = 0; i < MAX_DEBRIS; i++) {
+        const d = this.debris[i];
+        if (d.life <= 0) continue;
+        d.life -= dt;
+        if (d.life <= 0) {
+          this.debrisMesh.setMatrixAt(i, _zero);
+          continue;
+        }
+        anyD = true;
+        d.vy -= 16 * dt;
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.z += d.vz * dt;
+        if (d.y < d.groundY) {
+          d.y = d.groundY;
+          d.vy = -d.vy * 0.28;
+          d.vx *= 0.58;
+          d.vz *= 0.58;
+          d.wx *= 0.45; d.wy *= 0.45; d.wz *= 0.45;
+        }
+        d.rx += d.wx * dt; d.ry += d.wy * dt; d.rz += d.wz * dt;
+        _p.set(d.x, d.y, d.z);
+        _q.setFromEuler(_e.set(d.rx, d.ry, d.rz));
+        const sc = d.scale * (d.life < 0.4 ? d.life / 0.4 : 1);
+        _s.set(sc, sc, sc);
+        _m.compose(_p, _q, _s);
+        this.debrisMesh.setMatrixAt(i, _m);
+      }
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+      this._debrisActive = anyD;
+    }
   }
 
   dispose() {
     this.skidMesh.removeFromParent();
     this.decalMesh.removeFromParent();
     this.shellMesh.removeFromParent();
+    this.debrisMesh.removeFromParent();
     this.muzzleLight.removeFromParent();
     this.skidMat.dispose();
     this.decalMat.dispose();
     this.decalTex.dispose();
     this.shellGeo.dispose();
+    this.debrisGeo.dispose();
     this.game.shadowRig?.unregisterMaterial(this.shellMat);
+    this.game.shadowRig?.unregisterMaterial(this.debrisMat);
     this.shellMat.dispose();
+    this.debrisMat.dispose();
   }
 }

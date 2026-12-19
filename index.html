@@ -64,12 +64,18 @@
           <circle cx="100" cy="100" r="96" class="g-bg"/>
           <path d="M34.95 165.05 A92 92 0 1 1 165.05 165.05" class="g-track"/>
           <path id="gauge-arc" d="M34.95 165.05 A92 92 0 1 1 165.05 165.05" pathLength="100" stroke-dasharray="0 100" class="g-arc"/>
+          <path d="M46.26 153.74 A76 76 0 1 1 153.74 153.74" class="g-rpm-track"/>
+          <path id="rpm-arc" d="M46.26 153.74 A76 76 0 1 1 153.74 153.74" pathLength="100" stroke-dasharray="0 100" class="g-rpm-arc"/>
           <g id="gauge-ticks"></g>
         </svg>
-        <div id="speedo-read"><div id="speed-val">0</div><div id="speed-unit">km/h</div></div>
+        <div id="speedo-read"><div id="speed-val">0</div><div id="speed-unit">km/h</div><div id="speed-rpm">800 RPM</div></div>
         <div id="speed-gear" aria-label="Gear">N</div>
         <div id="speed-veh">Sedan</div>
         <div class="speed-dmg-row"><span id="speed-dmg-icon"></span><div class="bar veh" role="meter" aria-label="Vehicle condition" aria-valuemin="0" aria-valuemax="100"><i id="bar-veh"></i></div><span id="speed-dmg-value">100%</span></div>
+        <div class="speed-aux-row">
+          <div class="aux-meter"><span class="aux-lbl">F</span><div class="bar fuel" role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><i id="bar-fuel"></i></div><span id="fuel-val">100%</span></div>
+          <div class="aux-meter"><span class="aux-lbl">°C</span><div class="bar temp" role="meter" aria-label="Engine temperature" aria-valuemin="0" aria-valuemax="100"><i id="bar-temp"></i></div><span id="temp-val">82°</span></div>
+        </div>
         <div id="speed-radio"></div>
       </div>
 
@@ -79,6 +85,7 @@
       <div id="hud-banner" class="hidden"><h1 id="banner-title"></h1><p id="banner-sub"></p></div>
       <div id="hud-arrest" class="hidden"><div><i id="arrest-fill"></i></div><span>BEING ARRESTED</span></div>
       <div id="hud-fps" class="hidden">60 FPS</div>
+      <div id="hud-dev" class="hidden" aria-label="Performance overlay"></div>
       <div id="hud-lock" class="hidden">Click to capture the mouse</div>
       <div id="hud-pickup-hint" class="hidden"></div>
     </div>
@@ -240,6 +247,7 @@
           <div class="row"><label>FPS limit</label>
             <select data-setting="fpsLimit" data-num="1"><option value="0">Display refresh rate</option><option value="30">30 FPS</option><option value="45">45 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select></div>
           <div class="row"><label>Show FPS counter</label><input type="checkbox" data-setting="showFps" /></div>
+          <div class="row"><label>Developer performance overlay</label><input type="checkbox" data-setting="devOverlay" /></div>
         </div>
         <div class="tab-body hidden" id="tab-audio">
           <div class="row"><label>Master volume <output data-out="master"></output></label><input type="range" min="0" max="1" step="0.05" data-setting="master" /></div>
@@ -253,6 +261,9 @@
           <div class="row"><label>Vertical field of view <output data-out="fov"></output></label><input type="range" min="48" max="86" step="1" data-setting="fov" /></div>
           <div class="row"><label>UI scale <output data-out="uiScale"></output></label><input type="range" min="0.8" max="1.2" step="0.05" data-setting="uiScale" /></div>
           <div class="row"><label>Subtitle size <output data-out="subtitleSize"></output></label><input type="range" min="12" max="28" step="1" data-setting="subtitleSize" /></div>
+          <div class="row"><label>Vehicle handling</label>
+            <select data-setting="handlingMode"><option value="realistic">Realistic drivetrain</option><option value="arcade">Arcade</option></select></div>
+          <div class="row"><label>Reduced camera motion</label><input type="checkbox" data-setting="reducedMotion" /></div>
           <div class="row"><label>Colorblind-friendly palette</label><input type="checkbox" data-setting="colorblind" /></div>
         </div>
         <div class="tab-body hidden" id="tab-desktop">

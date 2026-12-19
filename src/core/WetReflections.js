@@ -35,16 +35,19 @@ export class WetReflections {
     }
     const u = assets.uniforms;
     u.uMirrorMix.value = smoothstep(0.06, 0.45, env.wetF);
+    const mobile = !!this.game.input?.touch;
+    const interval = mobile ? 1 / 10 : CAPTURE_INTERVAL;
+    const maxEdge = mobile ? 320 : 512;
     const aspect = camera.aspect;
-    const width = Math.round(512 * Math.min(1, aspect));
-    const height = Math.round(512 / Math.max(1, aspect));
+    const width = Math.round(maxEdge * Math.min(1, aspect));
+    const height = Math.round(maxEdge / Math.max(1, aspect));
     if (!this.target) {
       this.target = new THREE.WebGLRenderTarget(width, height, {
         type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType,
       });
     } else if (this.target.width !== width || this.target.height !== height) {
       this.target.setSize(width, height);
-    } else if (time >= this.last && time - this.last < CAPTURE_INTERVAL) return;
+    } else if (time >= this.last && time - this.last < interval) return;
 
     const mirror = this.camera;
     camera.getWorldDirection(this.focus);

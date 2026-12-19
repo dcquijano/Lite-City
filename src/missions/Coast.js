@@ -74,3 +74,18 @@ export function coastJobs() {
   ];
   return jobs.map(job => ({ type: 'coast', needsVehicle: true, travel: true, ...job }));
 }
+
+/** Optional side-story rescue mission (Last Ferry) kept separate from the 16-mission campaign order. */
+export function lastFerryMission() {
+  return {
+    id: 'lastferry', name: 'Last Ferry', type: 'coast', icon: '⚓', difficulty: 4, reward: 3200, limit: 210,
+    effect: 'celebrate', needsVehicle: false, travel: false, bonus: true,
+    brief: 'A coastal squall stranded commuters at Bayside Marina. Drive the Coastliner bus or take a boat to Harbor West Shelter.',
+    start: { x: 105, z: 214.4, yaw: east },
+    stages: [
+      [park(105, 214.4, 'Pick up stranded passengers at Marina Pier'), park(-35, 214.4, 'Check Bayside Pier shelter')],
+      park(-175, 214.4, 'Deliver passengers safely to Harbor West Shelter'),
+      walk(-175, 222, 'Confirm everyone is inside the storm shelter'),
+    ],
+  };
+}

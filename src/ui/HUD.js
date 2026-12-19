@@ -29,9 +29,10 @@ export class HUD {
       hp: $('bar-hp'), hpT: $('bar-hp-t'), armor: $('bar-armor'), stamina: $('bar-stamina'),
       obj: $('hud-objective'), objTitle: $('obj-title'), objLines: $('obj-lines'), objTimer: $('obj-timer'), objDistance: $('obj-dist'),
       wIcon: $('weapon-icon'), wName: $('weapon-name'), wAmmo: $('weapon-ammo'), reload: $('weapon-reload'),
-      speedo: $('hud-speedo'), speed: $('speed-val'), speedVeh: $('speed-veh'), vehBar: $('bar-veh'), gear: $('speed-gear'), condition: $('speed-dmg-value'), radio: $('speed-radio'),
+      speedo: $('hud-speedo'), speed: $('speed-val'), speedRpm: $('speed-rpm'), speedVeh: $('speed-veh'), vehBar: $('bar-veh'), gear: $('speed-gear'), condition: $('speed-dmg-value'), radio: $('speed-radio'),
+      fuelBar: $('bar-fuel'), fuelVal: $('fuel-val'), tempBar: $('bar-temp'), tempVal: $('temp-val'),
       prompt: $('hud-prompt'), toasts: $('hud-toasts'), banner: $('hud-banner'), bannerT: $('banner-title'), bannerS: $('banner-sub'),
-      arrest: $('hud-arrest'), arrestFill: $('arrest-fill'), fps: $('hud-fps'), lock: $('hud-lock'), damage: $('hud-damage'),
+      arrest: $('hud-arrest'), arrestFill: $('arrest-fill'), fps: $('hud-fps'), dev: $('hud-dev'), lock: $('hud-lock'), damage: $('hud-damage'),
       lowHealth: $('hud-lowhp'), dirDamage: $('hud-dir-dmg'), subtitle: $('hud-subtitle'),
       cross: $('crosshair'), hit: $('hitmarker'), wp: $('hud-waypoint'), hint: $('hud-pickup-hint'),
     };
@@ -59,8 +60,9 @@ export class HUD {
     this._cashShown = 0;
     this._gaugeMax = 0;
     this._mapElapsed = 0;
-    this._gaugeEl = { ticks: $('gauge-ticks'), arc: $('gauge-arc') };
+    this._gaugeEl = { ticks: $('gauge-ticks'), arc: $('gauge-arc'), rpmArc: $('rpm-arc') };
     this._needle = 0;
+    this._rpmNeedle = 0;
   }
 
   /** (Re)build gauge tick marks for a vehicle's speed range. */
@@ -318,7 +320,7 @@ export class HUD {
       e.weather.title = weather === 'sun' ? 'Clear' : weather === 'moon' ? 'Clear night' : weather === 'cloud' ? 'Overcast' : weather;
     }
 
-    // speedometer
+    // speedometer + tachometer + fuel & engine temp
     const v = p.inVehicle;
     if (v) {
       e.speedo.classList.remove('hidden');
@@ -328,18 +330,53 @@ export class HUD {
       const percent = (this._needle / maxKmh) * 100;
       this._gaugeEl.arc.setAttribute('stroke-dasharray', `${percent.toFixed(1)} 100`);
       this._gaugeEl.arc.classList.toggle('red', percent >= 85);
+
+      const rpmTarget = clamp((v.rpmNorm ?? 0) * 100, 0, 100);
+      this._rpmNeedle += (rpmTarget - this._rpmNeedle) * Math.min(1, dt * 16);
+      if (this._gaugeEl.rpmArc) {
+        this._gaugeEl.rpmArc.setAttribute('stroke-dasharray', `${this._rpmNeedle.toFixed(1)} 100`);
+        this._gaugeEl.rpmArc.classList.toggle('red', this._rpmNeedle >= 85);
+      }
+      const rpmRounded = Math.round((v.rpm || 800) / 50) * 50;
+      if (e.speedRpm && rpmRounded !== this._rpmShown) {
+        this._rpmShown = rpmRounded;
+        e.speedRpm.textContent = `${rpmRounded} RPM`;
+        e.speedRpm.classList.toggle('red', this._rpmNeedle >= 85);
+      }
+
       const speed = Math.round(v.speedKmh);
       if (speed !== this._speed) { this._speed = speed; e.speed.textContent = speed; }
-      const gear = speed === 0 ? 'N' : String(v.gear);
+      const gear = speed === 0 && !v.controls.throttle && v.gear !== 'R' ? 'N' : String(v.gear);
       if (gear !== this._gear) { this._gear = gear; e.gear.textContent = gear; }
       if (v.type !== this._vehicleType) { this._vehicleType = v.type; e.speedVeh.textContent = v.type.name; }
       meter(e.vehBar, v.healthPct * 100);
       if (e.vehBar.style.width !== this._condition) { this._condition = e.vehBar.style.width; e.condition.textContent = this._condition; }
       e.vehBar.parentElement.classList.toggle('low', v.healthPct < 0.3);
       e.vehBar.parentElement.parentElement.classList.toggle('low', v.healthPct < 0.3);
+
+      if (e.fuelBar && e.fuelVal) {
+        const fuelPct = Math.round((v.fuelPct ?? 1) * 100);
+        meter(e.fuelBar, fuelPct);
+        e.fuelBar.parentElement.classList.toggle('low', fuelPct <= 15);
+        if (fuelPct !== this._fuelShown) {
+          this._fuelShown = fuelPct;
+          e.fuelVal.textContent = `${fuelPct}%`;
+        }
+      }
+      if (e.tempBar && e.tempVal) {
+        const tempC = Math.round(v.engineTemp ?? 85);
+        const tempBarPct = clamp(((tempC - 40) / 85) * 100, 0, 100);
+        meter(e.tempBar, tempBarPct);
+        e.tempBar.parentElement.classList.toggle('hot', tempC >= 108 || !!v.overheating);
+        if (tempC !== this._tempShown) {
+          this._tempShown = tempC;
+          e.tempVal.textContent = `${tempC}°`;
+        }
+      }
+
       const station = g.audio.radioOn ? g.radioName : '';
       if (station !== this._station) { this._station = station; e.radio.textContent = station ? `♪ ${station}` : ''; }
-    } else { this._needle = 0; e.speedo.classList.add('hidden'); }
+    } else { this._needle = 0; this._rpmNeedle = 0; e.speedo.classList.add('hidden'); }
 
     // crosshair
     const w = g.combat.currentWeapon;
@@ -364,9 +401,30 @@ export class HUD {
       e.dirDamage.style.opacity = clamp(this._damageDirectionTime * 2.5, 0, 1);
     }
 
-    // fps
+    // fps & developer performance overlay
     e.fps.classList.toggle('hidden', !settings.get('showFps'));
     if (settings.get('showFps')) e.fps.textContent = `${Math.round(fps)} FPS · ${g.frameMsEMA.toFixed(1)} ms · ${Math.round(g.dynRes * 100)}%`;
+
+    if (e.dev) {
+      const showDev = !!settings.get('devOverlay');
+      e.dev.classList.toggle('hidden', !showDev);
+      if (showDev) {
+        const info = g.renderer?.info;
+        const calls = info?.render?.calls ?? 0;
+        const tris = info?.render?.triangles ?? 0;
+        const tex = info?.memory?.textures ?? 0;
+        const geos = info?.memory?.geometries ?? 0;
+        let vehActive = 0, pedActive = 0, fxActive = 0;
+        for (const vv of g.vehicles.list) if (vv.active) vehActive++;
+        for (const pp of g.peds.pool) if (pp.active) pedActive++;
+        if (g.fx?.life) for (let i = 0; i < g.fx.life.length; i++) if (g.fx.life[i] > 0) fxActive++;
+        const maxMs = g.slowestFrameMs ? g.slowestFrameMs.toFixed(1) : g.frameMsEMA.toFixed(1);
+        e.dev.textContent =
+          `FPS ${Math.round(fps)} (${g.frameMsEMA.toFixed(1)} ms · max ${maxMs} ms) · ${settings.get('quality').toUpperCase()}\n` +
+          `Calls ${calls} · Tris ${(tris / 1000).toFixed(1)}k · Tex ${tex} · Geo ${geos}\n` +
+          `Veh ${vehActive} · Ped ${pedActive} · FX ${fxActive} · Res ${Math.round(g.dynRes * 100)}%`;
+      }
+    }
 
     // banner / hint timers
     if (this._bannerT > 0) {

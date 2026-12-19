@@ -57,6 +57,14 @@ export class Player {
     this.hitT = 0;
     this.hitSeq = 0;
     this.enterT = 0;
+    this.walkStartT = 0;
+    this.turnT = 0;
+    this.stopT = 0;
+    this.curbT = 0;
+    this.stumbleT = 0;
+    this._wasMoving = false;
+    this._wasSprinting = false;
+    this._prevSidewalkY = 0;
     this.movement = { x: 0, y: 0, z: 0 };
     this.animationState = { lod: 0 };
   }
@@ -135,6 +143,7 @@ export class Player {
     this.health -= a;
     this.hitT = 0.24;
     this.hitSeq++;
+    if (amount >= 14 || source === 'vehicle' || source === 'explosion') this.stumbleT = 0.46;
     g.hud?.flashDamage(Math.min(1, amount / 25), sourceX, sourceZ);
     g.audio.hurt();
     if (this.health <= 0) {
@@ -273,6 +282,11 @@ export class Player {
     if (this.landT > 0) this.landT = Math.max(0, this.landT - dt);
     if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
     if (this.enterT > 0) this.enterT = Math.max(0, this.enterT - dt);
+    if (this.walkStartT > 0) this.walkStartT = Math.max(0, this.walkStartT - dt);
+    if (this.turnT > 0) this.turnT = Math.max(0, this.turnT - dt);
+    if (this.stopT > 0) this.stopT = Math.max(0, this.stopT - dt);
+    if (this.curbT > 0) this.curbT = Math.max(0, this.curbT - dt);
+    if (this.stumbleT > 0) this.stumbleT = Math.max(0, this.stumbleT - dt);
     if (this.grounded && this.vy < 0) this.vy = 0;
     if (mv.y > desired.y + 0.0001 && this.vy > 0 && mv.y < desired.y * 0.5) this.vy = 0; // head bump
     desired.x = nx;
@@ -283,15 +297,27 @@ export class Player {
     this.x = nx; this.z = nz; this.y = ny - (CENTER_Y + 0.05);
     this.speedNow = Math.hypot(mv.x, mv.z) / Math.max(dt, 0.0001);
 
-    // facing
+    // facing & momentum transitions (walk start, sharp turns, sprint stop, curb climb)
     const ranged = g.combat.currentWeapon.type === 'ranged';
     const alignAim = !swimming && (this.anim.attack >= 0 || this.aiming || ctl?.fire || (ranged && !hasMove));
     if (alignAim) this.yaw = dampAngle(this.yaw, camYaw, (this.aiming || ctl?.fire) ? 18 : 10, dt);
-    else if (dl > 0 && this.speedNow > 0.4) this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 12, dt);
+    else if (dl > 0 && this.speedNow > 0.4) {
+      const targetYaw = Math.atan2(dx, dz);
+      if (this.grounded && !this.crouch && this.speedNow > 2.8 && Math.abs(angleDiff(this.yaw, targetYaw)) > 1.75) {
+        this.turnT = 0.3;
+      }
+      this.yaw = dampAngle(this.yaw, targetYaw, 12, dt);
+    }
 
-    // footsteps by surface + subtle dust/water feedback
+    const movingNow = this.grounded && !swimming && this.speedNow > 0.45;
+    if (movingNow && !this._wasMoving && !this.crouch && !this.sprinting) this.walkStartT = 0.26;
+    if (this._wasSprinting && !hasMove && this.grounded && !swimming && this.speedNow > 1.8) this.stopT = 0.34;
+    this._wasMoving = movingNow;
+    this._wasSprinting = this.sprinting && this.speedNow > 5.5;
+
+    // footsteps by surface synced with stride cadence + subtle dust/water feedback
     this.stepAcc += this.speedNow * dt;
-    const stride = swimming ? 1.25 : this.sprinting ? 3.2 : this.crouch ? 1.4 : 2.3;
+    const stride = swimming ? 1.25 : this.sprinting ? 2.55 : this.crouch ? 1.35 : 1.78;
     if (this.stepAcc > stride && (this.grounded || (swimming && this.diveDepth < .55))) {
       this.stepAcc = 0;
       g.audio.footstep(this.sprinting ? 1 : 0.6, surf);
@@ -304,7 +330,17 @@ export class Player {
 
     // visual (align smoothly with real sidewalk curb height, boardwalk, piers, and lots)
     const onSide = Math.max(0, g.layout.groundY(this.x, this.z));
+    if (this.grounded && !swimming && onSide - this._prevSidewalkY > 0.075 && this.speedNow > 0.6) {
+      this.curbT = 0.28;
+    }
+    this._prevSidewalkY = onSide;
     this.sidewalkY = damp(this.sidewalkY, onSide, 20, dt);
+    // Compute local ground slope ahead vs behind feet for ankle alignment
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const frontG = g.layout.groundY(this.x + sy * 0.35, this.z + cy * 0.35);
+    const backG = g.layout.groundY(this.x - sy * 0.35, this.z - cy * 0.35);
+    const footSlope = this.grounded && !swimming ? Math.atan2(frontG - backG, 0.7) : 0;
+
     m.group.position.set(this.x, this.y + this.sidewalkY, this.z);
     m.group.rotation.y = this.yaw;
     const state = this.animationState;
@@ -329,6 +365,12 @@ export class Player {
     state.hitT = this.hitT;
     state.hitSeq = this.hitSeq;
     state.entering = this.enterT > 0;
+    state.walkStartT = this.walkStartT;
+    state.turnT = this.turnT;
+    state.stopT = this.stopT;
+    state.curbT = this.curbT;
+    state.stumbleT = this.stumbleT;
+    state.footSlope = footSlope;
     state.lookYaw = angleDiff(this.yaw, camYaw);
     state.lookPitch = clamp(g.cam.pitch * 0.65, -0.35, 0.35);
     m.update(dt, state);

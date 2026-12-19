@@ -37,6 +37,7 @@ const PAD = [
   { mode: 'veh', label: 'EXIT', action: 'vehicle', size: 56, r: 18, b: 126, hint: true },
   { mode: 'veh', label: 'USE', action: 'interact', size: 56, r: 88, b: 112, hint: true },
   { mode: 'veh', label: 'HORN', action: 'horn', size: 48, r: 156, b: 108, small: true },
+  { mode: 'veh', label: 'CAM', action: 'camera', size: 48, r: 214, b: 108, small: true },
   { mode: 'veh', label: 'RADIO', action: 'radio', size: 48, r: 18, b: 194, small: true },
   { mode: 'veh', label: 'FIRE', action: 'attack', size: 62, r: 80, b: 178, cls: 'primary cannon' },
 ];

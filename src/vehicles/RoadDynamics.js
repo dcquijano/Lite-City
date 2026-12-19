@@ -1,4 +1,5 @@
 import { clamp, damp, lerp } from '../utils/math.js';
+import { stepDrivetrain } from './Drivetrain.js';
 
 // Use retained surface moisture, including the minutes after a shower.
 // Entries are [dry traction, wet traction, rolling resistance].
@@ -16,11 +17,31 @@ export function traction(surface, wetness) {
   return lerp(dry, wet, clamp(wetness, 0, 1));
 }
 
-/** One fixed step in vehicle-local space. Rapier resolves world contacts separately. */
-export function integrateDrive(out, type, controls, forward, lateral, yawRate, surface, wetness, health, dt, flat = 0, pull = 0) {
+/**
+ * One fixed step in vehicle-local space. Rapier resolves world contacts separately.
+ * Optional `drivetrain` enables real RPM, torque curves, gear ratios, shift delay,
+ * engine braking, uphill grade load, fuel consumption and engine temperature.
+ */
+export function integrateDrive(
+  out,
+  type,
+  controls,
+  forward,
+  lateral,
+  yawRate,
+  surface,
+  wetness,
+  health,
+  dt,
+  flat = 0,
+  pull = 0,
+  drivetrain = null,
+  options = null,
+) {
   // Each shredded tire costs speed, traction and acceleration, and the car drags toward its bad side.
   const flatF = clamp(flat, 0, 4) / 4;
-  const grip = traction(surface, wetness) * (1 - 0.3 * flatF);
+  const wheelGripMult = options?.wheelGrip ?? 1;
+  const grip = traction(surface, wetness) * (1 - 0.3 * flatF) * clamp(wheelGripMult, 0.45, 1.15);
   const resistance = (SURFACES[surface] || SURFACES.asphalt)[2];
   const { throttle, brake } = controls;
   const handbrake = controls.handbrake;
@@ -32,16 +53,35 @@ export function integrateDrive(out, type, controls, forward, lateral, yawRate, s
   const stopping = (brake && forward > 0) || (throttle && forward < 0);
   const brakeForce = stopping ? type.brake * (forward > 0 ? brake : throttle) : 0;
   const demand = handbrake ? 1 : brakeForce / type.brake;
+
+  const grade = options?.grade ?? 0;
+  const realistic = drivetrain && options?.handlingMode !== 'arcade';
+  const dtRes = drivetrain
+    ? stepDrivetrain(drivetrain, type, controls, forward, grip, health, dt, grade, !!options?.infiniteFuel)
+    : null;
+
   let next = forward;
   if (stopping || handbrake) {
     next -= Math.sign(next) * Math.min(speed, Math.max(brakeForce, handbrake ? type.brake * 0.82 : 0) * grip * dt);
   } else if (throttle > 0 && speed < max) {
-    next += type.accel * throttle * Math.min(1.15 - speed / max * 0.95, 1.15 * grip) * dt;
+    if (realistic) {
+      const speedHeadroom = clamp(1.12 - (speed / max) * 0.9, 0.08, 1.15);
+      next += (dtRes.driveAccel * speedHeadroom + dtRes.gradeAccel * 0.55) * dt;
+      if (next < 0 && forward >= 0) next = 0;
+    } else {
+      next += type.accel * throttle * Math.min(1.15 - speed / max * 0.95, 1.15 * grip) * dt;
+    }
   } else if (brake > 0 && !throttle) {
-    next -= type.accel * 0.65 * brake * grip * Math.max(0, 1 - speed / type.reverse) * dt;
+    const revFactor = realistic && drivetrain.outOfFuel ? 0.25 : 1;
+    next -= type.accel * 0.65 * brake * grip * revFactor * Math.max(0, 1 - speed / type.reverse) * dt;
   } else if (!throttle) {
-    const drag = 1.45 * resistance + speed * 0.055;
-    next -= Math.sign(next) * Math.min(speed, drag * dt);
+    const aeroRolling = 1.45 * resistance + speed * 0.055;
+    const engBrake = realistic ? dtRes.engineBrake * 0.65 : 0;
+    const totalDrag = aeroRolling + engBrake;
+    next -= Math.sign(next) * Math.min(speed, totalDrag * dt);
+    if (realistic && Math.abs(dtRes.gradeAccel) > 0.05 && speed > 0.2) {
+      next += dtRes.gradeAccel * 0.4 * dt;
+    }
   }
   if (next > max) next = damp(next, max, 1.4, dt);
 
@@ -62,5 +102,12 @@ export function integrateDrive(out, type, controls, forward, lateral, yawRate, s
   out.lateral = lateral * Math.exp(-lateralRate * grip * dt);
   out.yawRate = damp(yawRate, yaw * (handbrake && speed > 6 ? 1.55 : 1), handbrake ? 8.5 : 12.5, dt);
   out.braking = !!(stopping || handbrake);
+  if (drivetrain) {
+    out.rpm = drivetrain.rpm;
+    out.rpmNorm = drivetrain.rpmNorm;
+    out.gear = drivetrain.gear;
+    out.load = drivetrain.load;
+    out.shifting = drivetrain.shifting;
+  }
   return out;
 }

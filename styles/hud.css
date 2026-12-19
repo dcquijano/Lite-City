@@ -225,9 +225,9 @@
 #weapon-reload { height: 3px; margin-top: 5px; background: rgba(255, 255, 255, 0.14); border-radius: 99px; overflow: hidden; }
 #weapon-reload i { display: block; height: 100%; width: 0; background: var(--accent); }
 
-/* Bottom-Right (above weapon): Arc Speedometer + Gear + Integrity */
+/* Bottom-Right (above weapon): Arc Speedometer + Tachometer + Gear + Integrity + Fuel/Temp */
 #hud-speedo {
-  right: var(--safe-x); bottom: calc(var(--safe-y) + 113px * var(--hud-scale)); width: 206px; height: 218px;
+  right: var(--safe-x); bottom: calc(var(--safe-y) + 116px * var(--hud-scale)); width: 206px; height: 242px;
   text-align: center; transform: scale(var(--hud-scale)); transform-origin: right bottom;
 }
 #gauge { position: absolute; left: 8px; top: 0; width: 190px; height: 190px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65)); }
@@ -235,15 +235,20 @@
 #gauge .g-track { fill: none; stroke: rgba(255, 255, 255, 0.12); stroke-width: 8; stroke-linecap: round; }
 #gauge .g-arc { fill: none; stroke: var(--accent); stroke-width: 8; stroke-linecap: round; transition: stroke 180ms var(--ease); }
 #gauge .g-arc.red { stroke: var(--danger); }
+#gauge .g-rpm-track { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 4; stroke-linecap: round; }
+#gauge .g-rpm-arc { fill: none; stroke: #4fd1ff; stroke-width: 4; stroke-linecap: round; transition: stroke 120ms var(--ease); }
+#gauge .g-rpm-arc.red { stroke: var(--danger); }
 #gauge .g-tick { stroke: rgba(255, 255, 255, 0.35); stroke-width: 1.2; }
 #gauge .g-tick.major { stroke: #f1f4f9; stroke-width: 2; }
 #gauge .g-tick.red { stroke: var(--danger); }
 #gauge .g-num { fill: #c6cedb; font: 700 10px var(--font); text-anchor: middle; text-shadow: none; }
-#speedo-read { position: absolute; left: 0; width: 206px; top: 64px; }
-#speed-val { font-size: 46px; font-weight: 700; line-height: 0.95; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
-#speed-unit { font-size: 11px; font-weight: 700; letter-spacing: 3px; color: var(--accent); text-transform: uppercase; margin-top: 2px; }
+#speedo-read { position: absolute; left: 0; width: 206px; top: 58px; }
+#speed-val { font-size: 44px; font-weight: 700; line-height: 0.95; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+#speed-unit { font-size: 10px; font-weight: 700; letter-spacing: 3px; color: var(--accent); text-transform: uppercase; margin-top: 2px; }
+#speed-rpm { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #8ad8ff; font-variant-numeric: tabular-nums; margin-top: 2px; }
+#speed-rpm.red { color: var(--danger); }
 #speed-gear {
-  position: absolute; left: 50%; top: 134px; transform: translateX(-50%);
+  position: absolute; left: 50%; top: 136px; transform: translateX(-50%);
   min-width: 30px; height: 22px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center;
   background: var(--accent); color: var(--accent-ink); border-radius: 3px;
   font: 700 14px/1 var(--font); letter-spacing: 1px; text-shadow: none;
@@ -258,6 +263,17 @@
 .speed-dmg-row svg { width: 13px; height: 13px; color: var(--good); flex: none; }
 .speed-dmg-row span { display: inline-flex; align-items: center; line-height: 1; color: var(--text-soft); }
 #speed-dmg-value { min-width: 3ch; font-variant-numeric: tabular-nums; }
+.speed-aux-row {
+  position: absolute; top: 202px; left: 16px; width: 174px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+}
+.aux-meter { display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 700; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.aux-lbl { opacity: 0.8; min-width: 12px; text-align: left; }
+.bar.fuel { height: 4px; }
+.bar.fuel i { background: linear-gradient(90deg, #d88f1e, #ffd166); }
+.bar.fuel.low i { background: linear-gradient(90deg, #a82230, var(--danger)); }
+.bar.temp { height: 4px; }
+.bar.temp i { background: linear-gradient(90deg, #3ea6ff, #6fe39c); }
+.bar.temp.hot i { background: linear-gradient(90deg, #e07a24, var(--danger)); }
 .speed-dmg-row.low svg { color: var(--danger); animation: hpbarpulse 0.8s infinite; }
 #speed-radio {
   position: absolute; top: 200px; left: 0; width: 206px; font-size: 12px; font-weight: 600;
@@ -334,6 +350,13 @@
   top: 8px; left: 50%; transform: translateX(-50%);
   font: 700 12px/1.2 monospace; background: rgba(8, 10, 15, 0.76);
   border: 1px solid var(--line); padding: 3px 10px; border-radius: 3px; color: var(--good);
+}
+#hud-dev {
+  top: 34px; left: 50%; transform: translateX(-50%);
+  font: 600 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cfe3f7; background: rgba(8, 10, 15, 0.85);
+  border: 1px solid var(--line); padding: 6px 12px; border-radius: 4px;
+  white-space: pre; text-align: left; pointer-events: none;
 }
 #hud-lock {
   top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 10px 22px;

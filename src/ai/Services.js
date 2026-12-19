@@ -10,14 +10,26 @@ export class Services {
     this.g=game;
     this.stream=new THREE.Mesh(new THREE.BoxGeometry(.13,.13,1),
       new THREE.MeshBasicMaterial({color:0x99e7ff,transparent:true,opacity:.72}));
+    this.winchLine=new THREE.Mesh(new THREE.BoxGeometry(.05,.05,1),
+      new THREE.MeshBasicMaterial({color:0x363d46}));
+    this.crew=null;
     this.cooldown=0;
   }
   spray(v,p){
     const m=this.stream;
     if(!m.parent)this.g.scene.add(m);
-    m.position.set((v.x+p.x)/2,1.65,(v.z+p.z)/2);
-    m.lookAt(p.x,1,p.z);
-    m.scale.z=Math.hypot(1.3,distance(v,p));
+    const sx = this.crew ? this.crew.x : v.x, sz = this.crew ? this.crew.z : v.z;
+    const sy = this.crew ? 1.15 : 1.65;
+    m.position.set((sx+p.x)/2,sy,(sz+p.z)/2);
+    m.lookAt(p.x,0.9,p.z);
+    m.scale.z=Math.max(0.5, Math.hypot(1.0,distance({x:sx,z:sz},p)));
+  }
+  winch(v,p){
+    const m=this.winchLine;
+    if(!m.parent)this.g.scene.add(m);
+    m.position.set((v.x+p.x)/2,0.75,(v.z+p.z)/2);
+    m.lookAt(p.x,0.55,p.z);
+    m.scale.z=Math.max(0.5,distance(v,p));
   }
   reset(){
     this.endJob();
@@ -27,6 +39,9 @@ export class Services {
   dismiss(){
     const v=this.truck;
     this.stream.removeFromParent();
+    this.winchLine.removeFromParent();
+    this.crew?.destroy();
+    this.crew=null;
     if(v&&this.g.vehicles.list.includes(v)){
       v.siren=false;
       v.driver=null;
@@ -78,7 +93,25 @@ export class Services {
       distance(g.player,w)>135||this.elapsed>25)return this.dismiss();
     if(v.speed>.4||distance(v,w)>(w.extinguished?11:19))return;
     this.work+=dt;
-    if(!w.extinguished)this.spray(v,w);
+    if(!w.extinguished){
+      if(!this.crew&&g.assets?.mat&&g.layout){
+        const ff=new Pedestrian(g,'civ',{shirt:0xb3261e,pants:0x1f2630,hat:'cap',hatColor:0xf2b705,boots:true});
+        const sideX=v.x+Math.cos(v.yaw)*1.9, sideZ=v.z-Math.sin(v.yaw)*1.9;
+        ff.spawn(sideX,sideZ,Math.atan2(w.x-sideX,w.z-sideZ));
+        ff.gesture='treat';
+        this.crew=ff;
+      }
+      this.crew?.faceTo?.(w.x,w.z,10,dt);
+      this.crew?.animate?.(dt,g.camera?.position||{x:0,y:0,z:0},g.drawDistanceSq||40000);
+      this.spray(v,w);
+      if(Math.floor(this.work*8)!==Math.floor((this.work-dt)*8))g.fx?.steam?.(w.x,1.1,w.z,0.8,1.1);
+    } else {
+      this.winch(v,w);
+      // Smoothly pull wreck slightly toward towtruck flatbed during winch sequence
+      const d = Math.max(2.5, distance(v, w));
+      w.x += ((v.x - w.x) / d) * Math.min(dt * 1.4, Math.max(0, d - 3.5));
+      w.z += ((v.z - w.z) / d) * Math.min(dt * 1.4, Math.max(0, d - 3.5));
+    }
     if(this.work<3)return;
     if(!w.extinguished){
       w.extinguished=true;

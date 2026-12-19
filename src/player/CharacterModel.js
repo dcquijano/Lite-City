@@ -108,7 +108,7 @@ export class CharacterModel {
     for (const [k, clip] of Object.entries(clips)) {
       const act = this.mixer.clipAction(clip);
       const gesture = ['greet', 'checkWatch', 'stretch', 'wipeBrow'].includes(k);
-      if (gesture || k === 'death' || k === 'jumpStart' || k === 'jumpLand' || k === 'hit' || k === 'enterVeh' || k.startsWith('melee') || k === 'reload') {
+      if (gesture || ['death', 'jumpStart', 'jumpLand', 'hit', 'enterVeh', 'reload', 'walkStart', 'turnSharp', 'sprintStop', 'climbCurb', 'stumble'].includes(k) || k.startsWith('melee')) {
         act.setLoop(THREE.LoopOnce, 1);
         act.clampWhenFinished = true;
       }
@@ -229,6 +229,21 @@ export class CharacterModel {
     } else if (st.jumpPhase === 'land') {
       desired = 'jumpLand';
       fade = 0.07;
+    } else if (st.stumbleT > 0) {
+      desired = 'stumble';
+      fade = 0.08;
+    } else if (st.curbT > 0) {
+      desired = 'climbCurb';
+      fade = 0.08;
+    } else if (st.stopT > 0) {
+      desired = 'sprintStop';
+      fade = 0.09;
+    } else if (st.turnT > 0) {
+      desired = 'turnSharp';
+      fade = 0.09;
+    } else if (st.walkStartT > 0 && speed > 0.3) {
+      desired = 'walkStart';
+      fade = 0.1;
     } else if (st.crouch) {
       desired = speed > 0.35 ? 'crouchWalk' : 'crouchIdle';
       timeScale = speed > 0.35 ? clamp(speed / 2.2, 0.7, 1.4) : 1;
@@ -312,7 +327,7 @@ export class CharacterModel {
       }
     }
 
-    // 3. Head look-at (near LOD only — smooth clamped yaw & pitch)
+    // 3. Head look-at & uneven-ground foot alignment (near LOD only)
     if (lod === 0 && !st.ride && !st.drive) {
       const targetY = clamp(st.lookYaw || 0, -0.78, 0.78);
       const targetP = clamp(st.lookPitch || 0, -0.45, 0.45);
@@ -322,6 +337,11 @@ export class CharacterModel {
       this.neckBone.rotation.x += this.lookPitch * 0.35;
       this.headBone.rotation.y += this.lookYaw * 0.65;
       this.headBone.rotation.x += this.lookPitch * 0.65;
+      if (st.footSlope) {
+        const slope = clamp(st.footSlope, -0.35, 0.35);
+        if (this.bones[14]) this.bones[14].rotation.x += slope;
+        if (this.bones[15]) this.bones[15].rotation.x += slope;
+      }
     }
   }
 

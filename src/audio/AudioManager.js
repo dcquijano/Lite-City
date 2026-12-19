@@ -17,11 +17,20 @@ const DISTRICTS = {
 };
 
 const ENGINES = {
-  sedan: { factor: 0.9, color: 1000, volume: 0.29 },
-  sports: { factor: 1.25, color: 1550, volume: 0.33 },
-  police: { factor: 1.1, color: 1020, volume: 0.35 },
-  pickup: { factor: 0.7, color: 680, volume: 0.35 },
-  motorcycle: { factor: 1.6, color: 2250, volume: 0.28 },
+  sedan: { factor: 0.92, color: 1080, volume: 0.29, idleHz: 34, spanHz: 94, grit: 0.22, exhaustHz: 118 },
+  sports: { factor: 1.24, color: 1720, volume: 0.34, idleHz: 44, spanHz: 118, grit: 0.44, exhaustHz: 162 },
+  spider: { factor: 1.18, color: 1620, volume: 0.33, idleHz: 42, spanHz: 112, grit: 0.38, exhaustHz: 152 },
+  volta: { factor: 1.12, color: 1480, volume: 0.31, idleHz: 40, spanHz: 106, grit: 0.3, exhaustHz: 142 },
+  summit: { factor: 0.8, color: 860, volume: 0.33, idleHz: 31, spanHz: 78, grit: 0.28, exhaustHz: 98 },
+  police: { factor: 1.08, color: 1140, volume: 0.35, idleHz: 36, spanHz: 102, grit: 0.35, exhaustHz: 128 },
+  pickup: { factor: 0.72, color: 720, volume: 0.35, idleHz: 29, spanHz: 74, grit: 0.32, exhaustHz: 92 },
+  motorcycle: { factor: 1.62, color: 2450, volume: 0.29, idleHz: 52, spanHz: 148, grit: 0.5, exhaustHz: 215 },
+  bus: { factor: 0.58, color: 540, volume: 0.36, idleHz: 26, spanHz: 56, grit: 0.26, exhaustHz: 76 },
+  ambulance: { factor: 0.68, color: 660, volume: 0.34, idleHz: 28, spanHz: 66, grit: 0.28, exhaustHz: 86 },
+  firetruck: { factor: 0.6, color: 580, volume: 0.37, idleHz: 26, spanHz: 60, grit: 0.34, exhaustHz: 80 },
+  towtruck: { factor: 0.62, color: 610, volume: 0.36, idleHz: 27, spanHz: 62, grit: 0.32, exhaustHz: 82 },
+  swat: { factor: 0.66, color: 640, volume: 0.37, idleHz: 28, spanHz: 65, grit: 0.36, exhaustHz: 84 },
+  tank: { factor: 0.45, color: 440, volume: 0.39, idleHz: 23, spanHz: 48, grit: 0.46, exhaustHz: 64 },
 };
 
 function positionAudio(node, position, t) {
@@ -56,9 +65,13 @@ export class AudioManager {
     this.nextListenerUpdate = 0;
     this.spatialVoices = [];
     this.cabin = false;
+    this.cockpit = false;
     this.paused = false;
+    this.ducking = false;
     this.siren = null;
     this.rotor = null;
+    this._passByCd = 0;
+    this.lastAudioShiftCount = 0;
     settings.on('change', (k) => {
       if (['master', 'sfx', 'music', 'ambient'].includes(k)) this._applyVolumes();
     });
@@ -75,6 +88,8 @@ export class AudioManager {
     this.master = ctx.createGain();
     this.sfx = ctx.createGain();
     this.music = ctx.createGain();
+    this.musicDuck = ctx.createGain();
+    this.musicDuck.gain.value = 1;
     this.amb = ctx.createGain();
     this.ui = ctx.createGain();
     this.worldFilter = ctx.createBiquadFilter();
@@ -87,7 +102,8 @@ export class AudioManager {
     this.comp = ctx.createDynamicsCompressor();
     this.sfx.connect(this.worldFilter);
     this.amb.connect(this.worldFilter);
-    this.music.connect(this.radioFilter);
+    this.music.connect(this.musicDuck);
+    this.musicDuck.connect(this.radioFilter);
     this.radioFilter.connect(this.worldGain);
     this.worldFilter.connect(this.worldGain);
     this.worldGain.connect(this.master);
@@ -132,16 +148,26 @@ export class AudioManager {
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
-  setWorldMix(inCabin, paused) {
-    if (this.cabin === inCabin && this.paused === paused) return;
+  setWorldMix(inCabin, paused, cockpit = false) {
+    if (this.cabin === inCabin && this.paused === paused && this.cockpit === cockpit) return;
     this.cabin = inCabin;
+    this.cockpit = cockpit;
     this.paused = paused;
     if (this.ctx) this._applyWorldMix();
   }
 
+  /** Smoothly ducks radio/music under dialogue, phone calls and police dispatch. */
+  setDucking(active) {
+    if (this.ducking === !!active) return;
+    this.ducking = !!active;
+    if (!this.ctx || !this.musicDuck) return;
+    const t = this.ctx.currentTime;
+    this.musicDuck.gain.setTargetAtTime(this.ducking ? 0.3 : 1, t, this.ducking ? 0.08 : 0.26);
+  }
+
   _applyWorldMix(immediate = false) {
-    const worldHz = this.paused ? 690 : this.cabin ? 1950 : 19000;
-    const musicHz = this.paused ? 760 : this.cabin ? 5300 : 8500;
+    const worldHz = this.paused ? 690 : this.cockpit ? 1350 : this.cabin ? 1950 : 19000;
+    const musicHz = this.paused ? 760 : this.cockpit ? 4600 : this.cabin ? 5300 : 8500;
     const gain = this.paused ? 0.45 : 1;
     const t = this.ctx.currentTime;
     if (immediate) {
@@ -380,47 +406,101 @@ export class AudioManager {
     this.engineSamples ??= synthesizeEngineLayers(ctx);
     const layers = this.engineSamples.map(({ buffer, hz }) => {
       const voice = loopVoice(ctx, buffer, this.sfx, 'lowpass', profile.color * 0.52);
-      voice.source.playbackRate.value = 42 * pitch / hz;
+      voice.source.playbackRate.value = (profile.idleHz || 42) * pitch / hz;
       return { ...voice, hz };
     });
     const tire = loopVoice(ctx, this.noiseBuf, this.sfx, 'bandpass', 2500, 2.1);
-    this.engine = { layers, tire, profile, pitch, gear: null, shiftUntil: 0, nextUpdate: 0 };
+    const wetTire = loopVoice(ctx, this.noiseBuf, this.sfx, 'bandpass', 1150, 0.75);
+    const roofRain = loopVoice(ctx, this.noiseBuf, this.amb, 'bandpass', 2400, 0.9);
+    // Brief starter crank sound when ignition engages
+    this._tone((profile.idleHz || 36) * 2.1, 0.16, { type: 'sawtooth', f1: (profile.idleHz || 36) * 3.1, gain: 0.055 });
+    this._noise(0.14, { type: 'bandpass', f0: 360, f1: 520, q: 1.4, gain: 0.04 });
+    this.engine = {
+      layers, tire, wetTire, roofRain, profile, pitch,
+      gear: null, shiftCount: null, shiftUntil: 0, prevThrottle: 0, nextUpdate: 0,
+    };
     this.updateEngine(0, 0, false);
     if (this.radioOn) this._startRadioLoop();
   }
-  updateEngine(speedFrac, throttle, handbrake, gear = null, slip = 0, surface = 'asphalt') {
+  updateEngine(speedFrac, throttle, handbrake, gear = null, slip = 0, surface = 'asphalt', telemetry = null) {
     const e = this.engine;
     if (!e || !this.ok) return;
     const t = this.ctx.currentTime;
     if (t < e.nextUpdate) return;
     e.nextUpdate = t + 1 / 30;
-    const speed = clamp(speedFrac, 0, 1);
-    const gearPosition = speed * 5;
+    const speed = clamp(speedFrac, 0, 1.15);
+    const gearPosition = clamp(speed, 0, 1) * 5;
     gear ??= Math.min(5, 1 + Math.floor(gearPosition));
-    if (e.gear != null && e.gear !== gear) {
-      e.shiftUntil = t + 0.22;
-      this._noise(0.1, { type: 'bandpass', f0: 540, f1: 250, q: 1.7, gain: 0.058 + throttle * 0.04 });
-      this._tone(105, 0.075, { type: 'triangle', f1: 60, gain: 0.043 });
+
+    // Trigger gear-shift audio at the EXACT moment the drivetrain shifts and RPM drops
+    const hasShiftCounter = telemetry && typeof telemetry.shiftCount === 'number';
+    const shifted = hasShiftCounter
+      ? (e.shiftCount !== null && telemetry.shiftCount !== e.shiftCount)
+      : (e.gear != null && e.gear !== gear);
+    if (shifted) {
+      e.shiftUntil = t + 0.19;
+      this.lastAudioShiftCount = hasShiftCounter ? telemetry.shiftCount : this.lastAudioShiftCount + 1;
+      const down = (telemetry?.shiftDir ?? 1) < 0;
+      this._noise(down ? 0.09 : 0.11, {
+        type: 'bandpass',
+        f0: down ? 680 : 520,
+        f1: down ? 390 : 240,
+        q: 1.7,
+        gain: 0.055 + throttle * 0.045,
+      });
+      this._tone(down ? 132 : 98, 0.075, { type: 'triangle', f1: down ? 96 : 58, gain: 0.045 });
     }
+    if (hasShiftCounter) e.shiftCount = telemetry.shiftCount;
     e.gear = gear;
-    const progress = gear === 'R' ? clamp(speed * 4, 0, 1) : clamp(gearPosition - gear + 1, 0, 1);
-    const shift = clamp((e.shiftUntil - t) / 0.22, 0, 1);
-    const rpm = clamp(0.09 + progress * 0.75 + throttle * 0.16 - 0.24 * shift, 0, 1);
-    const frequency = (36 + rpm * 87 + speed * 22) * e.pitch;
-    const color = e.profile.color * (0.4 + throttle * 0.58 + rpm * 0.65);
-    const level = e.profile.volume * (0.45 + throttle * 0.49 + speed * 0.22) * (1 - shift * 0.47);
+
+    // Coast overrun exhaust burble when lifting off throttle at mid-high RPM
+    const load = telemetry ? clamp(telemetry.load ?? throttle, 0, 1) : throttle;
+    const rpm = telemetry && typeof telemetry.rpmNorm === 'number'
+      ? clamp(telemetry.rpmNorm, 0, 1.05)
+      : clamp(0.09 + (gear === 'R' ? clamp(speed * 4, 0, 1) : clamp(gearPosition - gear + 1, 0, 1)) * 0.75 + throttle * 0.16, 0, 1);
+
+    if (e.prevThrottle > 0.65 && throttle < 0.08 && rpm > 0.48 && (e.profile.grit || 0) >= 0.28) {
+      this._noise(0.14, { type: 'lowpass', f0: (e.profile.exhaustHz || 130) * 2.2, f1: 95, gain: 0.055 * (e.profile.grit || 0.3) });
+    }
+    e.prevThrottle = throttle;
+
+    const shift = telemetry?.shifting ? 0.65 : clamp((e.shiftUntil - t) / 0.19, 0, 1);
+    const idleHz = e.profile.idleHz || 36;
+    const spanHz = e.profile.spanHz || 88;
+    const tunnelRes = telemetry?.sheltered ? 1.18 : 1;
+    const sputter = telemetry?.outOfFuel ? (0.65 + 0.35 * Math.sin(t * 26)) : 1;
+    const frequency = (idleHz + rpm * spanHz + speed * 12) * e.pitch * sputter;
+    const color = e.profile.color * (0.36 + load * 0.62 + rpm * 0.68) * (telemetry?.cockpit ? 0.74 : 1) * tunnelRes;
+    const level = e.profile.volume * (0.42 + load * 0.52 + rpm * 0.18) * (1 - shift * 0.44) * sputter;
+
     for (let i = 0; i < e.layers.length; i++) {
       const layer = e.layers[i];
       const blend = Math.sqrt(Math.max(0, 1 - Math.abs(rpm * 2 - i)));
-      layer.source.playbackRate.setTargetAtTime(frequency / layer.hz, t, 0.055);
-      layer.filter.frequency.setTargetAtTime(color, t, 0.08);
-      layer.gain.gain.setTargetAtTime(level * blend, t, 0.065);
+      layer.source.playbackRate.setTargetAtTime(Math.max(0.2, frequency / layer.hz), t, 0.045);
+      layer.filter.frequency.setTargetAtTime(clamp(color, 180, 9500), t, 0.065);
+      layer.gain.gain.setTargetAtTime(level * blend, t, 0.055);
     }
+
+    // Dry / loose surface tire skid + rolling noise
     const grit = surface === 'sand' || surface === 'grass';
-    const wet = surface === 'water';
+    const wetSurf = surface === 'water';
+    const wetness = clamp(telemetry?.wetness ?? (wetSurf ? 1 : 0), 0, 1);
     const skid = clamp(Math.max(slip, handbrake ? 0.82 : 0) - 0.14, 0, 1) * Math.min(1, speed * 4);
-    e.tire.filter.frequency.setTargetAtTime(wet ? 1400 : grit ? 890 : 1530 + speed * 2300, t, 0.1);
-    e.tire.gain.gain.setTargetAtTime(skid * (wet ? 0.19 : grit ? 0.34 : 0.28), t, 0.07);
+    e.tire.filter.frequency.setTargetAtTime(wetSurf ? 1400 : grit ? 890 : 1530 + speed * 2300, t, 0.1);
+    e.tire.gain.gain.setTargetAtTime(skid * (wetSurf ? 0.19 : grit ? 0.34 : 0.28), t, 0.07);
+
+    // Wet tire road hiss scales continuously with local pavement wetness and speed
+    const wetSpeed = clamp(speed * 1.4, 0, 1);
+    const wetLevel = (surface === 'asphalt' || surface === 'concrete' || wetSurf)
+      ? wetness * wetSpeed * (0.09 + 0.14 * wetSpeed) * (telemetry?.cockpit ? 0.72 : 1)
+      : 0;
+    e.wetTire.filter.frequency.setTargetAtTime(860 + wetSpeed * 1850 + wetness * 380, t, 0.09);
+    e.wetTire.gain.gain.setTargetAtTime(wetLevel, t, 0.09);
+
+    // Rain patter on the roof when inside an enclosed cabin
+    const rainRoof = clamp(telemetry?.rain ?? 0, 0, 1) * (telemetry?.cockpit ? 0.15 : 0.055);
+    e.roofRain.filter.frequency.setTargetAtTime(telemetry?.cockpit ? 1950 : 2600, t, 0.15);
+    e.roofRain.gain.gain.setTargetAtTime(rainRoof, t, 0.2);
   }
   stopEngine(silent = false) {
     const e = this.engine;
@@ -432,9 +512,26 @@ export class AudioManager {
       }
       e.tire.gain.gain.setTargetAtTime(0, t, 0.07);
       e.tire.source.stop(t + 0.42);
+      e.wetTire?.gain.gain.setTargetAtTime(0, t, 0.07);
+      e.wetTire?.source.stop(t + 0.42);
+      e.roofRain?.gain.gain.setTargetAtTime(0, t, 0.1);
+      e.roofRain?.source.stop(t + 0.45);
       this.engine = null;
     }
     if (!silent) this._stopRadioLoop();
+  }
+
+  /** Subtle Doppler pass-by whoosh for fast passing traffic, rate-limited to avoid clipping. */
+  passingTraffic(relSpeed, dist, position = null, wet = 0) {
+    if (!this.ok || dist > 18 || relSpeed < 9) return;
+    const t = this.ctx.currentTime;
+    if (t < this._passByCd) return;
+    this._passByCd = t + 0.65;
+    const dest = this._spatial(position, 0.48, this.amb, 6) || this.amb;
+    const att = this._att(dist, 22) * clamp((relSpeed - 8) / 22, 0.2, 1);
+    const fStart = 520 + relSpeed * 26 + wet * 420;
+    const fEnd = Math.max(140, fStart * 0.52);
+    this._noise(0.45, { type: 'bandpass', f0: fStart, f1: fEnd, q: 1.1, gain: 0.12 * att, attack: 0.12, dest });
   }
 
   hornStart(mul = 1) {

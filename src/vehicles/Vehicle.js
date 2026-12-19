@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
 import { RIM_COLORS, applyPerformanceSpec, normalizeUpgrades, spoilerGeometry } from './Customization.js';
 import { integrateDrive } from './RoadDynamics.js';
+import { createDrivetrainState, resetDrivetrainState } from './Drivetrain.js';
+import { createSuspensionState, stepSuspension } from './Suspension.js';
+import { loadSedanTemplate, createSedanInstance, isSedanTemplateReady } from './SedanModel.js';
 import { SWIM_DEPTH } from '../world/Waterways.js';
 import { clamp, damp } from '../utils/math.js';
 import { G_PROP, G_VEHICLE, RAPIER } from '../physics/PhysicsWorld.js';
@@ -71,6 +74,11 @@ export class Vehicle {
     this.yawRate = 0;
     this.steerVis = 0;
     this.driveStep = {};
+    this.drivetrain = createDrivetrainState(T);
+    this.suspension = createSuspensionState(T);
+    this._driveOpts = { grade: 0, wheelGrip: 1, handlingMode: 'realistic', infiniteFuel: false };
+    this._fixedPrevFwd = 0;
+    this._fixedPrevLat = 0;
     this.gear = 1;
     this.kinematic = false;
     this.active = true;
@@ -96,6 +104,14 @@ export class Vehicle {
     this.aiData = null;
     this._dentGeo = null;
     this._cracked = false;
+    this.glbRig = null;
+    this.doorAngles = { fl: 0, fr: 0, rl: 0, rr: 0 };
+    this.doorTargets = { fl: 0, fr: 0, rl: 0, rr: 0 };
+    this.hoodAngle = 0;
+    this.trunkAngle = 0;
+    this.wiperAngle = 0;
+    this._wiperPhase = 0;
+    this.damageZones = { front: 0, rear: 0, left: 0, right: 0, headL: false, headR: false, tailL: false, tailR: false };
 
     const M = game.assets.mat;
     const sh = getShared();
@@ -222,6 +238,41 @@ export class Vehicle {
     this.collider = collider;
     game.physics.owners.set(collider.handle, this);
     this.applyDamageTint();
+    if (typeId === 'sedan') this._attachSedanGLB();
+  }
+
+  _attachSedanGLB() {
+    const g = this.game;
+    if (!g.renderer || this.glbRig || this._disposed) return;
+    const mount = () => {
+      if (this._disposed || this.glbRig || !isSedanTemplateReady()) return;
+      const inst = createSedanInstance(this.color, g.assets, settings.get('quality') === 'high');
+      if (!inst) return;
+      this.glbRig = inst;
+      g.shadowRig?.registerMaterial?.(inst.bodyMat);
+      this.tilt.add(inst.root);
+      this._syncGlbVisibility();
+      this.applyDamageTint();
+    };
+    if (isSedanTemplateReady()) mount();
+    else loadSedanTemplate().then(mount);
+  }
+
+  _syncGlbVisibility() {
+    if (!this.glbRig) return;
+    const useGlb = !!this.game.renderer && settings.get('quality') !== 'low' && !this.proxy?.visible;
+    this.glbRig.root.visible = useGlb;
+    this.bodyMesh.visible = !useGlb;
+    if (this.glassMesh) this.glassMesh.visible = !useGlb;
+    if (this.headMesh) this.headMesh.visible = !useGlb;
+    if (this.tailMesh) this.tailMesh.visible = !useGlb;
+    if (this.revMesh) this.revMesh.visible = !useGlb && this.revMesh.visible;
+    if (this.indLMesh) this.indLMesh.visible = !useGlb && this.indLMesh.visible;
+    if (this.indRMesh) this.indRMesh.visible = !useGlb && this.indRMesh.visible;
+  }
+
+  setDoorTarget(which, angle) {
+    if (which in this.doorTargets) this.doorTargets[which] = clamp(angle, -1.2, 1.2);
   }
 
   // ---- state helpers ----------------------------------------------------
@@ -229,6 +280,23 @@ export class Vehicle {
   get speedKmh() { return Math.abs(this.speed) * 3.6; }
   get healthPct() { return clamp(this.health / this.maxHealth, 0, 1); }
   get isDrivable() { return !this.wrecked && this.active; }
+  get rpm() { return this.drivetrain.rpm; }
+  get rpmNorm() { return this.drivetrain.rpmNorm; }
+  get redlineRpm() { return this.drivetrain.redlineRpm; }
+  get engineLoad() { return this.drivetrain.load; }
+  get fuelPct() { return clamp(this.drivetrain.fuel / Math.max(1, this.drivetrain.fuelMax), 0, 1); }
+  get engineTemp() { return this.drivetrain.engineTemp; }
+  get overheating() { return this.drivetrain.overheating; }
+  get outOfFuel() { return this.drivetrain.outOfFuel; }
+  get shifting() { return this.drivetrain.shifting; }
+  get shiftCount() { return this.drivetrain.shiftCount; }
+
+  refuel(amount = null) {
+    if (amount == null) this.drivetrain.fuel = this.drivetrain.fuelMax;
+    else this.drivetrain.fuel = clamp(this.drivetrain.fuel + amount, 0, this.drivetrain.fuelMax);
+    this.drivetrain.outOfFuel = this.drivetrain.fuel <= 0.001;
+    if (this.owned) this.owned.fuel = this.fuelPct;
+  }
 
   place(x, z, yaw) {
     this.x = x; this.z = z; this.yaw = yaw;
@@ -292,6 +360,13 @@ export class Vehicle {
       this._clearRimCaps();
     }
     this.yawRate = this.prevSpeed = this.steerVis = this.pitchVis = this.lean = 0;
+    this._fixedPrevFwd = this._fixedPrevLat = 0;
+    this.doorAngles.fl = this.doorAngles.fr = this.doorAngles.rl = this.doorAngles.rr = 0;
+    this.doorTargets.fl = this.doorTargets.fr = this.doorTargets.rl = this.doorTargets.rr = 0;
+    this.hoodAngle = this.trunkAngle = 0;
+    this.damageZones = { front: 0, rear: 0, left: 0, right: 0, headL: false, headR: false, tailL: false, tailR: false };
+    resetDrivetrainState(this.drivetrain, this.type);
+    this.gear = this.drivetrain.gear;
     if (this.turret) this.turret.rotation.y = 0;
     this._clearDents();
     this.applyDamageTint();
@@ -300,7 +375,14 @@ export class Vehicle {
   repair(amount = null) {
     if (this.wrecked) return;
     this.health = amount == null ? this.maxHealth : Math.min(this.maxHealth, this.health + amount);
-    if (amount == null) this.flat = 0; // a full repair also replaces the tires
+    if (amount == null) {
+      this.flat = 0; // a full repair also replaces the tires
+      this.drivetrain.engineTemp = 82;
+      this.drivetrain.overheating = false;
+      this.hoodAngle = this.trunkAngle = 0;
+      this.damageZones = { front: 0, rear: 0, left: 0, right: 0, headL: false, headR: false, tailL: false, tailR: false };
+      if (this.fuelPct < 0.35) this.refuel();
+    }
     if (this.health >= this.maxHealth * 0.9) this._clearDents();
     this.applyDamageTint();
   }
@@ -339,6 +421,7 @@ export class Vehicle {
     if (this.indLMesh && this.model.indL) this.indLMesh.geometry = this.model.indL;
     if (this.indRMesh && this.model.indR) this.indRMesh.geometry = this.model.indR;
     releaseModel(prev);
+    if (this.glbRig) this.glbRig.setPaint(this.color);
     if (this.owned) this.owned.color = this.color;
     this._syncSpoiler();
     this.applyDamageTint();
@@ -399,6 +482,10 @@ export class Vehicle {
 
   applyQuality() {
     const high = settings.get('quality') === 'high';
+    if (this.glbRig) {
+      this.glbRig.applyQuality(this.game);
+      this._syncGlbVisibility();
+    }
     if (!!this.bodyMat.isMeshPhysicalMaterial === high) return;
     const previous = this.bodyMat;
     this.game.shadowRig?.unregisterMaterial(previous);
@@ -423,6 +510,7 @@ export class Vehicle {
       this._cracked = wantCrack;
       this.glassMesh.material = wantCrack ? M.carGlassCracked : M.carGlass;
     }
+    if (this.glbRig) this.glbRig.setDamageTint(this.healthPct, this.wrecked);
   }
 
   /** Crumple local body vertices inward near an impact point (only clones geo when damaged). */
@@ -513,8 +601,38 @@ export class Vehicle {
     const lz = clamp((lf / len) * hl, -hl, hl);
     if (dv > 6) this.applyDent(lx, lz, dv);
 
+    // Directional damage zones (front / rear / left / right) & specific lamp breakage
     const sx = this.x + sy * lz - cy * lx;
     const sz = this.z + cy * lz + sy * lx;
+    if (dv > 7.5 && this.damageZones) {
+      const amt = clamp((dv - 6) * 0.08, 0.06, 0.45);
+      if (lz > hl * 0.35) {
+        this.damageZones.front = Math.min(1, this.damageZones.front + amt);
+        if (dv > 11.5) {
+          if (lx >= 0) this.damageZones.headL = true;
+          if (lx <= 0) this.damageZones.headR = true;
+          g.effects?.addDebris?.(sx, this.group.position.y + 0.72, sz, 6, 0xd8ecff, Math.min(8, dv * 0.45));
+        }
+        if (this.damageZones.front > 0.55) this.hoodAngle = Math.min(0.28, this.hoodAngle + 0.14);
+      } else if (lz < -hl * 0.35) {
+        this.damageZones.rear = Math.min(1, this.damageZones.rear + amt);
+        if (dv > 11.5) {
+          if (lx >= 0) this.damageZones.tailL = true;
+          if (lx <= 0) this.damageZones.tailR = true;
+          g.effects?.addDebris?.(sx, this.group.position.y + 0.72, sz, 5, 0xcc2222, Math.min(7, dv * 0.4));
+        }
+        if (this.damageZones.rear > 0.55) this.trunkAngle = Math.min(0.24, this.trunkAngle + 0.12);
+      } else if (lx > 0) {
+        this.damageZones.left = Math.min(1, this.damageZones.left + amt);
+        if (dv > 12) g.effects?.addDebris?.(sx, this.group.position.y + 0.65, sz, 4, this.color, Math.min(6, dv * 0.38));
+      } else {
+        this.damageZones.right = Math.min(1, this.damageZones.right + amt);
+        if (dv > 12) g.effects?.addDebris?.(sx, this.group.position.y + 0.65, sz, 4, this.color, Math.min(6, dv * 0.38));
+      }
+      if (this.damageZones.front > 0.7 && this.drivetrain) {
+        this.drivetrain.engineTemp = Math.min(122, this.drivetrain.engineTemp + 9);
+      }
+    }
     g.fx.sparks(sx, 0.65, sz, Math.min(12, Math.floor(dv * 1.2)), 0xffd070);
     this.suspVel -= Math.min(2.6, dv * 0.18);
     if (g.audio.ok) {
@@ -583,10 +701,35 @@ export class Vehicle {
 
     if (driven) {
       const T = applyPerformanceSpec(this.tunedSpec, this.type, this.upgrades);
+      const fwdNow = v.x * sy + v.z * cy;
+      const latNow = -v.x * cy + v.z * sy;
+      const accLong = clamp((fwdNow - this._fixedPrevFwd) / Math.max(dt, 1 / 120), -18, 18);
+      const accLat = clamp(b.angvel().y * fwdNow, -18, 18);
+      this._fixedPrevFwd = fwdNow;
+      this._fixedPrevLat = latNow;
+
+      const p = this.game.player;
+      const nearPlayer = this.driver === 'player' || (p && ((this.x - p.x) ** 2 + (this.z - p.z) ** 2) < 42 * 42);
+      if (nearPlayer && !this.type.tracked) {
+        stepSuspension(this.suspension, this, this.game.layout, this.game.physics, this.game.env, dt, this.driver === 'player', accLong, accLat);
+      }
+
       const surf = this.game.layout.surfaceAt(this.x, this.z);
-      const drive = integrateDrive(this.driveStep, T, c, v.x * sy + v.z * cy, -v.x * cy + v.z * sy,
-        b.angvel().y, surf, this.game.env.wetF, this.healthPct, dt, this.flat, this.pullSide);
+      const localWet = nearPlayer && !this.type.tracked
+        ? this.suspension.avgWetness
+        : (this.game.env.localWetnessAt ? this.game.env.localWetnessAt(this.x, this.z) : this.game.env.wetF);
+
+      const opts = this._driveOpts;
+      opts.grade = nearPlayer && !this.type.tracked ? this.suspension.grade : 0;
+      opts.wheelGrip = nearPlayer && !this.type.tracked ? this.suspension.gripFactor : 1;
+      opts.handlingMode = settings.get('handlingMode') || 'realistic';
+      opts.infiniteFuel = this.driver !== 'player' || !!this.game.cheats?.god;
+
+      const drive = integrateDrive(this.driveStep, T, c, fwdNow, latNow,
+        b.angvel().y, surf, localWet, this.healthPct, dt, this.flat, this.pullSide,
+        this.driver === 'player' || nearPlayer ? this.drivetrain : null, opts);
       this.braking = drive.braking;
+      if (drive.gear != null) this.gear = drive.gear;
       nvx = sy * drive.forward - cy * drive.lateral;
       nvz = cy * drive.forward + sy * drive.lateral;
       b.setAngvel({ x: 0, y: drive.yawRate, z: 0 }, true);
@@ -600,6 +743,12 @@ export class Vehicle {
     } else if (!this.wrecked) {
       b.setLinearDamping(1.8);
       b.setAngularDamping(2.8);
+      // Cool engine slowly when parked / idling without driver
+      this.drivetrain.rpm = damp(this.drivetrain.rpm, this.drivetrain.idleRpm, 5, dt);
+      this.drivetrain.rpmNorm = 0;
+      this.drivetrain.load = 0;
+      this.drivetrain.engineTemp = damp(this.drivetrain.engineTemp, 45, 0.04, dt);
+      if (this.drivetrain.engineTemp < 105) this.drivetrain.overheating = false;
     }
     this.lastVx = nvx;
     this.lastVz = nvz;
@@ -681,9 +830,13 @@ export class Vehicle {
     const T = this.type;
     const sp = Math.abs(this.speed);
 
-    // 1. Simulated gear (R or 1..5)
-    if (this.speed < -0.4) this.gear = 'R';
-    else this.gear = clamp(1 + Math.floor((sp / T.maxSpeed) * 5), 1, 5);
+    // 1. Simulated gear (use real drivetrain gear for driven dynamic vehicles; simple estimate for kinematic traffic)
+    if (this.kinematic || this.driver === null) {
+      if (this.speed < -0.4) this.gear = 'R';
+      else this.gear = clamp(1 + Math.floor((sp / T.maxSpeed) * 5), 1, 5);
+    } else {
+      this.gear = this.drivetrain.gear;
+    }
     if (this.flat && sp > 4 && vis) {
       this.rimT = (this.rimT || 0) - dt;
       if (this.rimT <= 0) {
@@ -692,7 +845,7 @@ export class Vehicle {
       }
     }
 
-    // 2. Suspension heave spring-damper (curb hops + off-road washboard bumps)
+    // 2. Suspension heave spring-damper (curb hops + off-road washboard bumps + per-wheel probes)
     const surf = g.layout.surfaceAt(this.x, this.z);
     const stepDelta = gy - this.lastGroundY;
     this.lastGroundY = gy;
@@ -707,27 +860,35 @@ export class Vehicle {
     this.group.position.set(this.x, gy, this.z);
     this.group.rotation.y = this.yaw;
 
-    // 3. Separate wheel spin & steering
+    // 3. Separate wheel spin, steering & individual wheel suspension travel
     const steerTarget = -this.controls.steer * 0.52;
     this.steerVis = damp(this.steerVis, steerTarget, 12, dt);
     this.wheelSpin += (this.speed / T.wheel.r) * dt;
-    for (const w of this.wheels) {
+    const usePerWheel = !this.kinematic && !T.tracked && this.driver !== null && this.suspension.wheels.length === this.wheels.length;
+    for (let wi = 0; wi < this.wheels.length; wi++) {
+      const w = this.wheels[wi];
       if (T.tracked) {
         w.mesh.rotation.x += (this.speed - this.yawRate * w.px) * dt / T.wheel.r;
       } else {
         w.pivot.rotation.y = w.front ? this.steerVis : 0;
         w.mesh.rotation.x = this.wheelSpin;
+        const baseY = T.wheel.r + (T.wheel.lift ?? 0);
+        w.pivot.position.y = usePerWheel ? baseY + this.suspension.wheels[wi].wheelOffsetY : baseY;
       }
     }
 
-    // 4. Suspension body roll, acceleration squat & brake dive
+    // 4. Suspension body roll, acceleration squat & brake dive (blended with 4-wheel attitude)
     const acc = (this.speed - this.prevSpeed) / Math.max(dt, 0.001);
     this.prevSpeed = this.speed;
-    const rollMax = this.typeId === 'motorcycle' ? 0.58 : 0.14;
-    const tiltTarget = clamp(this.yawRate * this.speed * -T.rollFactor, -rollMax, rollMax);
-    this.lean = damp(this.lean, tiltTarget, 7, dt);
-    this.pitchVis = damp(this.pitchVis, clamp(-acc * T.pitchFactor, -0.065, 0.065), 7, dt);
-    this.tilt.position.y = this.suspY;
+    const rollMax = this.typeId === 'motorcycle' ? 0.58 : 0.16;
+    const dynRoll = clamp(this.yawRate * this.speed * -T.rollFactor, -rollMax, rollMax);
+    const wheelRoll = usePerWheel && this.typeId !== 'motorcycle' ? this.suspension.roll : 0;
+    const tiltTarget = clamp(dynRoll + wheelRoll, -rollMax, rollMax);
+    this.lean = damp(this.lean, tiltTarget, 8, dt);
+    const dynPitch = clamp(-acc * T.pitchFactor, -0.065, 0.065);
+    const wheelPitch = usePerWheel ? this.suspension.pitch * 0.7 : 0;
+    this.pitchVis = damp(this.pitchVis, clamp(dynPitch + wheelPitch, -0.085, 0.085), 8, dt);
+    this.tilt.position.y = usePerWheel ? clamp(this.suspY * 0.55 + this.suspension.heave * 0.85, -0.13, 0.15) : this.suspY;
     this.tilt.rotation.z = this.lean;
     this.tilt.rotation.x = this.pitchVis;
 
@@ -745,8 +906,45 @@ export class Vehicle {
     const blink = Math.floor(g.time * 3.2) % 2 === 0;
     const steerSig = activeDriver ? (this.aiData?.signal ?? this.controls.steer) : 0;
     const hazardOn = this.hazards && !this.wrecked;
-    if (this.indLMesh) this.indLMesh.visible = blink && (hazardOn || steerSig < -0.45);
-    if (this.indRMesh) this.indRMesh.visible = blink && (hazardOn || steerSig > 0.45);
+    if (this.indLMesh) this.indLMesh.visible = !this.glbRig?.root.visible && blink && (hazardOn || steerSig < -0.45);
+    if (this.indRMesh) this.indRMesh.visible = !this.glbRig?.root.visible && blink && (hazardOn || steerSig > 0.45);
+
+    // Animate Blender sedan moving parts (doors, hood, trunk, steering wheel, wipers, lights)
+    if (this.glbRig) {
+      this._syncGlbVisibility();
+      const parts = this.glbRig.parts;
+      for (const k of ['fl', 'fr', 'rl', 'rr']) {
+        this.doorAngles[k] = damp(this.doorAngles[k], this.doorTargets[k], 10, dt);
+      }
+      if (parts.doorFL) parts.doorFL.rotation.y = this.doorAngles.fl;
+      if (parts.doorFR) parts.doorFR.rotation.y = -this.doorAngles.fr;
+      if (parts.doorRL) parts.doorRL.rotation.y = this.doorAngles.rl;
+      if (parts.doorRR) parts.doorRR.rotation.y = -this.doorAngles.rr;
+      if (parts.hood) parts.hood.rotation.x = -this.hoodAngle;
+      if (parts.trunk) parts.trunk.rotation.x = this.trunkAngle;
+      if (parts.steeringWheel) parts.steeringWheel.rotation.z = -this.steerVis * 2.5;
+      const rainNeed = activeDriver ? Math.max(g.env.rainF, g.env.wetF > 0.4 && sp > 12 ? 0.2 : 0) : 0;
+      if (rainNeed > 0.08) {
+        this._wiperPhase += dt * (2.6 + g.env.rainF * 2.5 + g.env.stormF * 2.5);
+        this.wiperAngle = (1 - Math.cos(this._wiperPhase)) * 0.72;
+      } else {
+        this.wiperAngle = damp(this.wiperAngle, 0, 6, dt);
+      }
+      if (parts.wiperL) parts.wiperL.rotation.z = -this.wiperAngle;
+      if (parts.wiperR) parts.wiperR.rotation.z = -this.wiperAngle;
+      const brakingNow = activeDriver && (this.braking || (this.kinematic && this.speed < 0.5));
+      this.glbRig.setLights({
+        lit,
+        braking: brakingNow,
+        reverse: activeDriver && this.speed < -0.4,
+        indL: blink && (hazardOn || steerSig < -0.45),
+        indR: blink && (hazardOn || steerSig > 0.45),
+        brokenHeadL: this.damageZones.headL,
+        brokenHeadR: this.damageZones.headR,
+        brokenTailL: this.damageZones.tailL,
+        brokenTailR: this.damageZones.tailR,
+      });
+    }
 
     this.lightsOn = lit;
     const realSpotOnPlayer = this.driver === 'player' && g.renderer && settings.get('quality') !== 'low';
@@ -772,11 +970,12 @@ export class Vehicle {
         if (surf === 'water' && sp > 2) {
           this.fxT = 0.07;
           g.fx.waterSplash(this.x, 0.14, this.z, clamp(sp / 12, 0.5, 1.5));
-        } else if (surf === 'asphalt' && g.env.wetF > 0.25 && (sp > 7 || slipping)) {
+        } else if (surf === 'asphalt' && (g.env.localWetnessAt ? g.env.localWetnessAt(this.x, this.z) : g.env.wetF) > 0.25 && (sp > 7 || slipping)) {
+          const localWet = g.env.localWetnessAt ? g.env.localWetnessAt(this.x, this.z) : g.env.wetF;
           this.fxT = 0.14 - 0.08 * clamp(sp / 26, 0, 1);
           for (const w of this.wheels) {
             if (w.rear) g.fx.spray(this.x + sy * w.pz + cy * w.px, gy + 0.08,
-              this.z + cy * w.pz - sy * w.px, this.vx, this.vz, g.env.wetF);
+              this.z + cy * w.pz - sy * w.px, this.vx, this.vz, localWet);
           }
         } else if (slipping) {
           this.fxT = 0.045;
@@ -810,22 +1009,25 @@ export class Vehicle {
       }
     }
 
-    // 7. Damage smoke / fire (and light radiator steam during roadside breakdowns)
-    const breakdownSteam = !this.wrecked && this.hazards && !!this.aiData?.breakdown;
+    // 7. Damage smoke / fire (and light radiator steam during roadside breakdowns or overheating)
+    const breakdownSteam = !this.wrecked && ((this.hazards && !!this.aiData?.breakdown) || this.drivetrain.overheating);
     if (!this.extinguished && !this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked || breakdownSteam)) {
       this.smokeT -= dt;
       if (this.smokeT <= 0) {
-        this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : breakdownSteam ? 0.34 : 0.2;
+        this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : breakdownSteam ? 0.28 : 0.2;
         const fx = this.x + Math.sin(this.yaw) * T.size[1] * 0.3;
         const fz = this.z + Math.cos(this.yaw) * T.size[1] * 0.3;
-        g.fx.smoke(fx, gy + 1.0, fz, this.wrecked ? 0.12 : breakdownSteam ? 0.22 : 0.5);
+        g.fx.smoke(fx, gy + 1.0, fz, this.wrecked ? 0.12 : this.drivetrain.overheating ? 0.85 : breakdownSteam ? 0.22 : 0.5);
         if (this.wrecked || this.healthPct < 0.15) g.fx.fire(fx, gy + 0.9, fz);
       }
     }
   }
 
   dispose() {
+    this._disposed = true;
     const g = this.game;
+    this.glbRig?.dispose(g);
+    this.glbRig = null;
     g.physics.owners.delete(this.collider.handle);
     g.physics.remove(this.body);
     this.group.removeFromParent();

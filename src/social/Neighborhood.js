@@ -73,8 +73,14 @@ export class Neighborhood {
       reader.headBone.rotation.x=.25+.08*Math.sin(g.time);
     }
     const a=this.partner;
-    if(a?.active&&a.state==='walk'&&a.alive)
-      this.place(friend,a.x+.85*Math.cos(a.yaw),a.z-.85*Math.sin(a.yaw),a.yaw,dt,a.speed||1.35);
+    if(a?.active&&a.state==='walk'&&a.alive) {
+      // Paired pedestrians walk side-by-side when clear, and fall into single-file around obstacles before regrouping.
+      const sx = a.x + 0.85 * Math.cos(a.yaw), sz = a.z - 0.85 * Math.sin(a.yaw);
+      const blocked = g.layout.insideBuilding(sx, sz, 0.3);
+      const px = blocked ? a.x - 0.9 * Math.sin(a.yaw) : sx;
+      const pz = blocked ? a.z - 0.9 * Math.cos(a.yaw) : sz;
+      this.place(friend, px, pz, a.yaw, dt, a.speed || 1.35);
+    }
     const t=g.time%12;
     if(this.door && (t<3||t>9))
       this.place(shopper,this.door.x,this.door.z+Math.abs(t<3?3-t:t-9),t<3?Math.PI:0,dt,1);
@@ -82,6 +88,7 @@ export class Neighborhood {
     const bus=this.bus;
     if(!bus)return;
     if(!bus.active||bus.wrecked||Math.hypot(bus.x-p.x,bus.z-p.z)>110){
+      bus.doorBusy = false;
       g.scene.add(rider.group);
       this.bus=this.lastStop=null;
       this.progress=0;
@@ -91,6 +98,7 @@ export class Neighborhood {
     const stop=nearest(COAST_STOPS,bus,9);
     if(!stop)this.lastStop=null;
     if(this.progress===1 && (!stop||stop===this.lastStop||Math.abs(bus.speed)>.6)){
+      bus.doorBusy = false;
       if(rider.group.parent!==bus.tilt)bus.tilt.add(rider.group);
       rider.group.position.set(-.55,.55,-1.5);
       rider.group.rotation.y=0;
@@ -98,14 +106,15 @@ export class Neighborhood {
       rider.update(dt,{drive:true});
       return;
     }
-    if(!stop||Math.abs(bus.speed)>.6){this.progress=0;this.exiting=false;return;}
+    if(!stop||Math.abs(bus.speed)>.6){bus.doorBusy=false;this.progress=0;this.exiting=false;return;}
     if(this.progress===1)this.exiting=true;
-    if(!this.progress && stop===this.lastStop)return;
+    if(!this.progress && stop===this.lastStop){bus.doorBusy=false;return;}
     if(rider.group.parent!==g.scene)g.scene.add(rider.group);
+    bus.doorBusy = true;
     this.progress=THREE.MathUtils.clamp(this.progress+(this.exiting?-dt:dt),0,1);
     const side=3.4-2.4*this.progress;
     this.place(rider,bus.x+side*Math.cos(bus.yaw)+3*Math.sin(bus.yaw),
       bus.z-side*Math.sin(bus.yaw)+3*Math.cos(bus.yaw),bus.yaw+(this.exiting?1:-1)*Math.PI/2,dt,2);
-    if(this.progress===1||!this.progress){this.lastStop=stop;this.exiting=false;}
+    if(this.progress===1||!this.progress){bus.doorBusy=false;this.lastStop=stop;this.exiting=false;}
   }
 }

@@ -24,8 +24,33 @@ export class ThirdPersonCamera {
     this.reverseView = false;
     this.cornerLean = 0;
     this.lookAhead = 0;
+    this.mode = 'third'; // 'third' | 'cockpit'
+    this.cabinYaw = 0;
+    this.cabinPitch = 0;
     this.target = new THREE.Vector3();
     this._look = new THREE.Vector3();
+    this._eyePos = new THREE.Vector3();
+    this.snap = true;
+  }
+
+  toggleView() {
+    const v = this.game.player?.inVehicle;
+    if (!v || v.typeId === 'motorcycle') {
+      this.mode = 'third';
+      return this.mode;
+    }
+    this.mode = this.mode === 'cockpit' ? 'third' : 'cockpit';
+    this.cabinYaw = 0;
+    this.cabinPitch = 0;
+    this.snap = true;
+    this.game.hud?.toast(this.mode === 'cockpit' ? 'Cockpit view' : 'Chase camera', 'info', 1300);
+    return this.mode;
+  }
+
+  setMode(mode) {
+    this.mode = mode === 'cockpit' ? 'cockpit' : 'third';
+    this.cabinYaw = 0;
+    this.cabinPitch = 0;
     this.snap = true;
   }
 
@@ -76,6 +101,61 @@ export class ThirdPersonCamera {
 
     const p = g.player;
     const v = p.inVehicle;
+    const reduced = !!settings.get('reducedMotion');
+    if (!v || v.typeId === 'motorcycle') {
+      if (this.mode === 'cockpit') this.mode = 'third';
+      g.vehicles?.cockpit?.setVisible(false);
+    }
+
+    // First-person interior cockpit camera
+    if (v && this.mode === 'cockpit' && v.typeId !== 'motorcycle') {
+      const cockpit = g.vehicles?.cockpit;
+      if (cockpit) {
+        cockpit.attach(v);
+        cockpit.setVisible(true);
+        // Hide player body in first-person so shoulders/head never clip the windshield
+        p.model.group.visible = false;
+        if (moved) {
+          this.cabinYaw = clamp(this.cabinYaw - inp.dx * sens * 0.9, -1.15, 1.15);
+          this.cabinPitch = clamp(this.cabinPitch + inp.dy * sens * inv * 0.7, -0.35, 0.42);
+        } else if (this.idleT > 1.0) {
+          this.cabinYaw = damp(this.cabinYaw, 0, 5, dt);
+          this.cabinPitch = damp(this.cabinPitch, 0.04, 4, dt);
+        }
+        const eye = cockpit.getEyePosition(this._eyePos);
+        const speedFrac = clamp(Math.abs(v.speed) / v.type.maxSpeed, 0, 1);
+        const vib = reduced ? 0 : (this.shake * 0.14 + speedFrac ** 2 * 0.005);
+        cam.position.set(
+          eye.x + (vib ? (Math.random() - 0.5) * vib : 0),
+          eye.y + (vib ? (Math.random() - 0.5) * vib : 0),
+          eye.z + (vib ? (Math.random() - 0.5) * vib : 0),
+        );
+        const lookYaw = v.yaw + this.cabinYaw;
+        const lookPitch = this.cabinPitch + (v.pitchVis || 0) * (reduced ? 0.15 : 0.45);
+        const cp = Math.cos(lookPitch), sp = Math.sin(lookPitch);
+        cam.lookAt(
+          cam.position.x + Math.sin(lookYaw) * cp * 20,
+          cam.position.y - sp * 20,
+          cam.position.z + Math.cos(lookYaw) * cp * 20,
+        );
+        if (!reduced) cam.rotateZ((v.lean || 0) * 0.35);
+        this.yaw = lookYaw;
+        this.pitch = lookPitch;
+        if (this.shake > 0.001) this.shake = damp(this.shake, 0, 5.5, dt);
+        const fovT = baseFov + (reduced ? 0 : speedFrac * 6);
+        this.fov = damp(this.fov, fovT, 8, dt);
+        if (Math.abs(cam.fov - this.fov) > 0.05) {
+          cam.fov = this.fov;
+          cam.updateProjectionMatrix();
+        }
+        this.snap = false;
+        return;
+      }
+    } else {
+      g.vehicles?.cockpit?.setVisible(false);
+      if (v && p.alive && p.model?.group) p.model.group.visible = true;
+    }
+
     let tx, ty, tz, dist, fovT, shoulder = 0, speedVib = 0;
     let roll = 0;
 
@@ -170,8 +250,9 @@ export class ThirdPersonCamera {
       cy = Math.max(-g.layout.waterDepthAt(cx,cz)+.25, Math.min(-.18,cy));
     } else if (cy < 0.4) cy = 0.4;
 
-    // Combined impact shake + high-speed micro-vibration
-    const totalShake = this.shake * 0.34 + speedVib;
+    // Combined impact shake + high-speed micro-vibration (reduced when Reduced Motion is enabled)
+    const motionScale = reduced ? 0.2 : 1;
+    const totalShake = (this.shake * 0.34 + speedVib) * motionScale;
     if (totalShake > 0.001) {
       cx += (Math.random() - 0.5) * totalShake;
       cy += (Math.random() - 0.5) * totalShake;
@@ -182,7 +263,7 @@ export class ThirdPersonCamera {
     cam.position.set(cx, cy, cz);
     if (p.diveDepth > .55) cam.lookAt(bx, by, bz);
     else cam.lookAt(cx + fx, cy + fy, cz + fz);
-    this.cornerLean = damp(this.cornerLean, roll, 5, dt);
+    this.cornerLean = damp(this.cornerLean, roll * motionScale, 5, dt);
     if (v) cam.rotateZ(this.cornerLean);
     if (Math.abs(cam.fov - this.fov) > 0.05) {
       cam.fov = this.fov;

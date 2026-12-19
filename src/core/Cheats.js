@@ -106,6 +106,7 @@ export function applyCheat(g, input) {
     p.heal(100);
     p.armor = 100;
     p.inVehicle?.repair();
+    p.inVehicle?.refuel?.();
     g.economy.add(250000,'cheat');
   } else if (code === 'GUNS') {
     for (const w of Object.values(WEAPONS)) {

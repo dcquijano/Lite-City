@@ -62,21 +62,29 @@ export function turnSignal(incoming, outgoing) {
   return (outgoing - incoming + 4) % 4 === 1 ? 1 : -1;
 }
 
+export const DRIVER_STYLES = {
+  cautious:  { gapMult: 1.32, reactDelay: 0.34, turnSpeed: 5.4, cruiseMult: 0.88 },
+  ordinary:  { gapMult: 1.0,  reactDelay: 0.2,  turnSpeed: 6.4, cruiseMult: 1.0 },
+  impatient: { gapMult: 0.78, reactDelay: 0.1,  turnSpeed: 7.4, cruiseMult: 1.12 },
+};
+
 // A stopping envelope and a time headway. A moving leader can keep its pace
 // without all following cars continually braking and accelerating.
-export function followingSpeed(gap, leaderSpeed, wetness, fog) {
-  const usable = Math.max(0, gap - 2.25);
-  const headway = 1.1 + 0.65 * wetness + 0.55 * fog;
+export function followingSpeed(gap, leaderSpeed, wetness, fog, style = 'ordinary') {
+  const st = DRIVER_STYLES[style] || DRIVER_STYLES.ordinary;
+  const usable = Math.max(0, gap - 2.25 * st.gapMult);
+  const headway = (1.1 + 0.65 * wetness + 0.55 * fog) * st.gapMult;
   const safe = Math.sqrt(leaderSpeed ** 2 + 2 * 6 * traction('asphalt', wetness) * usable);
   return Math.min(safe, usable / headway);
 }
 
-export function cruiseSpeed(speed, wetness, fog, storm) {
-  return speed * clamp(1 - 0.16 * wetness - 0.35 * fog - 0.12 * storm, 0.46, 1);
+export function cruiseSpeed(speed, wetness, fog, storm, style = 'ordinary') {
+  const st = DRIVER_STYLES[style] || DRIVER_STYLES.ordinary;
+  return speed * st.cruiseMult * clamp(1 - 0.16 * wetness - 0.35 * fog - 0.16 * storm, 0.42, 1.12);
 }
 
-export function approachSpeed(distance, exitSpeed, wetness) {
-  return Math.sqrt(exitSpeed ** 2 + 2 * 4.8 * traction('asphalt', wetness) * Math.max(0, distance));
+export function approachSpeed(distance, exitSpeed, wetness, storm = 0) {
+  return Math.sqrt(exitSpeed ** 2 + 2 * 4.8 * traction('asphalt', clamp(wetness + storm * 0.25, 0, 1)) * Math.max(0, distance));
 }
 
 /**

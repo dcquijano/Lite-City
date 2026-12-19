@@ -1,7 +1,7 @@
 import { venues } from '../world/Excursions.js';
 import { COAST_STOPS, DEPOT } from '../world/Transit.js';
 import { raceEvents, RaceGrid } from './Rivals.js';
-import { coastJobs } from './Coast.js';
+import { coastJobs, lastFerryMission } from './Coast.js';
 import { Pedestrian, randomOutfit } from '../ai/Pedestrian.js';
 import { fmtMoney, clamp } from '../utils/math.js';
 
@@ -578,6 +578,7 @@ export class MissionSystem {
   constructor(game) {
     this.game = game;
     this.defs = buildMissionDefs(game.layout);
+    this.bonusDefs = [lastFerryMission()];
     this.active = null;
     this.last = null;
     this.progress = {};
@@ -592,14 +593,15 @@ export class MissionSystem {
     this.setStartMarkersVisible(true);
   }
 
-  def(id) { return this.defs.find((d) => d.id === id); }
+  def(id) { return this.defs.find((d) => d.id === id) || this.bonusDefs.find((d) => d.id === id); }
   prog(id) { return this.progress[id] || { completed: false, best: null, count: 0 }; }
 
   get next() { return this.defs.find(d => !this.progress[d.id]?.completed) || this.replay; }
 
   selectReplay(id) {
     const def = this.def(id);
-    if (!def || this.active || this.defs.some(d=>!this.progress[d.id]?.completed)) return false;
+    if (!def || (!def.bonus && (this.active || this.defs.some(d=>!this.progress[d.id]?.completed)))) return false;
+    if (this.active) return false;
     this.replay = def;
     this.checkpoint = null;
     this.setStartMarkersVisible(true);
@@ -609,7 +611,7 @@ export class MissionSystem {
 
   canStart(def) {
     if(this.game.services?.job||this.game.excursions?.active)return {ok:false,msg:'Finish your current activity first'};
-    if (!def || def !== this.next) return { ok:false, msg:'Follow the current mission first' };
+    if (!def || (!def.bonus && def !== this.next)) return { ok:false, msg:'Follow the current mission first' };
     const g = this.game;
     if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
     if (def.rivals && g.vehicles.list.some(v=>v.active && v!==g.player.inVehicle &&

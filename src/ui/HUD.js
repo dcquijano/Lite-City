@@ -419,10 +419,35 @@ export class HUD {
         for (const pp of g.peds.pool) if (pp.active) pedActive++;
         if (g.fx?.life) for (let i = 0; i < g.fx.life.length; i++) if (g.fx.life[i] > 0) fxActive++;
         const maxMs = g.slowestFrameMs ? g.slowestFrameMs.toFixed(1) : g.frameMsEMA.toFixed(1);
-        e.dev.textContent =
-          `FPS ${Math.round(fps)} (${g.frameMsEMA.toFixed(1)} ms · max ${maxMs} ms) · ${settings.get('quality').toUpperCase()}\n` +
-          `Calls ${calls} · Tris ${(tris / 1000).toFixed(1)}k · Tex ${tex} · Geo ${geos}\n` +
-          `Veh ${vehActive} · Ped ${pedActive} · FX ${fxActive} · Res ${Math.round(g.dynRes * 100)}%`;
+        const cap = g.perfCapture;
+        if (cap?.capturing && g.state === 'playing' && !document.hidden) {
+          cap.recordSample({
+            frameMs: dt * 1000,
+            calls,
+            triangles: tris,
+            geometries: geos,
+            textures: tex,
+            loadedObjects: g.scene?.children?.length ?? (geos + tex),
+            trafficActive: vehActive,
+            pedsActive: pedActive,
+            fxActive,
+            width: g.renderer?.domElement?.width || window.innerWidth,
+            height: g.renderer?.domElement?.height || window.innerHeight,
+            dpr: window.devicePixelRatio || 1,
+            dynResPct: Math.round(g.dynRes * 100),
+          });
+        }
+        this._ensureDevPanel();
+        if (this._devText) {
+          const capText = cap?.capturing ? ` · REC (${cap.frameMs.length})` : '';
+          this._devText.textContent =
+            `FPS ${Math.round(fps)} (${g.frameMsEMA.toFixed(1)} ms · max ${maxMs} ms) · ${settings.get('quality').toUpperCase()}${capText}\n` +
+            `Calls ${calls} · Tris ${(tris / 1000).toFixed(1)}k · Tex ${tex} · Geo ${geos}\n` +
+            `Veh ${vehActive} · Ped ${pedActive} · FX ${fxActive} · Res ${Math.round(g.dynRes * 100)}%`;
+        }
+        if (this._devBtn) {
+          this._devBtn.textContent = cap?.capturing ? 'Stop & Export Report' : 'Capture Run';
+        }
       }
     }
 
@@ -468,6 +493,45 @@ export class HUD {
         this.minimap.draw(this._mapElapsed, g.getBlips(), g.waypoint);
         this._mapElapsed = 0;
       }
+    }
+  }
+
+  _ensureDevPanel() {
+    const dev = this.el.dev;
+    if (!dev || this._devText) return;
+    dev.style.pointerEvents = 'auto';
+    dev.style.zIndex = '40';
+    dev.textContent = '';
+    this._devText = document.createElement('div');
+    this._devText.style.whiteSpace = 'pre-line';
+    this._devBtn = document.createElement('button');
+    this._devBtn.type = 'button';
+    this._devBtn.id = 'dev-capture-btn';
+    this._devBtn.style.cssText = 'margin-top:6px;padding:4px 8px;border:1px solid rgba(255,255,255,0.28);border-radius:6px;background:rgba(15,23,42,0.85);color:#f8fafc;font:600 11px system-ui;cursor:pointer;pointer-events:auto;';
+    this._devBtn.onclick = () => this.togglePerfCapture();
+    dev.append(this._devText, this._devBtn);
+  }
+
+  togglePerfCapture() {
+    const g = this.game;
+    const cap = g.perfCapture;
+    if (!cap) return;
+    if (!cap.capturing) {
+      const rendererName = g.renderer?.capabilities?.isWebGL2 ? 'webgl2' : (g.renderer?.isSoftware ? 'canvas-2d' : 'webgl');
+      cap.start({ label: 'harbor-route', preset: settings.get('quality'), rendererName });
+      this.toast('Perf capture started', 'good', 1400);
+    } else {
+      const json = cap.exportJSON();
+      if (json && typeof document !== 'undefined') {
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `litecity-perf-${settings.get('quality')}-${Date.now()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      this.toast('Perf report exported', 'good', 1800);
     }
   }
 }

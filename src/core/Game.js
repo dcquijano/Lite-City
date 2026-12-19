@@ -33,6 +33,7 @@ import { PoliceManager } from '../police/PoliceManager.js';
 import { MissionSystem } from '../missions/MissionSystem.js';
 import { Economy } from '../economy/Economy.js';
 import { SaveSystem } from '../economy/SaveSystem.js';
+import { PerfCapture } from './PerfCapture.js';
 import { SHOP_META } from '../economy/Shops.js';
 import { AudioManager } from '../audio/AudioManager.js';
 import { UI } from '../ui/UI.js';
@@ -57,6 +58,7 @@ export class Game {
     this.dynRes = 1;
     this.frameMsEMA = 16.7;
     this.slowestFrameMs = 16.7;
+    this.perfCapture = new PerfCapture();
     this._slowResetT = 0;
     this.bench = null;
     this._resCooldownT = 0;
@@ -374,6 +376,7 @@ export class Game {
     this.traffic.populate(true);
     this.peds.populate(true);
     this._autosaveT = 0;
+    this.perfCapture.markStartupComplete();
     this.input.requestLock();
     if (!save) {
       this.hud.subtitle(`${bindingLabel('forward')} Accelerate   ·   ${bindingLabel('left')} / ${bindingLabel('right')} Steer   ·   ${bindingLabel('map')} Map`, 5500);

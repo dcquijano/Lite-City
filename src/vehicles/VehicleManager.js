@@ -114,8 +114,12 @@ export class VehicleManager extends Emitter {
     const v = this.create(rec.type, rec.color, 'owned');
     v.owned = rec;
     v.health = clamp(rec.health ?? v.maxHealth, 1, v.maxHealth);
-    if (typeof rec.fuel === 'number') {
-      v.drivetrain.fuel = clamp(rec.fuel, 0.05, 1) * v.drivetrain.fuelMax;
+    if (typeof rec.fuel === 'number' && Number.isFinite(rec.fuel)) {
+      const fuelNorm = clamp(rec.fuel, 0, 1);
+      v.drivetrain.fuel = fuelNorm * v.drivetrain.fuelMax;
+      v.drivetrain.outOfFuel = v.drivetrain.fuel <= 0.001;
+    } else {
+      v.drivetrain.fuel = v.drivetrain.fuelMax;
       v.drivetrain.outOfFuel = false;
     }
     if (rec.upgrades) v.applyUpgrades(rec.upgrades);

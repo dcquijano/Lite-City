@@ -58,7 +58,7 @@ export class Economy extends Emitter {
   reset(driver = 'kai') {
     this.driver = Object.hasOwn(DRIVERS, driver) ? driver : 'kai';
     this.cash = 1500;
-    this.vehicles = [{ uid: 1, type: 'sedan', color: 0xc0392b, health: 100, x: null, z: null, yaw: 0, destroyed: false }];
+    this.vehicles = [{ uid: 1, type: 'sedan', color: 0xc0392b, health: 100, x: null, z: null, yaw: 0, destroyed: false, fuel: 1 }];
     this.nextUid = 2;
     this.equipped = starter(this.driver);
     this.ownedClothes = new Set([...Object.values(DEFAULT_EQUIP), ...Object.values(this.equipped)]);
@@ -136,7 +136,7 @@ export class Economy extends Emitter {
   }
 
   addVehicle(type, color) {
-    const rec = { uid: this.nextUid++, type, color, health: 999, x: null, z: null, yaw: 0, destroyed: false };
+    const rec = { uid: this.nextUid++, type, color, health: 999, x: null, z: null, yaw: 0, destroyed: false, fuel: 1 };
     this.vehicles.push(rec);
     return rec;
   }
@@ -146,6 +146,7 @@ export class Economy extends Emitter {
       driver: this.driver, cash: this.cash,
       vehicles: this.vehicles.map((v) => ({
         uid: v.uid, type: v.type, color: v.color, health: v.health, x: v.x, z: v.z, yaw: v.yaw, destroyed: v.destroyed,
+        ...(typeof v.fuel === 'number' && Number.isFinite(v.fuel) ? { fuel: Math.max(0, Math.min(1, v.fuel)) } : {}),
         ...(v.upgrades ? { upgrades: v.upgrades } : {}),
       })),
       nextUid: this.nextUid,
@@ -160,7 +161,11 @@ export class Economy extends Emitter {
   fromJSON(d) {
     this.driver = Object.hasOwn(DRIVERS, d.driver) ? d.driver : 'kai';
     this.cash = d.cash ?? 0;
-    this.vehicles = (d.vehicles || []).map((v) => ({ ...v, live: null }));
+    this.vehicles = (d.vehicles || []).map((v) => ({
+      ...v,
+      ...(typeof v.fuel === 'number' && Number.isFinite(v.fuel) ? { fuel: Math.max(0, Math.min(1, v.fuel)) } : {}),
+      live: null,
+    }));
     this.nextUid = d.nextUid || this.vehicles.length + 1;
     this.ownedClothes = new Set(d.ownedClothes || Object.values(DEFAULT_EQUIP));
     this.equipped = { ...DEFAULT_EQUIP, ...(d.equipped || {}) };

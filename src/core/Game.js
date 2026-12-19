@@ -604,12 +604,45 @@ export class Game {
     return null;
   }
 
+  _strandedVehicle() {
+    const p = this.player;
+    if (p.inVehicle) {
+      const v = p.inVehicle;
+      return v.outOfFuel && !v.wrecked && Math.abs(v.speedKmh) < 5 ? v : null;
+    }
+    const nearV = this.vehicles.nearestEnterable();
+    return nearV && nearV.outOfFuel && !nearV.wrecked ? nearV : null;
+  }
+
+  /** Deliver emergency roadside fuel to a stranded vehicle (free goodwill splash if broke). */
+  callRoadsideHelp(v) {
+    if (!v || !v.outOfFuel || v.wrecked) return false;
+    const fee = this.economy.canAfford(45) ? 45 : 0;
+    const frac = fee > 0 ? 0.25 : 0.15;
+    if (fee > 0) this.economy.spend(fee);
+    v.refuel(v.drivetrain.fuelMax * frac);
+    this.audio.click();
+    this.hud.toast(
+      fee > 0
+        ? `Roadside help delivered ${Math.round(frac * 100)}% fuel ($${fee})`
+        : `Roadside help delivered ${Math.round(frac * 100)}% emergency fuel`,
+      'good',
+      2400,
+    );
+    return true;
+  }
+
   interact() {
     const p = this.player;
     const shop = this.nearShop();
     if (shop && !p.inVehicle) {
       this.audio.click();
       this.openShop(shop.key);
+      return;
+    }
+    const stranded = this._strandedVehicle();
+    if (stranded && p.inVehicle) {
+      this.callRoadsideHelp(stranded);
       return;
     }
     const m = !this.mission.active ? this.mission.nearbyStart() : null;
@@ -621,22 +654,29 @@ export class Game {
     if (this.life.interact()) return;
     const civilian = this.peds.talkTarget();
     if (civilian && this.peds.talk(civilian)) return;
-    if (shop && p.inVehicle) this.hud.toast('Get out of the vehicle to enter this shop', 'warn', 1500);
+    if (shop && p.inVehicle) {
+      this.hud.toast('Get out of the vehicle to enter this shop', 'warn', 1500);
+      return;
+    }
+    if (stranded) this.callRoadsideHelp(stranded);
   }
 
   computePrompt() {
     const p = this.player;
     if (!this.canControl || !p.alive) { this.hud.setPrompt(''); return; }
     const shop = this.nearShop();
-    const mission = this.mission.active || (shop && !p.inVehicle) ? null : this.mission.nearbyStart();
+    const strandedInCar = p.inVehicle ? this._strandedVehicle() : null;
+    const mission = this.mission.active || (shop && !p.inVehicle) || strandedInCar ? null : this.mission.nearbyStart();
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
     const social = !shop && !mission && this.life.nearby();
     const civilian = !shop && !mission && !social && this.peds.talkTarget();
     const divert = this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic && (!shop || p.inVehicle);
-    const interact = divert ? 'Divert to clinic' : civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
+    const stranded = strandedInCar || (!shop && !mission && !social && !civilian && !divert ? this._strandedVehicle() : null);
+    const roadsideLabel = this.economy.canAfford(45) ? 'Call roadside fuel ($45)' : 'Call roadside fuel (Free)';
+    const interact = divert ? 'Divert to clinic' : civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : stranded ? roadsideLabel : '';
     const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
       ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
-    const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social) : enter ? vehicle : null;
+    const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social ?? stranded) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
     if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {

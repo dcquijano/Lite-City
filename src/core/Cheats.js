@@ -5,7 +5,7 @@ export const codes = {
   GODMODE: 'Invincibility and no arrests',
   INFINITEAMMO: 'Unlimited ammo without reloading',
   CLEARWANTED: 'Clear all wanted stars',
-  GUNS: 'All weapons and ammunition',
+  GUNS: 'All weapons and ammunition (incl. Heavy MG, Bazooka & Plasma)',
   GILLS: 'Unlimited air',
   SWAT: 'Four wanted stars',
   ARMY: 'Six wanted stars',

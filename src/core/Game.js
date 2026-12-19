@@ -798,9 +798,9 @@ export class Game {
     if (kind === 'busted') {
       fee = Math.min(this.economy.cash, Math.max(100, Math.floor(this.economy.cash * 0.1)));
       spot = { x: S.police.marker.x, z: S.police.marker.z + 2 };
-      for (const id of ['pistol', 'smg', 'shotgun']) {
+      for (const id of WEAPON_ORDER) {
         const w = this.economy.weapons[id];
-        if (w?.owned) w.reserve = Math.floor(w.reserve * 0.5);
+        if (w?.owned && w.reserve) w.reserve = Math.floor(w.reserve * 0.5);
       }
     } else {
       fee = Math.min(this.economy.cash, Math.max(100, Math.floor(this.economy.cash * 0.05)));

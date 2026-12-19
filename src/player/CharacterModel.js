@@ -17,6 +17,7 @@ export const PARAMEDIC_OUTFIT = {
 };
 
 const gunCache = new Map();
+const oliveColor = (hex) => hex;
 
 export function gunGeometry(kind) {
   if (gunCache.has(kind)) return gunCache.get(kind);
@@ -47,6 +48,31 @@ export function gunGeometry(kind) {
     b.box(0, -0.42, 0.05, 0.044, 0.68, 0.046, metal);
     b.box(0, -0.26, 0.015, 0.065, 0.26, 0.065, wood); // pump grip
     b.box(0, 0.02, 0.0, 0.065, 0.22, 0.095, wood); // stock
+  } else if (kind === 'minigun') {
+    const gunmetal = 0x2d333b, brass = 0xd8a642;
+    b.box(0, -0.08, 0.04, 0.13, 0.28, 0.14, dark); // receiver housing
+    b.box(0.08, -0.06, -0.04, 0.10, 0.14, 0.16, oliveColor(0x3a4834)); // ammo drum
+    b.box(0.06, -0.06, 0.02, 0.06, 0.05, 0.06, brass); // belt feed
+    // Rotary multi-barrel cluster
+    for (const [bx, bz] of [[0.032, 0.065], [-0.032, 0.065], [0.032, 0.015], [-0.032, 0.015]]) {
+      b.cyl(bx, -0.44, bz, 0.016, 0.016, 0.56, 6, gunmetal);
+    }
+    b.cyl(0, -0.56, 0.04, 0.055, 0.055, 0.04, 8, metal); // barrel clamp collar
+  } else if (kind === 'bazooka') {
+    const od = 0x45583a, warhead = 0xb53024;
+    b.cyl(0, -0.18, 0.06, 0.072, 0.072, 1.06, 10, od); // main launch tube
+    b.cyl(0, 0.34, 0.06, 0.088, 0.074, 0.12, 10, dark); // rear exhaust flare
+    b.cyl(0, -0.70, 0.06, 0.086, 0.072, 0.10, 10, dark); // front blast bell
+    b.cyl(0, -0.78, 0.06, 0.042, 0.056, 0.14, 8, warhead); // visible rocket tip
+    b.box(0, -0.18, -0.03, 0.045, 0.06, 0.12, dark); // forward grip
+    b.box(0.075, -0.34, 0.08, 0.04, 0.14, 0.06, metal); // optic sight
+  } else if (kind === 'plasma') {
+    const hull = 0xdce4ee, core = 0x26e8ff, navy = 0x1e2b3c;
+    b.box(0, -0.22, 0.04, 0.072, 0.62, 0.11, navy); // core frame
+    b.box(0, -0.16, 0.07, 0.082, 0.44, 0.065, hull); // sleek white upper shroud
+    b.box(0, -0.36, 0.045, 0.086, 0.32, 0.035, core); // glowing plasma rail coils
+    b.box(0, -0.02, -0.045, 0.045, 0.09, 0.13, core); // energy cell
+    b.box(0, -0.12, 0.125, 0.042, 0.16, 0.045, navy); // holo sight
   } else if (kind === 'bat') {
     b.cyl(0, -0.68, 0.01, 0.038, 0.024, 0.48, 7, 0xc79858);
     b.cyl(0, -0.2, 0.01, 0.024, 0.018, 0.22, 7, 0x5c3c22);
@@ -178,7 +204,8 @@ export class CharacterModel {
     }
 
     const speed = st.speed || 0;
-    const twoHand = this.weaponKind === 'smg' || this.weaponKind === 'shotgun' || this.weaponKind === 'rifle';
+    const twoHand = this.weaponKind === 'smg' || this.weaponKind === 'shotgun' || this.weaponKind === 'rifle'
+      || this.weaponKind === 'minigun' || this.weaponKind === 'bazooka' || this.weaponKind === 'plasma';
     const ranged = this.weaponKind === 'pistol' || twoHand;
 
     // 1. State machine selection (priority order)

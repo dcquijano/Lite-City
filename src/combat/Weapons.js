@@ -19,6 +19,18 @@ export const WEAPONS = {
     id: 'shotgun', name: 'Shotgun', type: 'ranged', damage: 11, rate: 0.85, mag: 6, spread: 0.075, range: 40, auto: false, reload: 2.2,
     pellets: 8, price: 3200, packSize: 18, packPrice: 130, icon: '🔫', model: 'shotgun', recoil: 1.0, desc: 'Devastating at close range.',
   },
+  minigun: {
+    id: 'minigun', name: 'Heavy MG', type: 'ranged', damage: 18, rate: 0.055, mag: 100, spread: 0.028, range: 120, auto: true, reload: 2.8,
+    pellets: 1, price: 5400, packSize: 120, packPrice: 260, icon: '🔫', model: 'minigun', recoil: 0.45, desc: 'Belt-fed rotary machine gun with shredding fire rate.',
+  },
+  bazooka: {
+    id: 'bazooka', name: 'Bazooka', type: 'ranged', damage: 155, rate: 1.35, mag: 1, spread: 0.008, range: 150, auto: false, reload: 2.3,
+    pellets: 1, projectile: 'rocket', blastRadius: 6.8, price: 8500, packSize: 4, packPrice: 450, icon: '🚀', model: 'bazooka', recoil: 1.4, desc: 'Shoulder-fired anti-armor rocket launcher.',
+  },
+  plasma: {
+    id: 'plasma', name: 'Plasma Rifle', type: 'ranged', damage: 46, rate: 0.16, mag: 24, spread: 0.006, range: 145, auto: true, reload: 1.9,
+    pellets: 1, energy: true, price: 11000, packSize: 48, packPrice: 340, icon: '⚡', model: 'plasma', recoil: 0.22, desc: 'Experimental coastal energy rifle that melts armor.',
+  },
 };
 
-export const WEAPON_ORDER = ['fist', 'bat', 'pistol', 'smg', 'shotgun'];
+export const WEAPON_ORDER = ['fist', 'bat', 'pistol', 'smg', 'shotgun', 'minigun', 'bazooka', 'plasma'];

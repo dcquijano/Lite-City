@@ -362,6 +362,16 @@ export class AudioManager {
     if (kind === 'shotgun') {
       this._noise(0.35, { type: 'lowpass', f0: 4500, f1: 200, gain: 0.8 * a, dest });
       this._tone(95, 0.25, { type: 'sine', gain: 0.6 * a, f1: 35, dest });
+    } else if (kind === 'minigun') {
+      this._noise(0.11, { type: 'bandpass', f0: 3600, f1: 480, q: 0.75, gain: 0.56 * a, dest });
+      this._tone(128, 0.09, { type: 'sawtooth', gain: 0.36 * a, f1: 48, dest });
+    } else if (kind === 'bazooka') {
+      this._noise(0.48, { type: 'bandpass', f0: 1400, f1: 260, q: 0.65, gain: 0.75 * a, attack: 0.02, dest });
+      this._tone(110, 0.28, { type: 'triangle', gain: 0.55 * a, f1: 42, dest });
+    } else if (kind === 'plasma') {
+      this._tone(1180, 0.16, { type: 'sawtooth', gain: 0.28 * a, f1: 220, dest });
+      this._tone(640, 0.14, { type: 'sine', gain: 0.24 * a, f1: 140, delay: 0.015, dest });
+      this._noise(0.08, { type: 'highpass', f0: 3800, gain: 0.18 * a, dest });
     } else if (kind === 'rifle') {
       this._noise(0.17, { type: 'bandpass', f0: 4500, f1: 650, q: 0.85, gain: 0.64 * a, dest });
       this._tone(180, 0.14, { type: 'sine', gain: 0.46 * a, f1: 42, dest });

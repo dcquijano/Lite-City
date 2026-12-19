@@ -35,6 +35,9 @@ export const ACTIONS = {
   weapon3: ['Pistol', 'Digit3'],
   weapon4: ['SMG', 'Digit4'],
   weapon5: ['Shotgun', 'Digit5'],
+  weapon6: ['Heavy MG', 'Digit6'],
+  weapon7: ['Bazooka', 'Digit7'],
+  weapon8: ['Plasma Rifle', 'Digit8'],
   horn: ['Horn / toggle siren', 'KeyH'],
   radio: ['Radio', 'KeyQ'],
   camera: ['Switch camera view', 'KeyV'],
@@ -43,7 +46,7 @@ export const ACTIONS = {
   dance: ['Dance / stop', 'KeyG'],
 };
 
-export const WEAPON_ACTIONS = ['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5'];
+export const WEAPON_ACTIONS = ['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5', 'weapon6', 'weapon7', 'weapon8'];
 export const bindingCode = (action) => settings.get('bindings')?.[action] || ACTIONS[action]?.[1];
 export const keyLabel = (code) => typeof code === 'string' && CODE_FORMAT.test(code)
   ? KEY_LABELS[ALIAS[code] || code] || code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ')

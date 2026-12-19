@@ -16,6 +16,10 @@ const { ACTIONS, rebind } = await import('../src/core/Input.js');
 const { Assets } = await import('../src/core/Assets.js');
 const { Vehicle } = await import('../src/vehicles/Vehicle.js');
 const { PhysicsWorld } = await import('../src/physics/PhysicsWorld.js');
+const { WEAPONS, WEAPON_ORDER } = await import('../src/combat/Weapons.js');
+const { gunGeometry } = await import('../src/player/CharacterModel.js');
+const { CombatSystem } = await import('../src/combat/CombatSystem.js');
+const { weaponIcon } = await import('../src/ui/icons.js');
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -124,4 +128,56 @@ test('Last Ferry bonus mission preserves 16-mission campaign order with valid co
   assert.equal(ferry.name, 'Last Ferry');
   assert.equal(ferry.bonus, true);
   assert.ok(ferry.stages.length >= 2);
+});
+
+test('Heavy MG, Bazooka and Plasma Rifle have valid models, icons, shops, rocket blast and energy tracers', () => {
+  for (const id of ['minigun', 'bazooka', 'plasma']) {
+    assert.ok(WEAPON_ORDER.includes(id));
+    assert.ok(WEAPONS[id].price > 0);
+    const geo = gunGeometry(id);
+    assert.ok(geo.attributes.position.count > 0);
+    assert.ok(weaponIcon(id).includes('<svg'));
+  }
+
+  const explosions = [];
+  const scene = new THREE.Scene();
+  const game = {
+    scene,
+    time: 10,
+    cheats: {},
+    camera: new THREE.PerspectiveCamera(),
+    layout: { inWater: () => false },
+    physics: { raycast: (ox, oy, oz, dx, dy, dz, maxD) => (ox + dx * maxD >= 8 ? { t: 2, nx: -1, ny: 0, nz: 0, owner: null } : null) },
+    player: { alive: true, x: 0, y: 0, z: 0, yaw: 0, crouch: false, speedNow: 0, anim: {}, model: { setWeapon() {} } },
+    economy: {
+      equippedWeapon: 'bazooka',
+      weapons: {
+        fist: { owned: true, mag: 0, reserve: 0 },
+        bazooka: { owned: true, mag: 1, reserve: 3 },
+        plasma: { owned: true, mag: 24, reserve: 48 },
+      },
+    },
+    cam: { yaw: 0, getAimRay: () => ({ ox: 0, oy: 1.5, oz: -2, dx: 1, dy: 0, dz: 0 }), addShake() {} },
+    audio: { gunshot() {}, explosion() {}, click() {}, reload() {}, empty() {}, crash() {} },
+    fx: { emit() {}, sparks() {}, explosion() {}, smoke() {}, fire() {}, puff() {}, waterSplash() {} },
+    effects: { flashMuzzle() {}, ejectShell() {}, addBulletDecal() {} },
+    peds: { notify() {} },
+    police: { reportCrime() {} },
+    traffic: { panicNear() {} },
+    hud: { updateWeapon() {}, hitMarker() {}, toast() {} },
+    getTargets: () => [],
+    onExplosion: (x, z, r, d) => explosions.push({ x, z, r, d }),
+  };
+  const combat = new CombatSystem(game);
+  combat.fire();
+  assert.equal(combat.rockets.length, 1);
+  for (let i = 0; i < 20 && combat.rockets.length > 0; i++) combat.update(0.05);
+  assert.equal(combat.rockets.length, 0);
+  assert.equal(explosions.length, 1);
+  assert.ok(explosions[0].r >= 6);
+
+  combat.select('plasma');
+  combat.fire();
+  assert.ok(combat.pNext === 1);
+  combat.dispose();
 });

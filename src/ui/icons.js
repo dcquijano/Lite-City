@@ -24,6 +24,21 @@ export const WEAPON_SVG = {
     '<path d="M4 29l24-9h58l12-5h16v6h-14l-6 4H34l-28 12c-3 1-4 0-4-3z"/>' +
     '<rect x="52" y="26" width="26" height="6" rx="2" fill="#000" fill-opacity=".3"/>',
   ),
+  minigun: wWrap(
+    '<path d="M6 21h18l6-5h28l4 4h48v8H62l-4 4H40l-4 9H24l4-9H16l-10-4z"/>' +
+    '<rect x="34" y="29" width="16" height="12" rx="2"/>' +
+    '<path d="M64 22h44M64 26h44" stroke="#000" stroke-opacity=".4" stroke-width="1.8"/>',
+  ),
+  bazooka: wWrap(
+    '<path d="M4 17l7-2v18l-7-2zM11 19h84l6-3v16l-6-3H11z"/>' +
+    '<path d="M101 20l13 4-13 4z"/>' +
+    '<rect x="44" y="29" width="7" height="11" rx="1"/><rect x="68" y="13" width="6" height="6" rx="1"/>',
+  ),
+  plasma: wWrap(
+    '<path d="M8 22l18-7h66l16 4v7l-16 4H66l-5 12H48l4-12H26L8 27z"/>' +
+    '<rect x="58" y="19" width="32" height="4" rx="2" fill="#32ebff"/>' +
+    '<rect x="36" y="11" width="18" height="4" rx="1"/>',
+  ),
 };
 
 export const UI_SVG = {

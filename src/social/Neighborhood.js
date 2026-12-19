@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { COAST_STOPS } from '../world/Transit.js';
+import { ResidentRoutines } from './ResidentRoutines.js';
+
+export const BUS_CAPACITY = 8;
 
 function nearest(list, p, limit, valid = () => true) {
   let result;
@@ -32,14 +35,64 @@ export class Neighborhood {
       return cap;
     });
     this.doors=game.layout.buildings.filter(b=>b.y0===0 && b.storefront && b.w>=11).map(b=>({x:b.x,z:b.z+b.d/2+.2}));
+    this.routines = new ResidentRoutines();
+    this.residentModels = new Map();
+    for (const r of this.routines.residents) {
+      const m = new CharacterModel(game.assets, r.outfit);
+      m.group.visible = false;
+      this.residentModels.set(r.id, m);
+    }
+    this.busPassengers = new WeakMap();
+    this.stopQueues = new Map();
+    this._nextRiderId = 1;
     this.reset();
   }
   reset() {
     this.bus=this.lastStop=this.partner=this.door=this.bench=null;
-    this.exiting=false;
+    this.busPhase = 'idle'; // idle | exiting | boarding
+    this.doorBlocked = false;
     this.timer=this.progress=0;
+    this._initStopQueues();
     for(const a of this.cast){this.g.scene.add(a.group);a.group.visible=false;}
+    for(const m of this.residentModels.values()){m.group.removeFromParent();m.group.visible=false;}
     for(const u of this.umbrellas)u.removeFromParent();
+  }
+
+  _initStopQueues() {
+    this.stopQueues.clear();
+    const stopNames = COAST_STOPS.map((s) => s.name);
+    for (let i = 0; i < COAST_STOPS.length; i++) {
+      const s = COAST_STOPS[i];
+      const q = [];
+      for (let k = 0; k < 2; k++) {
+        const dest = stopNames[(i + 1 + (i === 0 ? 0 : k)) % stopNames.length];
+        q.push({ id: this._nextRiderId++, dest });
+      }
+      this.stopQueues.set(s.name, q);
+    }
+  }
+
+  getBusManifest(bus) {
+    if (!bus) return [];
+    let list = this.busPassengers.get(bus);
+    if (!list) {
+      list = [];
+      this.busPassengers.set(bus, list);
+    }
+    return list;
+  }
+
+  isDoorwayBlocked(bus) {
+    if (!bus) return false;
+    const dx = bus.x + 1.8 * Math.cos(bus.yaw) + 3 * Math.sin(bus.yaw);
+    const dz = bus.z - 1.8 * Math.sin(bus.yaw) + 3 * Math.cos(bus.yaw);
+    const p = this.g?.player;
+    if (p && !p.inVehicle && Math.hypot(p.x - dx, p.z - dz) < 1.35) return true;
+    const pool = this.g?.peds?.pool || [];
+    for (const ped of pool) {
+      if (ped.active && ped.alive && Math.hypot(ped.x - dx, ped.z - dz) < 1.05) return true;
+    }
+    return false;
   }
   place(a,x,z,yaw,dt,speed=0,seated=false) {
     a.group.visible=true;
@@ -49,6 +102,26 @@ export class Neighborhood {
   }
   update(dt) {
     const g=this.g,p=g.player,[reader,friend,shopper,rider]=this.cast;
+    const focus = g.activeFocus || p;
+    this.routines.step(dt, {
+      hour: g.env?.hour ?? 12,
+      rainF: g.env?.rainF ?? 0,
+      roadClosed: !!g.traffic?.closedNodes?.size,
+      busDelayed: false,
+    });
+    for (const r of this.routines.residents) {
+      const m = this.residentModels.get(r.id);
+      if (!m) continue;
+      const nearby = Math.hypot(r.x - focus.x, r.z - focus.z) < 55;
+      r.visible = nearby;
+      m.group.visible = nearby;
+      if (nearby) {
+        if (m.group.parent !== g.scene) g.scene.add(m.group);
+        this.place(m, r.x, r.z, r.yaw, dt, r.speed, false);
+      } else if (m.group.parent) {
+        m.group.removeFromParent();
+      }
+    }
     this.timer-=dt;
     if(this.timer<=0){
       this.timer=.65;
@@ -92,29 +165,97 @@ export class Neighborhood {
       g.scene.add(rider.group);
       this.bus=this.lastStop=null;
       this.progress=0;
-      this.exiting=false;
+      this.busPhase='idle';
+      this.doorBlocked=false;
       return;
     }
+    const manifest = this.getBusManifest(bus);
     const stop=nearest(COAST_STOPS,bus,9);
     if(!stop)this.lastStop=null;
-    if(this.progress===1 && (!stop||stop===this.lastStop||Math.abs(bus.speed)>.6)){
-      bus.doorBusy = false;
-      if(rider.group.parent!==bus.tilt)bus.tilt.add(rider.group);
-      rider.group.position.set(-.55,.55,-1.5);
-      rider.group.rotation.y=0;
-      rider.group.visible=true;
-      rider.update(dt,{drive:true});
+
+    // Show seated onboard passenger when moving or idle between stops
+    const showSeated = () => {
+      if (manifest.length > 0 && bus.tilt) {
+        if (rider.group.parent !== bus.tilt) bus.tilt.add(rider.group);
+        rider.group.position.set(-.55, .55, -1.5);
+        rider.group.rotation.y = 0;
+        rider.group.visible = true;
+        rider.update(dt, { drive: true });
+      }
+    };
+
+    if(!stop||Math.abs(bus.speed)>.6){
+      bus.doorBusy=false;
+      this.progress=0;
+      this.busPhase='idle';
+      this.doorBlocked=false;
+      showSeated();
       return;
     }
-    if(!stop||Math.abs(bus.speed)>.6){bus.doorBusy=false;this.progress=0;this.exiting=false;return;}
-    if(this.progress===1)this.exiting=true;
-    if(!this.progress && stop===this.lastStop){bus.doorBusy=false;return;}
+
+    if (stop === this.lastStop && this.busPhase === 'idle') {
+      bus.doorBusy = false;
+      showSeated();
+      return;
+    }
+
+    const queue = this.stopQueues.get(stop.name) || [];
+    const exitingIdx = manifest.findIndex((r) => r.dest === stop.name);
+
+    // Choose phase: exit-first, then board queued passengers up to BUS_CAPACITY
+    if (this.busPhase === 'idle') {
+      if (exitingIdx >= 0) this.busPhase = 'exiting';
+      else if (queue.length > 0 && manifest.length < BUS_CAPACITY) this.busPhase = 'boarding';
+      else {
+        this.lastStop = stop;
+        bus.doorBusy = false;
+        showSeated();
+        return;
+      }
+      this.progress = this.busPhase === 'exiting' ? 1 : 0;
+    }
+
+    if (this.isDoorwayBlocked(bus)) {
+      bus.doorBusy = true;
+      this.doorBlocked = true;
+      return;
+    }
+    this.doorBlocked = false;
+
     if(rider.group.parent!==g.scene)g.scene.add(rider.group);
     bus.doorBusy = true;
-    this.progress=THREE.MathUtils.clamp(this.progress+(this.exiting?-dt:dt),0,1);
+    const stepRate = this.busPhase === 'exiting' ? -dt * 1.25 : dt;
+    this.progress=THREE.MathUtils.clamp(this.progress+stepRate,0,1);
     const side=3.4-2.4*this.progress;
     this.place(rider,bus.x+side*Math.cos(bus.yaw)+3*Math.sin(bus.yaw),
-      bus.z-side*Math.sin(bus.yaw)+3*Math.cos(bus.yaw),bus.yaw+(this.exiting?1:-1)*Math.PI/2,dt,2);
-    if(this.progress===1||!this.progress){bus.doorBusy=false;this.lastStop=stop;this.exiting=false;}
+      bus.z-side*Math.sin(bus.yaw)+3*Math.cos(bus.yaw),bus.yaw+(this.busPhase==='exiting'?1:-1)*Math.PI/2,dt,2);
+
+    if (this.busPhase === 'exiting' && this.progress === 0) {
+      if (exitingIdx >= 0) manifest.splice(exitingIdx, 1);
+      // Replenish a departing passenger into the stop's next queue so stops stay active
+      const stopNames = COAST_STOPS.map((s) => s.name).filter((n) => n !== stop.name);
+      if (queue.length < 4 && stopNames.length) {
+        queue.push({ id: this._nextRiderId++, dest: stopNames[this._nextRiderId % stopNames.length] });
+      }
+      this.busPhase = manifest.some((r) => r.dest === stop.name) ? 'idle' : 'done';
+    } else if (this.busPhase === 'boarding' && this.progress === 1) {
+      if (queue.length > 0 && manifest.length < BUS_CAPACITY) {
+        manifest.push(queue.shift());
+      }
+      this.busPhase = (queue.length > 0 && manifest.length < BUS_CAPACITY) ? 'idle' : 'done';
+    }
+
+    if (this.busPhase === 'done') {
+      bus.doorBusy = false;
+      this.lastStop = stop;
+      this.busPhase = 'idle';
+      this.progress = 0;
+      if (manifest.length > 0) showSeated();
+      else {
+        rider.group.removeFromParent();
+        rider.group.visible = false;
+        g.scene.add(rider.group);
+      }
+    }
   }
 }

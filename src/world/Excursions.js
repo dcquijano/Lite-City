@@ -6,6 +6,19 @@ import { RUNWAY } from './CityLayout.js';
 
 export const venues = {house:['Sunset house',1200],mall:['Pier market',4500],cafe:['Marina café',2200]};
 export const rentals = {boat:'Speedboat',ski:'Jet ski',plane:'Seaplane',heli:'Helicopter',garage:'Underground parking & tunnel'};
+export const MARINA_BERTHS = {
+  boat: { id: 'boat', x: 113.5, z: 284, yaw: Math.PI, name: 'Speedboat' },
+  ski: { id: 'ski', x: 122.5, z: 284, yaw: Math.PI, name: 'Jet ski' },
+};
+
+/**
+ * Shared ocean wave height matching the vertex displacement in Assets.js (m.water):
+ *   baseY (0.09) + sin(x * 0.11 + t * 1.45) * cos(z * 0.09 + t * 1.1) * 0.065 * clamp(depth / 8, 0, 1)
+ */
+export function sampleWaterSurface(x, z, t, depth = 8) {
+  const wDepth = clamp(depth / 8, 0, 1);
+  return 0.09 + Math.sin(x * 0.11 + t * 1.45) * Math.cos(z * 0.09 + t * 1.1) * 0.065 * wDepth;
+}
 const clamp=THREE.MathUtils.clamp;
 const cream=0xfff1cf,blue=0x285468,teal=0x22aeac,red=0xe35039,gold=0xf6b849;
 
@@ -33,7 +46,7 @@ export class Excursions {
       if(g.layout.insideBuilding(x,z,.65)||g.layout.inWater(x,z))continue;
       const old=this.entrances[id];
       if(!old||Math.hypot(x,z-180)<Math.hypot(old.x,old.z-180))
-        this.entrances[id]={x,z,id,key:'venue',label:'Enter '+venues[id][0]};
+        this.entrances[id]={x,z,id,key:'venue',label:'Enter '+venues[id][0],building:b};
     }
     this.towers=g.layout.buildings.filter(b=>b.h>73);
     this.boxGeo=new THREE.BoxGeometry();
@@ -48,6 +61,10 @@ export class Excursions {
     this.boatHelm=null;
     this.boatPitch=0;
     this.boatRoll=0;
+    this.mooredCraft = new Map();
+    for (const [id, b] of Object.entries(MARINA_BERTHS)) {
+      this.mooredCraft.set(id, { id, x: b.x, z: b.z, yaw: b.yaw, moored: true, mesh: null });
+    }
     this.label=document.createElement('div');
     this.label.style.cssText='position:fixed;top:8%;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:#102335ed;color:white;pointer-events:none;text-align:center;font:600 14px system-ui;z-index:5';
     preloadExcursionModels();
@@ -65,6 +82,12 @@ export class Excursions {
   }
   reset(owned){
     this.exit();
+    for (const craft of this.mooredCraft.values()) {
+      if (craft.mesh) {
+        craft.mesh.removeFromParent();
+        craft.mesh = null;
+      }
+    }
     this.owned=new Set(Object.keys(venues).filter(k=>Array.isArray(owned)&&owned.includes(k)));
   }
   buy(id){
@@ -80,10 +103,161 @@ export class Excursions {
     parent.add(mesh);
     return mesh;
   }
-  /** Multi-point wave elevation helper used by speedboat buoyancy physics. */
+  /** Multi-point wave elevation helper sampling the same waves as visible ocean water. */
   waveHeight(x, z, t) {
-    return Math.sin(x * 0.24 + t * 2.1) * 0.08 + Math.cos(z * 0.19 + t * 1.65) * 0.09
-      + Math.sin((x + z) * 0.42 - t * 2.8) * 0.035;
+    const depth = this.g?.layout?.waterDepthAt ? this.g.layout.waterDepthAt(x, z) : 8;
+    return sampleWaterSurface(x, z, t, depth);
+  }
+
+  _buildCraftVisual(parent, id, includeAvatar = true) {
+    const box = (...args) => this.box(parent, ...args);
+    const jet = id === 'ski';
+    if (id === 'boat' && _boatTemplate) {
+      const hull = _boatTemplate.clone(true);
+      parent.add(hull);
+      hull.traverse((o) => {
+        if (o.name === 'Propeller') this.boatProp = o;
+        else if (o.name === 'SteeringWheel') this.boatHelm = o;
+      });
+      if (includeAvatar) {
+        parent.add(this.avatar.group);
+        this.avatar.group.position.set(0.36, 0.36, -0.34);
+        this.avatar.group.rotation.y = 0;
+      }
+      return;
+    }
+    box(0, .1, 0, jet ? 1 : 2.2, .55, jet ? 2.6 : 5, jet ? gold : teal);
+    box(0, .52, jet ? .6 : 1.55, jet ? .8 : 2, .48, jet ? .8 : 1.7, cream);
+    box(0, .92, jet ? .46 : .87, jet ? .72 : 1.93, .4, .15, blue).rotation.x = -.32;
+    box(0, .45, -.44, jet ? .51 : 1.8, .3, 1.15, blue);
+    if (includeAvatar) {
+      parent.add(this.avatar.group);
+      this.avatar.group.position.set(0, .17, -.4);
+      this.avatar.group.rotation.y = 0;
+    }
+  }
+
+  syncWorldCraft(time = 0) {
+    if (!this.g?.scene) return;
+    for (const craft of this.mooredCraft.values()) {
+      const hide = this.active === craft.id;
+      if (!craft.mesh && !hide) {
+        const g = new THREE.Group();
+        this._buildCraftVisual(g, craft.id, false);
+        this.g.scene.add(g);
+        craft.mesh = g;
+      }
+      if (craft.mesh) {
+        craft.mesh.visible = !hide;
+        if (!hide) {
+          const h = this.waveHeight(craft.x, craft.z, time);
+          craft.mesh.position.set(craft.x, h, craft.z);
+          craft.mesh.rotation.set(0, craft.yaw, Math.sin(time * 1.4 + craft.x) * 0.025);
+        }
+      }
+    }
+  }
+
+  nearestBoardable(p) {
+    if (!p || this.active) return null;
+    let best = null, bd = 5.4;
+    for (const craft of this.mooredCraft.values()) {
+      const d = Math.hypot(craft.x - p.x, craft.z - p.z);
+      if (d < bd) { bd = d; best = craft; }
+    }
+    return best;
+  }
+
+  isWatercraftActive() {
+    return this.active === 'boat' || this.active === 'ski';
+  }
+
+  canReturnAtMarina() {
+    if (!this.isWatercraftActive()) return false;
+    const berth = MARINA_BERTHS[this.active];
+    const p = this.body?.position;
+    return !!berth && !!p && Math.hypot(p.x - berth.x, p.z - berth.z) <= 8.5;
+  }
+
+  isCraftGrounded() {
+    if (!this.isWatercraftActive() || !this.g?.layout?.waterDepthAt) return false;
+    const p = this.body.position;
+    return this.g.layout.waterDepthAt(p.x, p.z) <= 1.05;
+  }
+
+  recoverCraft() {
+    if (!this.isWatercraftActive()) return false;
+    const p = this.body.position;
+    const layout = this.g.layout;
+    if (!layout?.waterDepthAt) return false;
+    for (const r of [3.5, 6, 9, 13]) {
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const tx = p.x + Math.sin(ang) * r;
+        const tz = p.z + Math.cos(ang) * r;
+        if (Math.abs(tx) < 680 && tz < 465 && layout.waterDepthAt(tx, tz) > 1.5) {
+          p.x = tx; p.z = tz;
+          this.speed = 0;
+          this.g.hud?.toast('Boat floated clear to deeper water', 'good', 1600);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  boardCraft(id) {
+    const craft = this.mooredCraft.get(id);
+    if (!craft) return false;
+    return this.start(id, { x: craft.x, z: craft.z, yaw: craft.yaw });
+  }
+
+  disembark() {
+    if (!this.isWatercraftActive()) return false;
+    const g = this.g;
+    const p = this.body.position;
+    const id = this.active;
+    const craft = this.mooredCraft.get(id);
+    if (craft) {
+      craft.x = p.x; craft.z = p.z; craft.yaw = this.yaw;
+      const berth = MARINA_BERTHS[id];
+      craft.moored = !!berth && Math.hypot(p.x - berth.x, p.z - berth.z) <= 8.5;
+    }
+
+    let exitX = p.x + Math.cos(this.yaw) * 2.1;
+    let exitZ = p.z - Math.sin(this.yaw) * 2.1;
+    const piers = [g.layout?.beach?.marinaPier, g.layout?.beach?.pier].filter(Boolean);
+    for (const pier of piers) {
+      const clampedZ = clamp(p.z, pier.z0 + 1, pier.z1 - 1);
+      if (Math.abs(p.x - pier.x) < pier.w * 0.5 + 6.5 && p.z >= pier.z0 - 2 && p.z <= pier.z1 + 2) {
+        exitX = pier.x;
+        exitZ = clampedZ;
+        break;
+      }
+    }
+
+    this.exit(false);
+    g.player.teleport(exitX, exitZ, this.yaw);
+    g.hud?.toast(craft?.moored ? 'Moored and stepped onto the pier' : 'Disembarked · Swim back to climb aboard', 'info', 1800);
+    return true;
+  }
+
+  returnRental() {
+    if (!this.isWatercraftActive()) return false;
+    const id = this.active;
+    const berth = MARINA_BERTHS[id];
+    const craft = this.mooredCraft.get(id);
+    if (craft && berth) {
+      craft.x = berth.x; craft.z = berth.z; craft.yaw = berth.yaw; craft.moored = true;
+    }
+    const g = this.g;
+    const pier = g.layout?.beach?.marinaPier;
+    this.exit(false);
+    if (pier) {
+      g.player.teleport(pier.x, clamp(berth ? berth.z : 274, pier.z0 + 1, pier.z1 - 1), Math.PI);
+    }
+    g.hud?.toast(`${rentals[id]} returned to Marina berth`, 'good', 1800);
+    return true;
   }
   interior(id){
     this.cafeDoor = null;
@@ -218,9 +392,44 @@ export class Excursions {
     g.hud?.toast('Ordered espresso & pastry · +25 HP, +6 Happiness', 'good', 2400);
     return true;
   }
-  start(id){
+  static CAFE_FURNITURE_BOXES = [
+    // Main service counter + espresso bar
+    { minX: -3.2, maxX: 3.2, minZ: -3.1, maxZ: -1.25 },
+    // Left window table & patron seating
+    { minX: -4.0, maxX: -2.0, minZ: 0.35, maxZ: 2.15 },
+    // Right window table & chairs
+    { minX: 2.0, maxX: 4.0, minZ: 0.35, maxZ: 2.15 },
+  ];
+
+  resolveCafeWalk(nx, nz, radius = 0.38) {
+    let x = clamp(nx, -4.4, 4.4);
+    let z = clamp(nz, -1.1, 4.1);
+    for (const box of Excursions.CAFE_FURNITURE_BOXES) {
+      const minX = box.minX - radius, maxX = box.maxX + radius;
+      const minZ = box.minZ - radius, maxZ = box.maxZ + radius;
+      if (x > minX && x < maxX && z > minZ && z < maxZ) {
+        const dxL = x - minX, dxR = maxX - x;
+        const dzT = z - minZ, dzB = maxZ - z;
+        const m = Math.min(dxL, dxR, dzT, dzB);
+        if (m === dxL) x = minX;
+        else if (m === dxR) x = maxX;
+        else if (m === dzT) z = minZ;
+        else z = maxZ;
+      }
+    }
+    return { x, z };
+  }
+
+  isCafeDoorBlocked() {
+    const ent = this.entrances.cafe;
+    const vehicles = this.g?.vehicles?.list;
+    if (!ent || !vehicles) return false;
+    return vehicles.some((v) => v.active && !v.wrecked && Math.hypot(v.x - ent.x, v.z - ent.z) < 2.2);
+  }
+
+  start(id, spawnOverride = null){
     const g=this.g;
-    if(this.active||!g.life.canTravel)return;
+    if(this.active||!g.life.canTravel)return false;
     g.life.park();
     this.active=id;
     this.room=!!venues[id];
@@ -232,9 +441,20 @@ export class Excursions {
     this.body=this.room?this.avatar.group:new THREE.Group();
     this.root.add(this.body);
     g.scene.add(this.root);
-    this.root.position.y=this.indoor?220:0;
-    this.body.position.set(0,this.air ? .35 : 0,this.air?RUNWAY.z:this.indoor?(id==='cafe'?2.8:-4):340);
-    if(this.air)this.yaw=Math.PI/2;
+    if (id === 'cafe' && this.entrances.cafe) {
+      const ent = this.entrances.cafe;
+      const gy = g.layout?.groundY ? g.layout.groundY(ent.x, ent.z) : 0;
+      this.root.position.set(ent.x, gy, ent.z - 4.4);
+    } else {
+      this.root.position.set(0, this.indoor ? 220 : 0, 0);
+    }
+    if (spawnOverride) {
+      this.body.position.set(spawnOverride.x, 0, spawnOverride.z);
+      this.yaw = spawnOverride.yaw ?? 0;
+    } else {
+      this.body.position.set(0, this.air ? .35 : 0, this.air ? RUNWAY.z : this.indoor ? (id === 'cafe' ? 2.8 : -4) : 340);
+      if (this.air) this.yaw = Math.PI / 2;
+    }
     if(this.indoor)this.interior(id);
     if(!this.room)this.craft(id);
     if(g.state==='paused')g.resume();
@@ -242,7 +462,9 @@ export class Excursions {
     g.hud.hide();
     document.body.append(this.label);
     const cafeHint = id === 'cafe' ? ' · Walk to counter & Space to order coffee ($12)' : '';
-    this.label.textContent=(venues[id]?.[0]||rentals[id])+(id==='plane'?' · Accelerate before takeoff':' · Move / steer')+cafeHint+(this.air?' · Jump to climb · Crouch to descend':'')+' · '+(g.input.touch?'USE':bindingLabel('interact'))+' to return';
+    const waterHint = this.isWatercraftActive() ? ' · F Disembark / Swim · USE Return rental' : '';
+    this.label.textContent=(venues[id]?.[0]||rentals[id])+(id==='plane'?' · Accelerate before takeoff':' · Move / steer')+cafeHint+waterHint+(this.air?' · Jump to climb · Crouch to descend':'')+' · '+(g.input.touch?'USE':bindingLabel('interact'))+' to return';
+    return true;
   }
   update(dt){
     const g=this.g,id=this.active,p=this.body.position;
@@ -251,8 +473,14 @@ export class Excursions {
     this.elapsed+=dt;
     this.cafeOrderCd = Math.max(0, this.cafeOrderCd - dt);
     if(this.room){
-      p.x=clamp(p.x+turn*dt*4,-4.4,4.4);
-      p.z=clamp(p.z+throttle*dt*4,id==='cafe'?-0.8:-6,id==='cafe'?3.4:7);
+      if (id === 'cafe') {
+        const nextPos = this.resolveCafeWalk(p.x + turn * dt * 4, p.z + throttle * dt * 4);
+        p.x = nextPos.x;
+        p.z = nextPos.z;
+      } else {
+        p.x=clamp(p.x+turn*dt*4,-4.4,4.4);
+        p.z=clamp(p.z+throttle*dt*4,-6,7);
+      }
       if(turn||throttle)this.body.rotation.y=Math.atan2(turn,throttle);
       this.avatar.update(dt,{speed:Math.hypot(turn,throttle)*3});
       if (id === 'cafe') {
@@ -264,6 +492,16 @@ export class Excursions {
         }
         if (p.z < 0.2 && Math.abs(p.x) < 2.6 && g.input.wasActionPressed('jump')) {
           this.orderCafeCoffee();
+        }
+        // Walking out through the street doorway returns cleanly to the sidewalk
+        if (p.z >= 3.85 && Math.abs(p.x) < 1.35) {
+          if (this.isCafeDoorBlocked()) {
+            p.z = 3.55;
+            g.hud?.toast('Doorway blocked outside — clear the vehicle or press USE', 'warn', 1600);
+          } else {
+            this.exit();
+            return;
+          }
         }
       }
     }else{
@@ -299,13 +537,17 @@ export class Excursions {
         // Multi-point water surface buoyancy (bow, stern, port, starboard)
         const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
         const stormAmp = 1 + (g.env?.stormF || 0) * 1.4;
-        const t = g.time + this.elapsed;
+        const t = g.time;
         const hBow = this.waveHeight(p.x + sy * 2.1, p.z + cy * 2.1, t) * stormAmp;
         const hStern = this.waveHeight(p.x - sy * 2.1, p.z - cy * 2.1, t) * stormAmp;
         const hPort = this.waveHeight(p.x + cy * 1.0, p.z - sy * 1.0, t) * stormAmp;
         const hStbd = this.waveHeight(p.x - cy * 1.0, p.z + sy * 1.0, t) * stormAmp;
         const avgH = (hBow + hStern + hPort + hStbd) * 0.25;
         p.y = avgH;
+
+        if (this.isCraftGrounded() && key('jump')) {
+          this.recoverCraft();
+        }
 
         const accel = (this.speed - prevSpeed) / Math.max(dt, 0.001);
         const bowRise = clamp(-accel * 0.018 - (this.speed / max) * 0.09, -0.18, 0.14);
@@ -336,8 +578,9 @@ export class Excursions {
       this.body.rotation.y=this.yaw;
     }
     const camera=g.camera,reach=this.air?14:this.room?4.6:7.4;
-    camera.position.set(p.x-reach*Math.sin(this.yaw),p.y+this.root.position.y+(this.air?5:id==='garage'?2.6:this.room?2.4:3.6),p.z-reach*Math.cos(this.yaw));
-    camera.lookAt(p.x,p.y+this.root.position.y+1,p.z);
+    const rx = this.root.position.x, ry = this.root.position.y, rz = this.root.position.z;
+    camera.position.set(rx+p.x-reach*Math.sin(this.yaw),ry+p.y+(this.air?5:id==='garage'?2.6:this.room?2.4:3.6),rz+p.z-reach*Math.cos(this.yaw));
+    camera.lookAt(rx+p.x,ry+p.y+1,rz+p.z);
     camera.updateMatrixWorld();
     if(!this.indoor){
       g.city.update(dt,camera.position,g.time+this.elapsed);
@@ -346,14 +589,20 @@ export class Excursions {
   }
   exit(){
     if(!this.active)return;
+    const wasCafe = this.active === 'cafe';
+    const cafeEnt = this.entrances.cafe;
     this.avatar.group.removeFromParent();
     this.server.group.removeFromParent();
     this.patron.group.removeFromParent();
     this.root.removeFromParent();
     this.root.clear();
+    this.root.position.set(0, 0, 0);
     this.label.remove();
     this.active=null;
     this.boatProp=this.boatHelm=this.cafeDoor=null;
+    if (wasCafe && cafeEnt && this.g.player?.teleport && !this.isCafeDoorBlocked()) {
+      this.g.player.teleport(cafeEnt.x, cafeEnt.z, 0);
+    }
     this.g.player.setVisible(true);
     this.g.hud.show();
     this.g.cam.snap=true;

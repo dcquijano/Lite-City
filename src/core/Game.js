@@ -388,9 +388,12 @@ export class Game {
     const p = this.player;
     this.vehicles.syncOwnedRecords();
     const v = p.inVehicle;
+    const cafeFocus = this.excursions?.active === 'cafe' ? this.excursions.focusLocation : null;
     return {
       economy: this.economy.toJSON(),
-      pos: { x: v ? v.x : p.x, z: v ? v.z : p.z, yaw: p.inVehicle ? v.yaw : p.yaw },
+      pos: cafeFocus
+        ? { x: cafeFocus.x, z: cafeFocus.z, yaw: 0 }
+        : { x: v ? v.x : p.x, z: v ? v.z : p.z, yaw: p.inVehicle ? v.yaw : p.yaw },
       health: p.health, armor: p.armor,
       time: this.env.time,
       drivingUid: v?.owned?.uid ?? null,
@@ -533,7 +536,14 @@ export class Game {
       return;
     }
     if(this.excursions.active && this.state==='playing'){
-      if(this.input.matches('interact',code))this.excursions.exit();
+      if(this.input.matches('vehicle',code) && this.excursions.isWatercraftActive()) {
+        this.excursions.disembark();
+        return;
+      }
+      if(this.input.matches('interact',code)) {
+        if (this.excursions.isWatercraftActive() && this.excursions.canReturnAtMarina()) this.excursions.returnRental();
+        else this.excursions.exit();
+      }
       return;
     }
     if (this.input.matches('life',code) && !event?.target?.matches('input, select')) {
@@ -655,6 +665,12 @@ export class Game {
       this.mission.start(m.id);
       return;
     }
+    const craft = !p.inVehicle ? this.excursions.nearestBoardable(p) : null;
+    if (craft) {
+      this.audio.click();
+      this.excursions.boardCraft(craft.id);
+      return;
+    }
     if (this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic) return this.mission.active.divert();
     if (this.life.interact()) return;
     const civilian = this.peds.talkTarget();
@@ -674,14 +690,16 @@ export class Game {
     const mission = this.mission.active || (shop && !p.inVehicle) || strandedInCar ? null : this.mission.nearbyStart();
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
     const social = !shop && !mission && this.life.nearby();
-    const civilian = !shop && !mission && !social && this.peds.talkTarget();
+    const craft = !shop && !mission && !social && !p.inVehicle ? this.excursions.nearestBoardable(p) : null;
+    const civilian = !shop && !mission && !social && !craft && this.peds.talkTarget();
     const divert = this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic && (!shop || p.inVehicle);
-    const stranded = strandedInCar || (!shop && !mission && !social && !civilian && !divert ? this._strandedVehicle() : null);
+    const stranded = strandedInCar || (!shop && !mission && !social && !craft && !civilian && !divert ? this._strandedVehicle() : null);
     const roadsideLabel = this.economy.canAfford(45) ? 'Call roadside fuel ($45)' : 'Call roadside fuel (Free)';
-    const interact = divert ? 'Divert to clinic' : civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : stranded ? roadsideLabel : '';
+    const craftLabel = craft ? `Board ${craft.id === 'ski' ? 'Jet ski' : 'Speedboat'}` : '';
+    const interact = divert ? 'Divert to clinic' : civilian ? 'Talk' : social ? social.label : craftLabel ? craftLabel : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : stranded ? roadsideLabel : '';
     const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
       ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
-    const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social ?? stranded) : enter ? vehicle : null;
+    const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social ?? craft ?? stranded) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
     if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
@@ -1051,6 +1069,7 @@ export class Game {
         }
         this.emergency.update(dt);
         this.services.update(dt);
+        this.excursions.syncWorldCraft?.(this.time);
         this.economy.stats.playTime += dt;
       } else {
         this.vehicles.update(dt);

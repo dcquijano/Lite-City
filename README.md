@@ -2,6 +2,14 @@
 
 Explore twelve districts on foot or by car in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
 
+## Playing version 1.6.0
+
+- Open **City Life** outside missions and police pursuits. Use **GPS** to find the house, market or café entrance, or **Visit** to enter directly. Owned properties pay 5% of their purchase price per completed mission.
+- Select a rental to take an ocean trip, fly from the runway or drive through the garage and tunnel. These activities pause the street simulation. Move with WASD, climb with Space and descend with C. Accelerate the plane before climbing. Descend below cruising altitude over the runway. Press E or tap USE to return.
+- Start a **Firefighter** or **Paramedic** shift from City Life. Stop within 12 metres of the GPS destination for four seconds before 150 seconds elapse to earn $350. Leaving the truck cancels the call.
+- In **Package Run**, use Interact after pickup to divert supplies to the clinic for one free ambulance treatment. Stay on the original route for a time bonus. Coastal jobs retain completed stages on retry. The final campaign mission unlocks replay selection.
+- Stop the bus at a marked coastal stop to pick up a passenger. Wait for boarding before leaving. The passenger gets off at the next stop.
+
 ## Quick start
 
 Use Node.js 20.19+ on the 20.x line or 22.12+ on newer lines. Use a desktop browser with a keyboard and mouse. WebGL 2 provides full lighting. When WebGL 2 is unavailable, a Canvas 2D renderer draws the same world at reduced detail.

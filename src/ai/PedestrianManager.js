@@ -38,7 +38,7 @@ export class PedestrianManager {
     return this.pool.filter((p) => p.active);
   }
   get targetCount() {
-    return Math.min(POOL, Math.round((settings.get('quality') === 'high' ? 60 : 48) * settings.get('pedDensity') * settings.preset.maxPeds));
+    return Math.min(POOL, Math.round((this.game.populationScale ?? 1) * (settings.get('quality') === 'high' ? 60 : 48) * settings.get('pedDensity') * settings.preset.maxPeds));
   }
 
   talkTarget() { return this.conversations.talkTarget(); }
@@ -315,7 +315,6 @@ export class PedestrianManager {
           p.damage(sp * 7 + 8, src, p.x - v.x, p.z - v.z);
           p.kx += v.vx * 0.2; p.kz += v.vz * 0.2;
           if (src === 'player') {
-            g.police.reportCrime(p.alive ? 'hit_ped' : 'kill_ped', p.x, p.z);
             g.audio.thud(p.model.group.position);
           }
         } else if (d < 7 && (p.state === 'walk' || p.state === 'wait' || p.state === 'idle' || p.state === 'cross')) {

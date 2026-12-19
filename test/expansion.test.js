@@ -120,6 +120,31 @@ function simulation() {
   return { sys, game, p: game.player, stats, car };
 }
 
+test('clinic diversion grants care and rent once, and replays unlock after the campaign',()=>{
+  const {sys,game,p}=simulation();
+  assert.equal(sys.selectReplay('package'),false);
+  advanceTo(sys,'package');
+  game.excursions={owned:new Set(['house'])};
+  const cash=game.economy.cash;
+  sys.start('package');
+  const def=sys.def('package');
+  Object.assign(p,def.pickup);
+  sys.update(.1);
+  sys.active.divert();
+  assert.notDeepEqual(sys.active.def.drop,def.drop);
+  Object.assign(p,sys.active.def.drop);
+  sys.update(.1);
+  assert.equal(sys.freeCare,true);
+  assert.equal(game.economy.cash,cash+def.reward+60);
+  sys.fromJSON(Object.fromEntries(sys.defs.map(d=>[d.id,{completed:true}])));
+  assert.ok(sys.selectReplay('package'));
+  assert.equal(sys.next,def);
+  assert.ok(sys.start('package'));
+  assert.equal(sys.active.def.drop,def.drop);
+  sys.complete(sys.active);
+  assert.ok(!sys.next);
+});
+
 test('only the next quest is visible and startable across abort, completion and save reload',()=>{
   const {sys,p}=simulation();
   const [first,second,third]=sys.defs;
@@ -208,6 +233,8 @@ test('park hold resets on departure, cargo breaks only after loading, failures a
   assert.equal(stats.saves, 0);
   assert.equal(game.events._l.get('vehicleImpact').size, 0);
   sys.start('coldchain');
+  assert.equal(sys.active.stage,1);
+  assert.equal(sys.active.integrity,100);
   sys.abort(true);
   assert.equal(game.events._l.get('vehicleImpact').size, 0);
   advanceTo(sys,'solara');

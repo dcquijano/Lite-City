@@ -1,3 +1,4 @@
+import { venues } from '../world/Excursions.js';
 import { COAST_STOPS, DEPOT } from '../world/Transit.js';
 import { raceEvents, RaceGrid } from './Rivals.js';
 import { coastJobs } from './Coast.js';
@@ -114,6 +115,15 @@ class Base {
 }
 
 class Delivery extends Base {
+  divert() {
+    if (this.stage !== 1 || this.clinic) return;
+    this.clinic = true;
+    const h = this.game.layout.specials.hospital.marker;
+    this.def = {...this.def, drop:{x:h.x,z:h.z+6}};
+    this.removeMarker(this.m);
+    this.m = this.marker(this.def.drop.x,this.def.drop.z,0x49edb2,4);
+    this.game.hud.subtitle('Lia · The clinic needs that shipment. I’ll tell the client.',3200);
+  }
   start() {
     this.stage = 0;
     this.left = this.def.limit;
@@ -127,20 +137,23 @@ class Delivery extends Base {
         this.removeMarker(this.m);
         this.m = this.marker(d.drop.x, d.drop.z, 0xff4b4b, 4);
         this.game.audio.pickup();
-        this.game.hud.toast('Package collected — deliver it fast!', 'good', 2500);
+        this.game.hud.subtitle('Lia · The clinic needs these supplies too. Stay on route for a tip or divert for free first aid.',5000);
       }
     } else {
       this.left -= dt;
       this.timer = this.left;
       if (this.left <= 0) return this.fail('The client got tired of waiting');
-      if (this.near(d.drop.x, d.drop.z, 4.5)) this.complete(Math.floor(this.left) * 2, `${Math.floor(this.left)}s left`);
+      if (this.near(d.drop.x, d.drop.z, 4.5)) {
+        if (this.clinic) this.sys.freeCare = true;
+        this.complete(this.clinic ? 0 : Math.floor(this.left)*2, this.clinic ? 'Clinic supplied · Free ambulance call' : 'Boardwalk delivery');
+      }
     }
   }
   objective() {
     const target = this.stage ? this.def.drop : this.def.pickup;
     return {
       title: this.def.name,
-      lines: [this.stage === 0 ? 'Pick up the package' : 'Deliver the package to the boardwalk'],
+      lines: [this.stage === 0 ? 'Pick up the package' : this.clinic ? 'Bring supplies to St. Marina' : 'Deliver to the boardwalk or divert to the clinic'],
       timer: this.stage ? this.left : null,
       distance: this.distanceTo(target.x, target.z),
     };
@@ -467,9 +480,11 @@ class Escape extends Base {
 
 class CoastMission extends Base {
   start() {
-    this.stage = 0;
-    this.left = this.def.limit;
-    this.integrity = 100;
+    const cp = this.sys.checkpoint;
+    const resume = cp?.id === this.def.id && Number.isInteger(cp.stage) && this.def.stages[cp.stage];
+    this.stage = resume ? cp.stage : 0;
+    this.left = resume && Number.isFinite(cp.left) ? Math.min(this.def.limit, Math.max(55,cp.left)) : this.def.limit;
+    this.integrity = resume && Number.isFinite(cp.integrity) ? Math.min(100,Math.max(35,cp.integrity)) : 100;
     this.beginStage();
     if (this.def.fragile) {
       this.unsubscribe = this.game.events.on('vehicleImpact', (v, dv) => {
@@ -519,7 +534,12 @@ class CoastMission extends Base {
     this.removeMarker(p.marker);
     this.remaining.shift();
     if (this.remaining.length) this.pickTarget();
-    else if (++this.stage < this.def.stages.length) this.beginStage();
+    else if (++this.stage < this.def.stages.length) {
+      this.sys.checkpoint = {id:this.def.id, stage:this.stage, left:this.left, integrity:this.integrity};
+      this.beginStage();
+      this.game._autosaveT = 45;
+      this.game.hud.toast('Checkpoint reached · Stage '+(this.stage+1),'good',1500);
+    }
     else {
       if (this.def.effect) this.game.city.landmarks[this.def.effect]();
       const bonus = this.def.fragile ? this.integrity * 6 : Math.floor(this.left) * 4;
@@ -575,9 +595,20 @@ export class MissionSystem {
   def(id) { return this.defs.find((d) => d.id === id); }
   prog(id) { return this.progress[id] || { completed: false, best: null, count: 0 }; }
 
-  get next() { return this.defs.find(d => !this.progress[d.id]?.completed); }
+  get next() { return this.defs.find(d => !this.progress[d.id]?.completed) || this.replay; }
+
+  selectReplay(id) {
+    const def = this.def(id);
+    if (!def || this.active || this.defs.some(d=>!this.progress[d.id]?.completed)) return false;
+    this.replay = def;
+    this.checkpoint = null;
+    this.setStartMarkersVisible(true);
+    this.game.waypoint = {...def.start};
+    return true;
+  }
 
   canStart(def) {
+    if(this.game.services?.job||this.game.excursions?.active)return {ok:false,msg:'Finish your current activity first'};
     if (!def || def !== this.next) return { ok:false, msg:'Follow the current mission first' };
     const g = this.game;
     if (this.active) return { ok: false, msg: 'Finish or abort your current mission first' };
@@ -594,12 +625,15 @@ export class MissionSystem {
     const g = this.game;
     if (!c.ok) { g.hud.toast(c.msg, 'warn', 2200); g.audio.error(); return false; }
     g.waypoint = null;
+    this.intro = 0;
     this.last = def;
     this.startCar = def.travel ? g.player.inVehicle : null;
     const M = TYPES[def.type];
     this.active = new M(this, def);
     this.setStartMarkersVisible(false);
     this.active.start();
+    if (g.camera && !g.input?.touch && !g.player.inVehicle?.speed && !this.checkpoint &&
+        !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) this.intro = 2.4;
     g.hud.banner(def.name, def.brief, 'info', 3800);
     g.hud.subtitle(def.brief, 4800);
     g.audio.checkpoint();
@@ -614,7 +648,7 @@ export class MissionSystem {
 
   // Only road starts are eligible for travel. Preserve the current vehicle and ownership.
   travelTo(def, retry = false) {
-    if (!def || def !== this.next) return false;
+    if (!def || def !== this.next || this.game.services?.job || this.game.excursions?.active) return false;
     const g = this.game, p = g.player;
     const v = p.inVehicle || (retry && !this.startCar?.driver && this.startCar);
     if (!v || !g.vehicles.list.includes(v)) return false;
@@ -668,7 +702,9 @@ export class MissionSystem {
     const t = m.def.limit ? m.def.limit - (m.left ?? 0) : null;
     if (t != null && (pr.best == null || t < pr.best)) pr.best = Math.round(t * 10) / 10;
     this.progress[d.id] = pr;
+    this.checkpoint = this.replay = null;
     g.economy.add(total, 'mission');
+    for(const id of g.excursions?.owned || [])g.economy.add(Math.round(venues[id][1]*.05),'rent');
     g.economy.stats.missionsDone++;
     g.audio.missionComplete();
     g.hud.banner('MISSION PASSED', `${d.name} — ${fmtMoney(total)}${detail ? '  ·  ' + detail : ''}`, 'good', 5000);
@@ -697,6 +733,11 @@ export class MissionSystem {
     if (!this.active) {
       this.checkStartInteract();
       return;
+    }
+    if (this.intro > 0) {
+      const i = g.input;
+      if (['forward','back','left','right','attack','jump'].some(key=>i.isActionDown(key))) this.intro=0;
+      else { this.intro -= dt; return; }
     }
     this.active.update(dt);
     if (this.active) g.hud.setObjective(this.active.objective());

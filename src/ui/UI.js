@@ -422,7 +422,14 @@ export class UI {
     const g = this.game, list = $('mission-list');
     const d = g.mission.active?.def || g.mission.next;
     if (!d) {
-      list.textContent = 'All missions complete. Enjoy free roam!';
+      list.textContent = 'Campaign complete · Choose a replay to mark its start.';
+      for(const def of g.mission.defs){
+        const button=document.createElement('button');
+        button.className='btn inline';
+        button.textContent=def.name;
+        button.onclick=()=>{if(g.mission.selectReplay(def.id))g.resume();};
+        list.appendChild(button);
+      }
       return;
     }
     const guide = g.mission.active ? 'In progress' :

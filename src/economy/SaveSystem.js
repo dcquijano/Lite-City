@@ -22,6 +22,9 @@ function parseSave(raw) {
   try {
     const d = JSON.parse(raw);
     if (!d || typeof d !== 'object' || d.v !== 1) return null;
+    if (!d.economy || typeof d.economy !== 'object' || Array.isArray(d.economy)) return null;
+    if (d.economy.vehicles != null && (!Array.isArray(d.economy.vehicles) ||
+        d.economy.vehicles.some(v=>!v || typeof v.type !== 'string'))) return null;
     return d;
   } catch {
     return null;

@@ -67,6 +67,10 @@ export const VEHICLE_TYPES = {
 
 export const TRAFFIC_TYPES = ['sedan', 'spider', 'summit', 'volta', 'sedan', 'pickup', 'sports', 'motorcycle', 'sedan', 'police'];
 
+for(const [id,name,color] of [['firetruck','Bayside Fire',0xd43129],['towtruck','Marina Recovery',0xf9bb3d]]){
+  VEHICLE_TYPES[id]={...VEHICLE_TYPES.ambulance,id,name,colors:[color],desc:name+' response truck',maxSpeed:34,mass:5400};
+}
+
 const TRIM = 0x181b20, METAL = 0x9aa0a8, CHROME = 0xcfd4dc, DARK = 0x111317, BED = 0x26292e;
 const HEAD = 0xfff6d8, TAIL = 0xff2222, REV = 0xf4f8ff, AMBER = 0xffa818;
 const modelCache = new Map();
@@ -109,6 +113,34 @@ function buildBodies(type, paint) {
   let turret = null, tracks = null, strobes;
 
   switch (type) {
+    case 'towtruck':
+    case 'firetruck': {
+      b.box(0,.58,0,2.27,.62,5.84,paint);
+      b.box(0,1.3,1.84,2.23,1.89,2.1,paint);
+      g.box(0,1.66,1.89,2.25,.82,2.03,0xffffff);
+      b.box(0,.64,2.94,1.3,.48,.07,TRIM);
+      for(const s of [-1,1]){
+        head.box(.87*s,.66,2.94,.33,.28,.06,0xffffff);
+        tail.box(.9*s,.59,-2.94,.28,.19,.06,0xffffff);
+        rev.box(.63*s,.59,-2.94,.14,.19,.06,0xffffff);
+        (s<0?indL:indR).box(s*1.05,.95,2.93,.13,.14,.06,0xffffff);
+      }
+      if(type==='firetruck'){
+        b.box(0,1.44,-1.06,2.21,1.38,3.65,paint);
+        for(const s of [-1,1]){
+          b.box(.42*s,2.24,-1,.08,.1,3.72,CHROME);
+          for(let i=0;i<3;i++)b.box(1.12*s,1.39,.12-i*1.16,.05,.95,1.03,METAL);
+        }
+        for(let i=0;i<9;i++)b.box(0,2.24,.55-i*.4,.82,.07,.07,CHROME);
+      }else{
+        b.box(0,1.54,.4,.48,1.72,.56,TRIM);
+        b.box(0,2.29,-1.21,.28,.28,3.76,paint);
+        b.box(0,1.63,-3.04,.08,1.22,.08,TRIM);
+        b.box(0,1.04,-3.04,1.73,.14,.19,METAL);
+      }
+      addPlate(pl,0,.35,2.95,.48,.16);
+      break;
+    }
     case 'ambulance':
       strobes = ambulance(b, g, paint, head, tail, rev, indL, indR);
       addPlate(pl, 0, .554, 2.94, .48, .16);

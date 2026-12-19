@@ -86,6 +86,8 @@ export class CityLife {
   nearby() {
     const g=this.game,p=g.player;
     if(p.inVehicle || this.cooldown>0 || !p.alive)return;
+    const venue=g.excursions && this.canTravel && g.excursions.nearby(p);
+    if(venue)return venue;
     if(distance(p,BAR)<4.1)return {...BAR,key:'bar',label:this.state.together?'Share mango coolers · $20':'Order a mango cooler · $10'};
     if(distance(p,CLUB)<5.6)return {...CLUB,key:'floor',label:this.dancing?'Stop dancing':this.state.together?'Dance with Lia':'Dance'};
     if(distance(p,PIER)<5.1)return {...PIER,key:'pier',label:this.state.together?'Sunset date with Lia':'Watch the sunset'};
@@ -96,6 +98,7 @@ export class CityLife {
     const spot=this.nearby();
     if(!spot)return false;
     const g=this.game,withLia=this.state.together;
+    if(spot.key==='venue'){g.excursions.start(spot.id);return true;}
     if(spot.key==='floor') {this.toggleDance();return true;}
     this.stopDance();
     if(spot.key==='bar') {
@@ -121,7 +124,7 @@ export class CityLife {
   }
   get canTravel() {
     const g=this.game;
-    return !g.mission.active && !g.police.wanted && g.player.alive;
+    return !g.excursions?.active && !g.services?.job && !g.mission.active && !g.police.wanted && g.player.alive;
   }
   park() {
     const g=this.game,v=g.player.inVehicle;

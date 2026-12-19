@@ -65,7 +65,7 @@ export class TrafficManager {
   }
 
   get targetCount() {
-    const density = settings.get('trafficDensity') * trafficDemand(this.game.env?.hourOfDay);
+    const density = (this.game.populationScale ?? 1) * settings.get('trafficDensity') * trafficDemand(this.game.env?.hourOfDay);
     return Math.round(settings.preset.maxTraffic * clamp(density, 0, 2));
   }
 
@@ -670,7 +670,7 @@ export class TrafficManager {
         }
       }
       for (const ped of g.peds.pool) {
-        if (!ped.active || !ped.alive) continue;
+        if (!ped.active || (!ped.alive && !ped.awaitingMedic)) continue;
         const gp = pedestrianGap(v, ped, sy, cy, halfW, halfL);
         if (gp < gap) { gap = gp; blocker = null; }
       }

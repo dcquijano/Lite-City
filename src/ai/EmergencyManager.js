@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { Pedestrian } from './Pedestrian.js';
 import { PARAMEDIC_OUTFIT } from '../player/CharacterModel.js';
 import { clamp, dist2 } from '../utils/math.js';
@@ -30,7 +31,7 @@ export class EmergencyManager {
     if (player.inVehicle) return 'Exit your vehicle';
     if (player.swimming || player.diveDepth > 0) return 'Return to shore';
     if (police.wanted) return 'Lose your wanted level';
-    if (!economy.canAfford(CALL_FEE)) return 'Not enough cash';
+    if (!this.game.mission?.freeCare && !economy.canAfford(CALL_FEE)) return 'Not enough cash';
     return '';
   }
 
@@ -68,7 +69,13 @@ export class EmergencyManager {
     return true;
   }
 
+  releaseStretcher() {
+    if(this.patient)this.patient.onStretcher=false;
+    this.stretcher?.removeFromParent();
+  }
+
   reset() {
+    this.releaseStretcher();
     if (this.patient?.awaitingMedic) this.patient.awaitingMedic = false;
     if (this.van) {
       this.van.siren = false;
@@ -160,6 +167,7 @@ export class EmergencyManager {
   }
 
   leave() {
+    this.releaseStretcher();
     if (this.patient?.awaitingMedic) this.patient.awaitingMedic = false;
     this.patient = null;
     if (this.medic) {
@@ -173,16 +181,22 @@ export class EmergencyManager {
     const g = this.game, p = this.patient;
     if (p === g.player) {
       const points = Math.min(CARE_HP,100-p.health);
-      if (points > 0 && g.economy.spend(CALL_FEE)) {
+      const fee = g.mission?.freeCare ? 0 : CALL_FEE;
+      if (points > 0 && (!fee || g.economy.spend(fee))) {
+        if (!fee) g.mission.freeCare = false;
         p.heal(points);
-        g.hud.toast(`Treatment complete · +${Math.round(points)} HP · $${CALL_FEE}`, 'good', 2400);
+        g.hud.toast(`Treatment complete · +${Math.round(points)} HP · $${fee}`, 'good', 2400);
       } else if (points > 0) g.hud.toast('Not enough cash for treatment', 'warn', 1800);
     } else {
-      p.spawn(p.x,p.z,p.yaw);
-      p.state = 'return';
-      p.stateT = 0;
-      p.cross = p.ringTarget = null;
+      this.phase='carry';
+      this.medic.gesture=null;
+      p.onStretcher=true;
+      this.stretcher ??= new THREE.Mesh(new THREE.BoxGeometry(.73,.13,2.08),
+        new THREE.MeshStandardMaterial({color:0xf59b39}));
+      p.model.group.add(this.stretcher);
+      this.stretcher.position.set(0,-.04,-.91);
       if (distance(g.player,p)<24) g.hud.toast('Patient stabilized', 'good', 1800);
+      return;
     }
     this.leave();
   }
@@ -216,7 +230,16 @@ export class EmergencyManager {
     if (this.phase === 'arrived') this.disembark();
     const m = this.medic;
     if (!m) return;
-    if (this.phase === 'return') {
+    if(this.phase==='carry'){
+      const loaded=this.walkTo(this.door,.48,dt);
+      p.yaw=m.yaw;
+      p.x=m.x-.38*Math.sin(m.yaw);
+      p.z=m.z-.38*Math.cos(m.yaw);
+      if(loaded){
+        p.despawn();
+        this.leave();
+      }
+    } else if (this.phase === 'return') {
       if (this.walkTo(this.door,.48,dt)) {
         m.destroy();
         this.medic = null;

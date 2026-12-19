@@ -38,6 +38,9 @@ export function responseRoute(game, patient) {
         if (peds.pool.some(p => p.active && dist2(sx,sz,p.x,p.z) < 6**2)) continue;
         // Prefer a clear run, especially if there is a stopped car across the scene.
         let score = walk + (exit < 42 ? 5 : 0) + (82-approach)*.08;
+        const playerAlong=(player.x-sx)*dx+(player.z-sz)*dz;
+        const playerAcross=Math.abs((player.x-sx)*dz-(player.z-sz)*dx);
+        if(!player.inVehicle && playerAlong>0 && playerAlong<approach-7 && playerAcross<2.5)score+=10;
         for (const v of vehicles.list) {
           if (!v.active) continue;
           const vx = v.x-sx, vz = v.z-sz, f = vx*dx + vz*dz;

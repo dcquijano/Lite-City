@@ -1,3 +1,4 @@
+import { venues, rentals } from '../world/Excursions.js';
 import { CALL_FEE, CARE_HP } from '../ai/EmergencyManager.js';
 import { bindingLabel } from '../core/Input.js';
 import { DIVE_SITES } from '../world/Waterways.js';
@@ -44,9 +45,28 @@ export function renderCityLife(game,pane) {
     }
     parent.appendChild(item);
   }
+  if(game.excursions){
+    const trips=game.excursions;
+    for(const [id,title] of Object.entries(rentals))
+      tile(destinations,id,title,'Free rental · Return with USE',[
+        ['Start',()=>trips.start(id),locked]
+      ]);
+    for(const [id,[title,price]] of Object.entries(venues)){
+      const owned=trips.owned.has(id);
+      tile(destinations,id,title,'Earn $'+Math.round(price*.05)+' per completed mission',[
+        ['Visit',()=>trips.start(id),locked],
+        ['GPS',()=>{game.waypoint={...trips.entrances[id]};game.resume();},locked||!trips.entrances[id]],
+        [owned?'Owned':'Buy $'+price,()=>{trips.buy(id);renderCityLife(game,pane);},locked||owned||game.economy.cash<price]
+      ]);
+    }
+  }
+  if(game.services)tile(destinations,'dispatch','Emergency shifts','Stop near the GPS marker for four seconds within 150 seconds · $350',[
+    ['Firefighter',()=>game.services.start('firetruck'),locked],
+    ['Paramedic',()=>game.services.start('ambulance'),locked]
+  ]);
   const problem = game.emergency.callProblem;
   tile(destinations,'ambulance','Ambulance',
-    `Wait by a city street for up to +${CARE_HP} HP. $${CALL_FEE} after treatment.`,[
+    `Wait by a city street for up to +${CARE_HP} HP. $${game.mission?.freeCare ? 0 : CALL_FEE} after treatment.`,[
       [problem || 'Call ambulance',()=>{game.resume();game.emergency.call();},!!problem],
     ]);
   for(const [id,title,desc,place] of [

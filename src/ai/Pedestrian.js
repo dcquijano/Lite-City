@@ -165,7 +165,7 @@ export class Pedestrian {
     m.group.visible = vis;
     if (!vis) return;
     if (this.hitT > 0) this.hitT = Math.max(0, this.hitT - dt);
-    m.group.position.set(this.x, this.game.layout.characterY(this.x, this.z), this.z);
+    m.group.position.set(this.x, this.game.layout.characterY(this.x, this.z)+(this.onStretcher ? .76 : 0), this.z);
     m.group.rotation.y = this.yaw;
     if (this.alive && this.speed > 0.4 && d2 < 15 ** 2 && this.game.audio.ok) {
       this.stepDistance += this.speed * dt;

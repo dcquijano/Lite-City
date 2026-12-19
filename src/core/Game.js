@@ -1,3 +1,6 @@
+import { Services } from '../ai/Services.js';
+import { Excursions } from '../world/Excursions.js';
+import { Neighborhood } from '../social/Neighborhood.js';
 import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
 import { CheatBuffer, applyCheat } from './Cheats.js';
@@ -68,7 +71,7 @@ export class Game {
     this._ambience = {};
     this._playerControls = {};
     this._frameCallback = (now) => this.frame(now);
-    this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); this.emergency.fixedStep(dt); };
+    this._fixedPre = (dt) => { this.vehicles.fixedPre(dt); this.traffic.fixedStep(dt); this.emergency.fixedStep(dt); this.services.fixedStep(dt); };
     this._fixedPost = (dt) => this.vehicles.fixedPost(dt);
     this._targetsFrame = -1;
     this.frameNo = 0;
@@ -153,10 +156,13 @@ export class Game {
     this.peds = new PedestrianManager(this);
     this.traffic = new TrafficManager(this);
     this.emergency = new EmergencyManager(this);
+    this.services = new Services(this);
     this.police = new PoliceManager(this);
     this.mission = new MissionSystem(this);
     this.hud = new HUD(this);
     this.life = new CityLife(this);
+    this.excursions = new Excursions(this);
+    this.neighborhood = new Neighborhood(this);
     if (this.input.touch) this.touch = new TouchControls(this);
 
     tickP(0.82, 'Spawning citizens & traffic…');
@@ -270,8 +276,8 @@ export class Game {
   // session management
   // ======================================================================================================
   async startNewGame() {
-    SaveSystem.clear();
     this.startSession(null);
+    this.saveGame(true);
   }
   continueGame() {
     const d = SaveSystem.load();
@@ -286,6 +292,7 @@ export class Game {
   }
 
   startSession(save) {
+    this.services.reset();
     this.emergency.reset();
     this.cheats = {};
     this.cheatBuffer.clear();
@@ -301,6 +308,11 @@ export class Game {
     this.pickups.clearDrops();
     this.shopOpen = false;
     this.life.reset(save?.life);
+    this.neighborhood.reset();
+    this.excursions.reset(save?.properties);
+    this.mission.checkpoint = save?.checkpoint ?? null;
+    this.mission.freeCare = !!save?.freeCare;
+    this.mission.replay = null;
     if (p.inVehicle) {
       p.inVehicle.driver=null;
       p.exitVehicle(p.x, p.z, 0);
@@ -377,6 +389,8 @@ export class Game {
       drivingUid: v?.owned?.uid ?? null,
       weather: this.env.captureWeather(),
       life: this.life.toJSON(),
+      properties:[...this.excursions.owned],
+      checkpoint:this.mission.checkpoint, freeCare:this.mission.freeCare,
       missions: this.mission.toJSON(),
       collected: this.pickups.foundIds,
       relics: [...this.city.dives.found],
@@ -394,6 +408,9 @@ export class Game {
   }
 
   quitToMenu() {
+    this.services.reset();
+    this.excursions.exit();
+    this.neighborhood.reset();
     this.emergency.reset();
     this.cheatBuffer.clear();
     this.life.stopDance();
@@ -508,6 +525,10 @@ export class Game {
       if (this.state === 'paused') return this.resume();
       return;
     }
+    if(this.excursions.active && this.state==='playing'){
+      if(this.input.matches('interact',code))this.excursions.exit();
+      return;
+    }
     if (this.input.matches('life',code) && !event?.target?.matches('input, select')) {
       if (this.state==='paused' && ui.stack.at(-1)==='pause') return this.resume();
       if (this.canControl && this.player.alive) {
@@ -590,6 +611,7 @@ export class Game {
       this.mission.start(m.id);
       return;
     }
+    if (this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic) return this.mission.active.divert();
     if (this.life.interact()) return;
     const civilian = this.peds.talkTarget();
     if (civilian && this.peds.talk(civilian)) return;
@@ -604,10 +626,11 @@ export class Game {
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
     const social = !shop && !mission && this.life.nearby();
     const civilian = !shop && !mission && !social && this.peds.talkTarget();
-    const interact = civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
+    const divert = this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic && (!shop || p.inVehicle);
+    const interact = divert ? 'Divert to clinic' : civilian ? 'Talk' : social ? social.label : shop && !p.inVehicle ? SHOP_META[shop.key].label : mission ? `Start “${mission.name}”` : '';
     const enter = vehicle && (!p.inVehicle || Math.abs(vehicle.speedKmh) < 25)
       ? (p.inVehicle ? 'Exit vehicle' : `${vehicle.driver ? 'Hijack' : 'Enter'} ${vehicle.type.name}`) : '';
-    const target = interact ? (mission?.start ?? shop?.pos ?? civilian ?? social) : enter ? vehicle : null;
+    const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
     if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
@@ -846,6 +869,11 @@ export class Game {
       this._fpsFrames++;
       if (this._fpsAcc >= 1) {
         this.fps = this._fpsFrames / this._fpsAcc;
+        if (this.state==='playing' && !this.bench) {
+          const budget = Math.min(settings.get('fpsLimit') || 60, this.input.touch ? 30 : 48);
+          const ratio = this.fps / budget;
+          this.populationScale = clamp((this.populationScale ?? 1) + (ratio<.78 ? -.08 : ratio>.94 ? .04 : 0), .55, 1);
+        }
         this._fpsAcc = this._fpsFrames = 0;
         this._resCooldownT = Math.max(0, this._resCooldownT - 1);
         this.adaptResolution();
@@ -914,6 +942,11 @@ export class Game {
       else if (this.ui.modalOpen) scale = 0;
     } else if (st === 'dead') scale = 0.35;
     const dt = rawDt * scale;
+    if(this.excursions.active){
+      if(dt>0)this.excursions.update(dt);
+      this.touch?.sync(st==='playing'&&!this.ui.modalOpen,false);
+      return;
+    }
     const player = this.player;
 
     if (dt > 0) {
@@ -954,6 +987,7 @@ export class Game {
         this.combat.update(dt);
         this.police.update(dt);
         this.emergency.update(dt);
+        this.services.update(dt);
         this.mission.update(dt);
         this.life.update(dt);
         this.pickups.update(dt);
@@ -964,6 +998,7 @@ export class Game {
       }
       this.traffic.update(dt);
       this.peds.update(dt);
+      this.neighborhood.update(dt);
       this.markers.update(dt, this.camera.position);
       this.fx.update(dt, this.camera, this.renderer);
       this.effects.update(dt);
@@ -990,6 +1025,11 @@ export class Game {
     // --- camera (always)
     if (st === 'menu') this.opening.frame(rawDt);
     else if (dt > 0 || st === 'paused') this.cam.update(dt > 0 ? rawDt : 0);
+    if (this.mission.active && this.mission.intro>0) {
+      const t=this.mission.intro/2.4, a=this.cam.yaw+1.2*t;
+      this.camera.position.set(player.x-Math.sin(a)*(6+12*t),3+11*t,player.z-Math.cos(a)*(6+12*t));
+      this.camera.lookAt(player.x,1,player.z);
+    }
     this.city.landmarks.frameFinale(this, dt);
     this.camera.updateMatrixWorld();
 

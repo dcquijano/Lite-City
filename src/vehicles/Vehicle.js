@@ -1,3 +1,4 @@
+import { GeoBuilder } from '../utils/GeoBuilder.js';
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
 import { RIM_COLORS, applyPerformanceSpec, normalizeUpgrades, spoilerGeometry } from './Customization.js';
@@ -90,6 +91,7 @@ export class Vehicle {
     this.lastGroundY = 0.04;
     this.prevSpeed = 0;
     this.hornT = 0;
+    this.extinguished = false;
     this.burnT = 0;
     this.aiData = null;
     this._dentGeo = null;
@@ -275,6 +277,7 @@ export class Vehicle {
     this.wrecked = false;
     this.flooded = false;
     this.wreckTimer = 0;
+    this.extinguished = false;
     this.burnT = 0;
     this.stolen = false;
     this.flat = 0;
@@ -318,6 +321,12 @@ export class Vehicle {
     if (colorHex == null || colorHex === this.color) return;
     this._clearDents();
     const prev = this.model;
+    if(this.proxy){
+      this.updateDistanceModel(false);
+      this.proxy.geometry.dispose();
+      this.proxy.removeFromParent();
+      this.proxy=null;
+    }
     this.color = colorHex;
     this.model = acquireModel(this.typeId, this.color);
     this.bodyMesh.geometry = this.model.body;
@@ -619,6 +628,24 @@ export class Vehicle {
     this.body.setNextKinematicRotation({ x: 0, y: Math.sin(this.yaw / 2), z: 0, w: Math.cos(this.yaw / 2) });
   }
 
+  // One mesh and one draw call for distant traffic, including tyres and glass.
+  updateDistanceModel(far) {
+    if(far && !this.proxy){
+      const b=new GeoBuilder(),[w,l]=this.type.size;
+      const h=this.type.half[1]*2;
+      b.box(0,.25+h*.24,0,w,h*.48,l,this.color);
+      b.box(0,.25+h*.61,-l*.05,w*.87,h*.29,l*.65,0x344959);
+      b.box(0,.25+h*.78,-l*.05,w*.87,.09,l*.65,this.color);
+      for(const z of [-.32,.32])b.box(0,.22,l*z,w+.03,.44,.57,0x292b2f);
+      this.proxy=new THREE.Mesh(b.build(),this.game.assets.mat.vertex);
+      this.group.add(this.proxy);
+    }
+    if(!this.proxy || this.proxy.visible===far && this.tilt.visible!==far)return;
+    this.proxy.visible=far;
+    this.tilt.visible=!far;
+    for(const wheel of this.wheels)wheel.pivot.visible=!far;
+  }
+
   // ---- visuals, suspension, 4-channel lights & pooled FX ---------------------
   update(dt, camPos) {
     if (!this.active) return;
@@ -628,6 +655,8 @@ export class Vehicle {
     const d2 = dx * dx + dz * dz;
     const vis = d2 < g.drawDistanceSq || this.driver === 'player';
     this.group.visible = vis;
+    this.updateDistanceModel(vis && this.pooled && this.driver==='npc' && !this.wrecked &&
+      this.typeId!=='motorcycle' && d2>(g.input?.touch ? 75**2 : 105**2));
     if (this.wrecked) {
       this.wreckTimer -= dt;
       this.burnT += dt;
@@ -635,6 +664,13 @@ export class Vehicle {
 
     const ground = g.layout.groundY(this.x, this.z);
     const gy = this.flooded ? Math.max(ground, this.lastGroundY - dt * 1.5) : ground;
+    if (this.proxy?.visible){
+      this.beam.visible=this.brakePool.visible=false;
+      this.group.position.set(this.x,gy,this.z);
+      this.group.rotation.y=this.yaw;
+      this.lastGroundY=gy;
+      return;
+    }
     if (!vis && !this.wrecked) {
       this.group.position.set(this.x, gy, this.z);
       this.group.rotation.y = this.yaw;
@@ -776,7 +812,7 @@ export class Vehicle {
 
     // 7. Damage smoke / fire (and light radiator steam during roadside breakdowns)
     const breakdownSteam = !this.wrecked && this.hazards && !!this.aiData?.breakdown;
-    if (!this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked || breakdownSteam)) {
+    if (!this.extinguished && !this.flooded && d2 < 120 * 120 && (this.healthPct < 0.35 || this.wrecked || breakdownSteam)) {
       this.smokeT -= dt;
       if (this.smokeT <= 0) {
         this.smokeT = this.wrecked ? 0.07 : this.healthPct < 0.18 ? 0.1 : breakdownSteam ? 0.34 : 0.2;
@@ -794,6 +830,7 @@ export class Vehicle {
     g.physics.remove(this.body);
     this.group.removeFromParent();
     g.shadowRig?.unregisterMaterial(this.bodyMat);
+    this.proxy?.geometry.dispose();
     this.bodyMat.dispose();
     if (this.spoilerMesh) {
       this.tilt.remove(this.spoilerMesh);

@@ -9,6 +9,7 @@ Dimensions match VEHICLE_TYPES.sedan in src/vehicles/VehicleTypes.js:
 """
 from pathlib import Path
 import math
+import sys
 import bpy
 
 root = Path(__file__).resolve().parents[1]
@@ -134,10 +135,11 @@ for name, x, z in [("Wheel_FL", 0.84, 1.42), ("Wheel_FR", -0.84, 1.42),
 
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(root / "art/coastal-sedan.blend"), compress=True)
-bpy.ops.export_scene.gltf(
-    filepath=str(root / "public/assets/models/coastal-sedan.glb"),
-    export_format="GLB",
-    export_yup=True,
-    export_cameras=False,
-    export_lights=False,
-)
+if "--export-glb" in sys.argv:
+    bpy.ops.export_scene.gltf(
+        filepath=str(root / "public/assets/models/coastal-sedan.glb"),
+        export_format="GLB",
+        export_yup=True,
+        export_cameras=False,
+        export_lights=False,
+    )

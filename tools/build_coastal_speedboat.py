@@ -5,6 +5,7 @@ Run in Blender 4.x from the repository root:
 """
 from pathlib import Path
 import math
+import sys
 import bpy
 
 root = Path(__file__).resolve().parents[1]
@@ -39,7 +40,7 @@ def add_box(name, loc, size, mat, parent, rot=(0, 0, 0)):
 mat_hull = make_mat("Hull_White", (0.94, 0.96, 0.97), roughness=0.22)
 mat_stripe = make_mat("Hull_Teal", (0.09, 0.56, 0.62), roughness=0.28)
 mat_deck = make_mat("Deck_Teak", (0.64, 0.45, 0.28), roughness=0.68)
-mat_seat = make_mat("Seat_Leather", (0.92, 0.88, 0.80), roughness=0.62)
+mat_seat = make_mat("Seat_Cream", (0.92, 0.88, 0.80), roughness=0.62)
 mat_glass = make_mat("Windshield", (0.14, 0.28, 0.38), roughness=0.08, alpha=0.45)
 mat_metal = make_mat("Outboard_Metal", (0.16, 0.19, 0.24), metallic=0.75, roughness=0.35)
 
@@ -71,10 +72,11 @@ for i in range(3):
 
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(root / "art/coastal-speedboat.blend"), compress=True)
-bpy.ops.export_scene.gltf(
-    filepath=str(root / "public/assets/models/coastal-speedboat.glb"),
-    export_format="GLB",
-    export_yup=True,
-    export_cameras=False,
-    export_lights=False,
-)
+if "--export-glb" in sys.argv:
+    bpy.ops.export_scene.gltf(
+        filepath=str(root / "public/assets/models/coastal-speedboat.glb"),
+        export_format="GLB",
+        export_yup=True,
+        export_cameras=False,
+        export_lights=False,
+    )

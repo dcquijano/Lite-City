@@ -4,6 +4,7 @@ Run in Blender 4.x from the repository root:
   blender --background --python tools/build_waterfront_cafe.py
 """
 from pathlib import Path
+import sys
 import bpy
 
 root = Path(__file__).resolve().parents[1]
@@ -70,10 +71,11 @@ for i, x in enumerate([-3.2, 3.2]):
 
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(root / "art/waterfront-cafe.blend"), compress=True)
-bpy.ops.export_scene.gltf(
-    filepath=str(root / "public/assets/models/waterfront-cafe.glb"),
-    export_format="GLB",
-    export_yup=True,
-    export_cameras=False,
-    export_lights=False,
-)
+if "--export-glb" in sys.argv:
+    bpy.ops.export_scene.gltf(
+        filepath=str(root / "public/assets/models/waterfront-cafe.glb"),
+        export_format="GLB",
+        export_yup=True,
+        export_cameras=False,
+        export_lights=False,
+    )

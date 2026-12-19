@@ -27,7 +27,9 @@ export function verifyModelManifest(rootDir = path.resolve(import.meta.dirname, 
   for (const [file, spec] of Object.entries(manifest.models)) {
     const glbPath = path.join(modelsDir, file);
     const pyPath = path.join(rootDir, spec.sourceScript);
+    const blendPath = path.join(rootDir, spec.blendTarget);
     if (!fs.existsSync(pyPath)) throw new Error(`Missing Blender script: ${spec.sourceScript}`);
+    if (!fs.existsSync(blendPath)) throw new Error(`Missing Blender source: ${spec.blendTarget}`);
     if (!fs.existsSync(glbPath)) throw new Error(`Missing runtime GLB: ${file}`);
     const meta = readGlbMetadata(glbPath);
     const missingNodes = spec.movingParts.filter((n) => !meta.nodes.has(n));

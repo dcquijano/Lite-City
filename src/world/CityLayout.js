@@ -1,3 +1,4 @@
+import { villageHeight, villageStreet } from './Village.js';
 import { DIVE_SITES, bedDepth, insideChannel, SWIM_DEPTH } from './Waterways.js';
 import { COAST_STOPS } from './Transit.js';
 import { onByway, shoreAt } from './CoastRoad.js';
@@ -46,6 +47,7 @@ export const DISTRICT_META = {
   residential: { id: 'residential', name: 'Oakwood', color: '#789e68' },
   industrial: { id: 'industrial', name: 'Eastside Industrial', color: '#8f8474' },
   harbor: { id: 'harbor', name: 'Bayside Harbor', color: '#70a4b8' },
+  lantern: { id:'lantern',name:'Lantern Hill',color:'#67b6a4' },
   solara: { id: 'solara', name: 'Solara Beach', color: '#e29b75' },
   heights: { id: 'heights', name: 'Crown Heights', color: '#8299c9' },
   port: { id: 'port', name: 'Port Cobre', color: '#d98753' },
@@ -328,6 +330,7 @@ export class CityLayout {
   }
 
   districtAt(x, z) {
+    if(villageHeight(x,z))return DISTRICT_META.lantern;
     if (z > 310) for (const site of DIVE_SITES) {
       if (Math.hypot(site.x-x,site.z-z)<65) return site;
     }
@@ -715,10 +718,12 @@ export class CityLayout {
       return ring;
     };
     this.beachRing = promenade(-195, 195, 225.5, 250);
-    promenade(-413, 413, 218.3, 223.9); // Boardwalk
+    // End the boardwalk paths on either side of the bridge approach.
+    promenade(-273, 413, 218.3, 223.9);
     promenade(-375, -343, 231, 255);    // Beach club
-    promenade(-274, -249, 228, 258);    // Solara plaza
+    promenade(-272, -249, 228, 258);    // Solara plaza
     promenade(230, 413, 229, 260);      // Port Cobre
+    promenade(-413, -287, 218.3, 223.9); // West boardwalk
   }
   ringPoint(r, s, out = {}) {
     s = ((s % r.P) + r.P) % r.P;
@@ -780,6 +785,8 @@ export class CityLayout {
   }
 
   deckY(x,z) {
+    const height=villageHeight(x,z);
+    if(height)return height;
     const p = this.beach?.pier;
     if (p && Math.abs(x-p.x)<=p.w/2 && z>=p.z0 && z<=p.z1) return p.y;
     const mp = this.beach?.marinaPier;
@@ -801,6 +808,7 @@ export class CityLayout {
 
   /** Ground material for footsteps, dust, splashes and grip. */
   surfaceAt(x, z) {
+    if(villageStreet(x,z))return 'asphalt';
     if (this.deckY(x,z)) return x>175 ? 'concrete' : 'wood';
     if (this.inWater(x,z)) return 'water';
     if (x>=-371 && x<=-346 && z>=235 && z<=253) return 'wood';
@@ -870,6 +878,7 @@ export class CityLayout {
     return false;
   }
   onRoad(x, z) {
+    if(villageStreet(x,z))return true;
     if ((Math.abs(x)>414 || z<-483) && onByway(x,z)) return true;
     if (z < lineC(GRID.north) - 7) {
       return (Math.abs(z - RUNWAY.z) <= RUNWAY.halfWidth && x >= RUNWAY.x0 && x <= RUNWAY.x1)

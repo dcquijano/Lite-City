@@ -51,7 +51,10 @@ export const bindingCode = (action) => settings.get('bindings')?.[action] || ACT
 export const keyLabel = (code) => typeof code === 'string' && CODE_FORMAT.test(code)
   ? KEY_LABELS[ALIAS[code] || code] || code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ')
   : 'Unassigned';
-export const bindingLabel = (action) => keyLabel(bindingCode(action));
+let padActive=false;
+const padLabels={jump:'A',crouch:'B',interact:'X',vehicle:'Y',weaponWheel:'LB',sprint:'RB',aim:'LT',attack:'RT',
+  camera:'View',horn:'LS',reload:'RS',map:'D-up',life:'D-down',radio:'D-left',dance:'D-right'};
+export const bindingLabel = (action) => (padActive && padLabels[action]) || keyLabel(bindingCode(action));
 
 export function rebind(action, code) {
   if (!Object.hasOwn(ACTIONS, action)) return 'Unknown action.';
@@ -94,6 +97,7 @@ export class Input extends Emitter {
     this._skipNextMove = 0;
     this._clickLockPending = false;
 
+    window.addEventListener('pointerdown',()=>{padActive=false});
     window.addEventListener('keydown', (e) => this._key(e, true));
     window.addEventListener('keyup', (e) => this._key(e, false));
     window.addEventListener('blur', () => this.reset());
@@ -127,6 +131,7 @@ export class Input extends Emitter {
   get gameplayActive() { return this.enabled && this.gameplayContext(); }
 
   _key(e, isDown) {
+    padActive=false;
     if (!isDown) {
       this.down.delete(e.code);
       this.released.add(e.code);
@@ -275,7 +280,44 @@ export class Input extends Emitter {
     return WEAPON_ACTIONS.findIndex((action) => this.matches(action, code));
   }
 
+  // Standard mapping. Dispatch only edges so reconnects and menu changes cannot repeat actions.
+  pollController(dt, driving) {
+    let pad;
+    try{pad=Array.from(navigator.getGamepads?.() || []).find(p=>p?.mapping==='standard')}
+    catch{/* Some embedded browsers disable controller access. */}
+    if(!pad&&!this.padKeys?.size&&!padActive){
+      if(settings.get('toggleAim')&&this.wasActionPressed('aim'))this.aimLatched=!this.aimLatched;
+      return;
+    }
+    const prior=this.padKeys || new Set(), held=new Set();
+    const axes=pad?.axes || [];
+    const actions=['jump','crouch','interact','vehicle','weaponWheel','sprint',driving?'back':'aim',
+      driving?'forward':'attack','camera','pause','horn','reload','map','life','radio','dance'];
+    const menu=!this.gameplayActive;
+    if(pad&&!document.hidden){
+      pad.buttons.forEach((b,i)=>{if(b.pressed&&actions[i])held.add(actions[i])});
+      if(axes[0]<-.32)held.add('left');
+      if(axes[0]>.32)held.add('right');
+      if(axes[1]<-.32)held.add('forward');
+      if(axes[1]>.32)held.add('back');
+      const axis=v=>Math.abs(v)>.16?v:0;
+      const scale=settings.get('padSensitivity')*dt*690;
+      this.addLook(axis(axes[2])*scale,axis(axes[3])*scale);
+    }
+    const emit=(key,down)=>key==='pause'?this.virtualKey('Escape',down):this.virtualAction(key,down);
+    for(const key of prior)if(!held.has(key))emit(key,false);
+    for(const key of held)if(!prior.has(key)){
+      padActive=true;
+      // MenuInput owns menu navigation, including A/B and focus repeats.
+      if(!menu||key==='pause')emit(key,true);
+    }
+    if(!pad&&padActive){this.aimLatched=false;padActive=false}
+    this.padKeys=held;
+    if(settings.get('toggleAim') && this.wasActionPressed('aim'))this.aimLatched=!this.aimLatched;
+  }
+
   isActionDown(action) {
+    if(action==='aim' && settings.get('toggleAim'))return !!this.aimLatched;
     const code = bindingCode(action);
     if (code === 'Mouse0') return this.mouseDown[0];
     if (code === 'Mouse2') return this.mouseDown[2];
@@ -301,6 +343,7 @@ export class Input extends Emitter {
   }
 
   reset() {
+    this.aimLatched=false;
     this.down.clear();
     this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
     this._lastMoveX = this._lastMoveY = null;

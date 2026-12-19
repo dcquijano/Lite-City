@@ -89,6 +89,7 @@ export class PoliceManager {
   }
 
   reset() {
+    this.pendingReport=null;
     this.wanted = 0;
     this._seeCache.clear();
     this.seenNow = false;
@@ -119,32 +120,57 @@ export class PoliceManager {
   }
 
   // ---- crime & wanted level --------------------------------------------------------------------------
-  witnessed(kind, x, z) {
-    if (kind === 'none') return true;
-    const g = this.game;
-    for (const c of this.cops) if (c.active && c.alive && dist2(c.x, c.z, x, z) < 80 * 80) return true;
-    for (const v of this.cars) if (v.active && !v.wrecked && v.driver === 'cop' && dist2(v.x, v.z, x, z) < 90 * 90) return true;
-    for (const v of g.traffic.pool) if (v.active && v.typeId === 'police' && dist2(v.x, v.z, x, z) < 90 * 90) return true;
-    if (kind === 'any') {
-      for (const p of g.peds.pool) if (p.active && p.alive && dist2(p.x, p.z, x, z) < 28 * 28) return Math.random() < 0.8;
+  observation(kind, x, z, type) {
+    const g=this.game;
+    if(kind==='none')return {direct:true,seen:true};
+    const audible=type==='explosion'?56:type==='gunfire'?34:type==='hit_vehicle'?12:0;
+    let heard=null;
+    const sense=(a,range,direct)=>{
+      if(!a.active || a.alive===false || a.wrecked)return;
+      const d=dist2(a.x,a.z,x,z);
+      if(d<range**2 && g.physics.lineOfSight(a.x,1.52,a.z,x,1.3,z))return {seen:true,direct};
+      if(d<audible**2 && !heard)heard={seen:false,direct};
+    };
+    for (const a of this.cops){const hit=sense(a,80,true);if(hit)return hit;}
+    for (const a of this.cars)if(a.driver==='cop'){const hit=sense(a,90,true);if(hit)return hit;}
+    for (const a of g.traffic.pool)if(a.typeId==='police'&&a.driver==='npc'){
+      const hit=sense(a,90,true);if(hit)return hit;
     }
-    return false;
+    if(kind==='any'||audible)for(const a of g.peds.pool){
+      const hit=sense(a,28,false);if(hit)return hit;
+    }
+    return heard;
   }
 
-  reportCrime(type, x, z) {
-    const c = CRIMES[type];
-    if (!c) return;
-    const g = this.game;
-    if (g.state !== 'playing') return;
+  witnessed(kind,x,z){return !!this.observation(kind,x,z);}
+
+  reportCrime(type,x,z) {
+    const c=CRIMES[type],g=this.game;
+    if (!c || g.state!=='playing')return;
     g.economy.stats.crimes++;
-    if (!this.witnessed(c.witness, x, z)) return;
-    this.lastCrimeT = g.time;
-    this.lastKnown.x = g.player.x; this.lastKnown.z = g.player.z;
-    this.setWanted(Math.max(this.wanted, c.min) + (this.wanted >= c.min ? c.add : 0));
-    this.evadeT = 0;
+    const obs=this.observation(c.witness,x,z,type);
+    if(!obs)return;
+    const v=g.player.inVehicle;
+    const report={c,x,z,at:g.time+(obs.direct?0:1.6),description:!obs.seen?'Noise only':
+      v?('#'+Number(v.color).toString(16).padStart(6,'0')+' '+v.type.name):'On foot'};
+    if(obs.direct){this.pendingReport=null;this.acceptReport(report);}
+    else if(!this.pendingReport||c.min>this.pendingReport.c.min){
+      this.pendingReport=report;
+      g.hud?.toast?.('Witness calling · '+report.description,'warn',1500);
+    }
   }
+
+  acceptReport({c,x,z,description}){
+    this.lastCrimeT=this.game.time;
+    this.setWanted(Math.max(this.wanted,c.min)+(this.wanted>=c.min?c.add:0));
+    Object.assign(this.lastKnown,{x,z,description});
+    this.evadeT=0;
+  }
+
+  get searchRadius(){return 12+36*Math.max(0,1-this.evadeT/(10+5*this.wanted));}
 
   setWanted(n) {
+    if(n<=0)this.pendingReport=null;
     n = clamp(Math.round(n), 0, MAX_WANTED);
     if (n === this.wanted) return;
     const up = n > this.wanted;
@@ -217,6 +243,10 @@ export class PoliceManager {
   // ---- update ------------------------------------------------------------------------------------------------
   update(dt) {
     const g = this.game, p = g.player;
+    if(this.pendingReport && g.time>=this.pendingReport.at){
+      this.acceptReport(this.pendingReport);
+      this.pendingReport=null;
+    }
     const stars = this.wanted;
     if (this.graceT > 0) this.graceT -= dt;
 
@@ -260,12 +290,14 @@ export class PoliceManager {
       const need = 10 + stars * 5;
       if (seen) {
         this.lastKnown.x = p.x; this.lastKnown.z = p.z;
+        this.lastKnown.description = p.inVehicle?.type.name || 'On foot';
         this.evadeT = 0;
         this.lostT = 0;
         this.searching = false;
       } else {
         this.evadeT += dt;
         this.lostT += dt;
+        if(!this.searching)g.hud?.toast?.('Police search · '+(this.lastKnown.description||'Last sighting'),'warn',2400);
         this.searching = true;
         if (this.evadeT >= need) this.setWanted(stars - 1);
       }

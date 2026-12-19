@@ -16,7 +16,7 @@ const LEGEND = [
 
 const DISTRICT_LABELS = [
   ...DIVE_SITES.map(s=>[s.name.toUpperCase(),s.x,s.z+46]),
-  ['MIRROR LAKE', 518, 20], ['VISTA PARKWAY', -405, -563], ['HAPPINESS', -348, 286], ['S O L A R A   S E A', 110, 328],
+  ['LANTERN HILL',-280,366], ['MIRROR LAKE', 518, 20], ['VISTA PARKWAY', -405, -563], ['HAPPINESS', -348, 286], ['S O L A R A   S E A', 110, 328],
   ['SOLARA BEACH', -323, 99], ['PORT COBRE', 324, 36],
   ['CROWN HEIGHTS', -140, -317], ['PACIFIC AIRFIELD', 190, -453],
   ['OAKWOOD', -168, -75],
@@ -76,7 +76,7 @@ export class Minimap {
       this._routeTime = this.t;
       this._routeX = p.x;
       this._routeZ = p.z;
-      this._route = (waypoint.onFoot || waypoint.z > 310) ? [{ x: p.x, z: p.z }, waypoint] : roadRoute(p.x, p.z, waypoint);
+      this._route = (waypoint.onFoot || (waypoint.z > 310 && !(waypoint.x>=-330&&waypoint.x<=-218&&waypoint.z<=417))) ? [{ x: p.x, z: p.z }, waypoint] : roadRoute(p.x, p.z, waypoint);
     }
     return this._route;
   }
@@ -192,7 +192,7 @@ export class Minimap {
       ctx.clip();
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.arc(sx, sz, 48 * k, 0, Math.PI * 2);
+      ctx.arc(sx, sz, (g.police.searchRadius || 48) * k, 0, Math.PI * 2);
       ctx.fillStyle = cvd ? 'rgba(86, 180, 233, 0.14)' : 'rgba(96, 143, 252, 0.14)';
       ctx.fill();
       ctx.strokeStyle = cvd ? '#56b4e9' : '#608ffc';
@@ -398,7 +398,7 @@ export class Minimap {
       ctx.save();
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
-      ctx.arc(X(lk.x), Z(lk.z), Math.max(12, 48 * k), 0, Math.PI * 2);
+      ctx.arc(X(lk.x), Z(lk.z), Math.max(12, (g.police.searchRadius || 48) * k), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(96, 143, 252, 0.14)';
       ctx.fill();
       ctx.strokeStyle = POLICE.color;

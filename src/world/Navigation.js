@@ -1,3 +1,4 @@
+import { villageRoads } from './Village.js';
 import { BYWAYS } from './CoastRoad.js';
 import { GRID, RUNWAY, lineC } from './CityLayout.js';
 import { clamp } from '../utils/math.js';
@@ -37,7 +38,7 @@ for (const x of RUNWAY.links) {
 join(prev, point(RUNWAY.x1, RUNWAY.z));
 
 const intersections = new Map(points.map(p => [p.x+','+p.z,p]));
-for (const path of BYWAYS) {
+for (const path of [...BYWAYS,...villageRoads]) {
   let last;
   for (const {x,z} of path) {
     const key = x+','+z;

@@ -13,6 +13,8 @@
   "scripts": {
     "dev": "vite",
     "test": "node --test",
+    "check:android": "npm run build && node tools/android-session.mjs",
+    "check:play": "npm run build && node tools/release-check.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "icon:generate": "node tools/generate_icon.mjs",
@@ -35,6 +37,7 @@
     "@capacitor/cli": "^9.2.0",
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0",
+    "playwright": "^1.66.1",
     "vite": "^8.0.0"
   }
 }

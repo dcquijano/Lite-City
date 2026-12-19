@@ -1,6 +1,10 @@
+import { buildAirstrip, field, origin, resetFlight } from '../world/Flight.js';
 import { Services } from '../ai/Services.js';
 import { Excursions } from '../world/Excursions.js';
 import { Neighborhood } from '../social/Neighborhood.js';
+import { Director } from './Director.js';
+import { ramps, rampMarkers, nearRamp, enterRamp } from '../world/Underground.js';
+import { Harbor } from '../world/Harbor.js';
 import * as THREE from 'three';
 import { Emitter } from './Emitter.js';
 import { CheatBuffer, applyCheat } from './Cheats.js';
@@ -168,6 +172,10 @@ export class Game {
     this.hud = new HUD(this);
     this.life = new CityLife(this);
     this.excursions = new Excursions(this);
+    buildAirstrip(this.excursions);
+    this.harbor=new Harbor(this);
+    rampMarkers(this);
+    this.director=new Director(this);
     this.neighborhood = new Neighborhood(this);
     if (this.input.touch) this.touch = new TouchControls(this);
 
@@ -221,6 +229,10 @@ export class Game {
     this.last = performance.now();
     this.warmup();
     if (settings.fresh && this.renderer) this.runAutoBenchmark();
+    if(import.meta.env?.DEV && /[?&](studio|preview)\b/.test(location.search)){
+      const {launchStudio}=await import('../dev/Studio.js');
+      launchStudio(this);
+    }
     this._requestId = requestAnimationFrame(this._frameCallback);
   }
 
@@ -316,6 +328,8 @@ export class Game {
     this.life.reset(save?.life);
     this.neighborhood.reset();
     this.excursions.reset(save?.properties);
+    this.harbor.reset(save?.harbor);
+    this.director.reset();
     this.mission.checkpoint = save?.checkpoint ?? null;
     this.mission.freeCare = !!save?.freeCare;
     this.mission.replay = null;
@@ -369,7 +383,7 @@ export class Game {
     this.hud.updateWeapon();
     this.hud.setArrest(0);
     this.audio.resume();
-    if (vehicle) this.vehicles.enter(vehicle);
+    if (vehicle?.active) this.vehicles.enter(vehicle);
     // living world around the player
     for (const v of this.traffic.pool) if (v.active && v.driver !== 'player') this.traffic.recycle(v);
     for (const q of this.peds.pool) if (q.active) q.despawn();
@@ -400,6 +414,7 @@ export class Game {
       weather: this.env.captureWeather(),
       life: this.life.toJSON(),
       properties:[...this.excursions.owned],
+      harbor:{...this.harbor.story,done:[...this.harbor.story.done]},
       checkpoint:this.mission.checkpoint, freeCare:this.mission.freeCare,
       missions: this.mission.toJSON(),
       collected: this.pickups.foundIds,
@@ -408,6 +423,7 @@ export class Game {
   }
 
   saveGame(quiet = false) {
+    if(this.director?.active)return false;
     if (this.state === 'menu' || this.state === 'loading' || !this.player.alive) return false;
     const ok = SaveSystem.save(this.collectSave());
     if (!quiet) {
@@ -513,6 +529,7 @@ export class Game {
   // keys
   // ======================================================================================================
   onKey(code, event) {
+    if(this.director?.active)return this.director.key(code);
     if (this.state === 'loading' || this.state === 'menu') {
       if (code === 'Escape' && this.ui.modalOpen) this.ui.back();
       return;
@@ -536,6 +553,12 @@ export class Game {
       return;
     }
     if(this.excursions.active && this.state==='playing'){
+      if(this.excursions.road)return this.excursions.road.key(code);
+      if(this.excursions.air&&this.input.matches('reload',code)){
+        resetFlight(this.excursions);
+        return;
+      }
+      if(this.input.matches('camera',code)){this.excursions.cockpit=!this.excursions.cockpit;return;}
       if(this.input.matches('vehicle',code) && this.excursions.isWatercraftActive()) {
         this.excursions.disembark();
         return;
@@ -649,6 +672,8 @@ export class Game {
 
   interact() {
     const p = this.player;
+    const ramp=nearRamp(this);
+    if(ramp)return enterRamp(this,ramp);
     const shop = this.nearShop();
     if (shop && !p.inVehicle) {
       this.audio.click();
@@ -672,6 +697,8 @@ export class Game {
       return;
     }
     if (this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic) return this.mission.active.divert();
+    const point=this.harbor.nearby();
+    if(point)return this.harbor.use(point);
     if (this.life.interact()) return;
     const civilian = this.peds.talkTarget();
     if (civilian && this.peds.talk(civilian)) return;
@@ -686,11 +713,16 @@ export class Game {
     const p = this.player;
     if (!this.canControl || !p.alive) { this.hud.setPrompt(''); return; }
     const shop = this.nearShop();
+    const ramp=nearRamp(this);
+    if(ramp)return this.hud.setPrompt('<span><kbd>'+bindingLabel('interact')+'</kbd>'+ramp.label+'</span>',ramp.x,2,ramp.z);
     const strandedInCar = p.inVehicle ? this._strandedVehicle() : null;
     const mission = this.mission.active || (shop && !p.inVehicle) || strandedInCar ? null : this.mission.nearbyStart();
     const vehicle = p.inVehicle || this.vehicles.nearestEnterable();
     const social = !shop && !mission && this.life.nearby();
     const craft = !shop && !mission && !social && !p.inVehicle ? this.excursions.nearestBoardable(p) : null;
+    const point=!shop&&!mission&&!craft&&this.harbor.nearby();
+    if(point)return this.hud.setPrompt('<span><kbd>'+bindingLabel('interact')+'</kbd>'+point.label+'</span>',
+      point.x,this.layout.groundY(point.x,point.z)+1.85,point.z);
     const civilian = !shop && !mission && !social && !craft && this.peds.talkTarget();
     const divert = this.mission.active?.divert && this.mission.active.stage===1 && !this.mission.active.clinic && (!shop || p.inVehicle);
     const stranded = strandedInCar || (!shop && !mission && !social && !craft && !civilian && !divert ? this._strandedVehicle() : null);
@@ -702,7 +734,8 @@ export class Game {
     const target = divert ? p : interact ? (mission?.start ?? shop?.pos ?? civilian ?? social ?? craft ?? stranded) : enter ? vehicle : null;
     if (!target) { this.hud.setPrompt(''); return; }
     const bindings = settings.get('bindings');
-    if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings) {
+    if (interact !== this._promptInteract || enter !== this._promptEnter || bindings !== this._promptBindings || bindingLabel('interact')!==this._promptKey) {
+      this._promptKey=bindingLabel('interact');
       this._promptInteract = interact;
       this._promptEnter = enter;
       this._promptBindings = bindings;
@@ -728,7 +761,7 @@ export class Game {
   }
 
   getBlips() {
-    const blips = this.mission.getBlips();
+    const blips = [...this.mission.getBlips(), origin,field,...ramps,...this.harbor.blips];
     const response = this.emergency.blip;
     return response ? [...blips, response] : blips;
   }
@@ -953,9 +986,16 @@ export class Game {
     }
 
     try {
+      const trip=this.excursions;
+      this.input.pollController(dt,!!(this.player.inVehicle||trip.road?.driving||trip.air||trip.isWatercraftActive()));
       this.ui.update(now);
-      this.step(dt);
+      if(this.director.active)this.director.update(dt);
+      else{
+        this.step(dt);
+        this.director.record();
+      }
       this.pipeline.render(dt);
+      if(this.director.photo)this.director.exportPhoto();
     } catch (err) {
       this.fatal(err);
       return;
@@ -1019,6 +1059,7 @@ export class Game {
 
     if (dt > 0) {
       this.time += dt;
+      this.harbor?.update(dt);
       const playing = st === 'playing' || st === 'dead';
       const inGame = st !== 'menu';
 
@@ -1175,12 +1216,10 @@ export class Game {
       const lockHint = st === 'playing' && !this.ui.modalOpen && !this.input.locked && !this.input.fallback;
       this.hud.el.lock.classList.toggle('hidden', !lockHint);
     }
-    if (!activityActive) {
-      this.touch?.sync(
-        st === 'playing' && !this.ui.modalOpen && !!this.player?.alive,
-        !!this.player?.inVehicle,
-      );
-    }
+    this.touch?.sync(
+      st === 'playing' && !this.ui.modalOpen && !!this.player?.alive,
+      activityActive ? !!this.excursions.road?.driving : !!this.player?.inVehicle,
+    );
   }
 
   fatal(err) {

@@ -1,3 +1,4 @@
+import { quotes } from '../vehicles/Condition.js';
 import { VEHICLE_TYPES } from '../vehicles/VehicleTypes.js';
 import { PAINT_SWATCHES, supportsSpoiler } from '../vehicles/Customization.js';
 import { CLOTHING } from './Economy.js';
@@ -23,8 +24,9 @@ function repairItems(game, near) {
   }
   const dmg = 1 - v.healthPct;
   const flats = v.flat || 0;
-  const needsRepair = dmg >= 0.01 || flats > 0;
-  const cost = repairCost(v);
+  const parts = quotes(v);
+  const needsRepair = dmg >= 0.01 || flats > 0 || parts.length > 0;
+  const cost = Math.max(repairCost(v), ...parts.map(p=>p.cost));
   const flatNote = flats > 0 ? ` · ${flats} flat tire${flats === 1 ? '' : 's'}` : '';
   return [{
     id: 'rep_' + v.id,
@@ -39,7 +41,15 @@ function repairItems(game, near) {
       v.repair();
       return ok(`${v.type.name} repaired`);
     },
-  }];
+  }, ...parts.map(({label,cost,fix},i)=>({
+    id:'part_'+v.id+'_'+i,name:label,price:cost,label:'Repair',
+    desc:'Repair only this item. Other damage stays.',disabled:v.wrecked,
+    run:()=>{
+      if(!game.economy.spend(cost))return fail('Not enough cash');
+      fix();
+      return ok(label+' repaired');
+    }
+  }))];
 }
 
 function nearestVehicleTo(game, pos) {
@@ -226,7 +236,7 @@ function garageShop(game) {
           label: `Sell ${fmtMoney(sellPrice)}`,
           run: () => {
             if (live && live.driver) return fail('Vehicle is in use');
-            if (live) { game.vehicles.remove(live); r.live = null; }
+            if (r.live) { game.vehicles.remove(r.live); r.live = null; }
             eco.vehicles.splice(eco.vehicles.indexOf(r), 1);
             eco.add(sellPrice, 'sale');
             return ok(`${t.name} sold for ${fmtMoney(sellPrice)}`);

@@ -968,6 +968,7 @@ export class MissionSystem {
     const g = this.game, d = m.def;
     const pr = this.prog(d.id);
     const first = !pr.completed;
+    if(d.id==='lastferry'&&first)g.harbor?.story.resolve(m.route);
     const base = Math.round(d.reward * (first ? 1 : 0.6));
     const total = base + bonus;
     if (m.grid) {
@@ -996,6 +997,7 @@ export class MissionSystem {
 
   fail(m, reason) {
     const g = this.game;
+    if(m.def.id==='lastferry'&&!this.prog(m.def.id).completed)g.harbor?.story.resolve('failed');
     g.audio.missionFail();
     m.cleanup();
     this.active = null;

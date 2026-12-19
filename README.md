@@ -1,14 +1,32 @@
 # Lite City
 
-Explore twelve districts on foot or by car in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
+Explore Lite City on foot, by road, by sea or by air in this original, single-player 3D browser game. Lite City combines a procedural city with an animated Blender helicopter, Three.js rendering, Rapier physics and Web Audio.
 
-## Playing version 1.6.0
+## Lantern Hill and the harbour
+
+Open **City Life** with **L**, the touch shortcut or **Esc → City Life**. Most trips require a clear wanted level and no active mission or service job.
+
+- **Freight**. Pick **Notice GPS** and go to the Marina board on foot. Press **E** to collect an order. Drive south across the west waterfront bridge or walk down Marina Pier to the ferry sign. Use **E** at the destination. The boatyard repairs damaged rentals and moors them on the east dock. At the lookout, talk to Tomas and Lia. **E** skips their meeting.
+- **Last Ferry**. Your first successful rescue by bus or boat determines the pier notice, café conversation and next freight job for that save slot. A failed rescue opens a relief job. Retry the rescue to help the crew. Mission replays keep the original decision.
+- **B1 parking**. Choose West or East ramp GPS. Stop under the arch in an owned vehicle under 2.2 m and press **E**. Follow the underground route bar. Stop near the teal bay and use **F** to park. Walk to either ramp and use **E** to exit. Return on foot and press **F** near the bay to reclaim the same car. There is one reserved space per save.
+- **Repairs**. The Dockside Garage offers individual lamp, tyre and paint repairs. Damage left untreated stays on the car when you save. Witnesses can report a vehicle description or a sound. During a search, the map shows the last known area.
+- **Flight**. Select a plane or helicopter at Pacific Airfield. Hold **W** and **Space** to take off. Follow the heading to North Breakwater. Use **C** to descend and slow down over the strip. Raise the nose for another pass if needed. Land and stop for $420. **V** changes view, **R** resets the flight and **E** ends the rental.
+- **Sedan test course**. Compare four-wheel suspension and a level chassis over a curb, slope, ramp and bridge. **Space** brakes, **F** resets and **E** returns. The experiment is separate from street driving.
+- **Director replay**. On WebGL, pause and select **City Life → Director replay**. Drag to orbit, use the arrows to pan, scrub the timeline, select slow motion or download a PNG. **Return** or **Esc** resumes gameplay. The buffer holds up to 15 seconds on desktop and 6 seconds with touch controls. Indoor trips and the meeting are excluded.
+
+On a standard controller use the left stick to move or steer, right stick to look, **X** to interact, **Y** to enter or leave a vehicle, **A/B** to rise or dive, and the triggers to accelerate or brake. **Start** pauses and the D-pad navigates menus. Settings include separate look sensitivity, touch button sizing, toggle aim, flight assistance, reduced motion, key bindings and subtitle size.
+
+## Other activities
 
 - Open **City Life** outside missions and police pursuits. Use **GPS** to find the house, market or café entrance, or **Visit** to enter directly. Owned properties pay 5% of their purchase price per completed mission.
-- Select a rental to take an ocean trip, fly from the runway or drive through the garage and tunnel. These activities pause the street simulation. Move with WASD, climb with Space and descend with C. Accelerate the plane before climbing. Descend below cruising altitude over the runway. Press E or tap USE to return.
+- Take a jet ski or speedboat from the Marina. Press **F** to disembark or **E** to end the trip. The street simulation continues during trips.
 - Start a **Firefighter** or **Paramedic** shift from City Life. Stop within 12 metres of the GPS destination for four seconds before 150 seconds elapse to earn $350. Leaving the truck cancels the call.
 - In **Package Run**, use Interact after pickup to divert supplies to the clinic for one free ambulance treatment. Stay on the original route for a time bonus. Coastal jobs retain completed stages on retry. The final campaign mission unlocks replay selection.
 - Stop the bus at a marked coastal stop to pick up a passenger. Wait for boarding before leaving. The passenger gets off at the next stop.
+
+## Development and testing
+
+See [Harbour development notes](HARBOR.md) for the scene editor, temporary mission previews, original Blender sources, release checks, and physical Android session runner.
 
 ## Quick start
 
@@ -160,8 +178,8 @@ arrow keys always rotate the camera.
 
 ## What is in the game
 
-* **City** – 12 × 10 block procedural city across ten districts (**Midtown** downtown, **Oakwood** residential,
-  **Eastside Industrial**, **Bayside Harbor** waterfront, **Eastway** highway, **Solara Beach**, **Port Cobre**, **Crown Heights**, **Pacific Airfield** and **Vista Parkway**), encircled by distant coastal hills and
+* **City** – 12 × 10 block procedural city with an offshore fishing village (**Midtown** downtown, **Oakwood** residential,
+  **Eastside Industrial**, **Bayside Harbor** waterfront, **Eastway** highway, **Solara Beach**, **Port Cobre**, **Crown Heights**, **Pacific Airfield**, **Vista Parkway** and **Lantern Hill**), encircled by distant coastal hills and
   background skyline. Features PBR asphalt roads with macro-variation, lane arrows, crosswalks, manholes, and 14 cm granite
   curbs; modular buildings (plinth bases, recessed normal-mapped windows with per-window randomized night lighting, belt
   courses, parapets, cornices, balconies, AC units, rooftop HVAC/water towers, storefronts with awnings and a shared sign

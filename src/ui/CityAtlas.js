@@ -1,5 +1,6 @@
 import { GRID, RUNWAY, lineC } from '../world/CityLayout.js';
 import { WATERWAYS } from '../world/Waterways.js';
+import { villageRoads } from '../world/Village.js';
 import { shoreAt, BYWAYS } from '../world/CoastRoad.js';
 import { makeRng } from '../utils/math.js';
 
@@ -143,7 +144,10 @@ export function drawAtlas(canvas,layout) {
   rect(x0+1,z-12,x1-x0-2,24,'#495964');
   for(let x=x0+22;x<x1-22;x+=18)rect(x,z-1,9,2,'#f1f0dc');
   for(const x of [x0+3,x1-15]) for(let k=-4;k<=4;k++) rect(x,z+k*2,12,1,'#f7f6e7');
-  const roads=[];
+  rect(-330,325,100,92,'#7e9d73');
+  rect(-230,327,12,8,'#caad84');
+  rect(-490,-559,220,26,'#485765');
+  const roads=villageRoads.map(points=>({points,main:false}));
   const street=(x,z,u,v,main)=>roads.push({points:[{x,z},{x:u,z:v}],main});
   for(let i=GRID.west;i<=GRID.east;i++) street(lineC(i),-490,lineC(i),210,i===6||i===0);
   for(let j=GRID.north;j<=GRID.south;j++) street(-420,lineC(j),420,lineC(j),j===6||j===1);

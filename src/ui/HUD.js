@@ -134,6 +134,7 @@ export class HUD {
   }
 
   subtitle(text, durationMs = 3000) {
+    this.el.subtitle.style.fontSize='var(--sub-size,16px)';
     this.el.subtitle.textContent = text;
     this.el.subtitle.classList.toggle('hidden', !text);
     this._subtitleT = text ? durationMs / 1000 : 0;

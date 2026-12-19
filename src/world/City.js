@@ -1012,7 +1012,9 @@ export class City {
     const detailExit2 = (detailDist + speedPrefetch + DETAIL_LOD_HYSTERESIS) ** 2;
     const detailRelease2 = (detailDist + speedPrefetch + CHUNK_RELEASE_MARGIN) ** 2;
     let releaseBudget = MAX_CHUNK_RELEASES_PER_FRAME;
-    let uploadBudget = 4;
+    // Facades stay available. Only schedule high-detail meshes for upload.
+    const pending = this._pendingDetails ??= [];
+    pending.length = 0;
     for (const c of this.chunks) {
       const dx = c.x - camPos.x, dz = c.z - camPos.z;
       const d2 = dx * dx + dz * dz;
@@ -1020,19 +1022,22 @@ export class City {
       const targetDetail2 = ahead ? detailPrefetch2 : detailBase2;
 
       c.group.visible = d2 < facadeDist2;
-      if (c.bld && c.group.visible && !c.facadeRetained) {
-        if (uploadBudget > 0) { c.facadeRetained = true; uploadBudget--; }
-      }
+      if (c.bld && c.group.visible) c.facadeRetained = true;
       if (c.dec) {
-        c.dec.visible = c.group.visible && d2 < (c.dec.visible ? detailExit2 : targetDetail2);
-        if (c.dec.visible && !c.detailRetained && uploadBudget > 0) {
-          c.detailRetained = true;
-          uploadBudget--;
+        const want = c.group.visible && d2 < (c.detailRetained && c.dec.visible ? detailExit2 : targetDetail2);
+        c.dec.visible = want && c.detailRetained;
+        if (want && !c.detailRetained) {
+          c.priority = d2 * (ahead ? .68 : 1);
+          pending.push(c);
         }
       }
       // Release GPU buffers for far chunks. The retained attributes upload again on re-entry.
       if (releaseBudget && c.detailRetained && !c.dec.visible && d2 > detailRelease2) {
         c.dec.geometry.dispose();
+        // Building atlases belong to Assets. Only release exclusive chunk maps.
+        for (const texture of c.detailTextures || []) {
+          if (texture.userData?.owner === c) texture.dispose();
+        }
         c.detailRetained = false;
         releaseBudget--;
       }
@@ -1041,6 +1046,12 @@ export class City {
         c.facadeRetained = false;
         releaseBudget--;
       }
+    }
+    pending.sort((a,b)=>a.priority-b.priority);
+    const budget = this.game?.input?.touch ? 2 : 4;
+    for(let i=0;i<Math.min(budget,pending.length);i++){
+      const c = pending[i];
+      c.detailRetained = c.dec.visible = true;
     }
   }
 
@@ -1052,7 +1063,9 @@ export class City {
     const q = settings.get('quality');
     const detailDist = q === 'high' ? 210 : q === 'medium' ? 135 : 80;
     const pv = this.game?.player?.inVehicle;
-    const vel = pv ? { x: pv.vx || 0, z: pv.vz || 0 } : null;
+    const trip = this.game?.excursions;
+    const vel = trip?.active && !trip.indoor
+      ? {x:Math.sin(trip.yaw)*trip.speed,z:Math.cos(trip.yaw)*trip.speed} : pv ? {x:pv.vx,z:pv.vz} : null;
     this._updateChunks(camPos, settings.get('drawDistance') + 70, detailDist, vel);
 
     // Shared world shader uniforms (wind sway, water scrolling, rain wetness, puddles)

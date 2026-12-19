@@ -1,3 +1,4 @@
+import { paintScars } from './Condition.js';
 import { GeoBuilder } from '../utils/GeoBuilder.js';
 import * as THREE from 'three';
 import { VEHICLE_TYPES, acquireModel, releaseModel, wheelGeometry, sirenGeometry } from './VehicleTypes.js';
@@ -11,6 +12,8 @@ import { clamp, damp } from '../utils/math.js';
 import { G_PROP, G_VEHICLE, RAPIER } from '../physics/PhysicsWorld.js';
 import { settings } from '../core/Settings.js';
 
+const scarGeo = new THREE.BoxGeometry();
+const scarMat = new THREE.MeshStandardMaterial({color:0x77797a,roughness:.87});
 let _id = 0;
 let sharedMats = null;
 let sirenGeo = null;
@@ -119,6 +122,12 @@ export class Vehicle {
     this.group = new THREE.Group();
     this.tilt = new THREE.Group();
     this.group.add(this.tilt);
+    this.scars = Array.from({length:4},()=>{
+      const scar=new THREE.Mesh(scarGeo,scarMat);
+      scar.visible=false;
+      this.tilt.add(scar);
+      return scar;
+    });
 
     // Body paint
     this.bodyMat = game.assets.makeBodyMaterial(settings.get('quality') === 'high');
@@ -365,6 +374,8 @@ export class Vehicle {
     this.doorTargets.fl = this.doorTargets.fr = this.doorTargets.rl = this.doorTargets.rr = 0;
     this.hoodAngle = this.trunkAngle = 0;
     this.damageZones = { front: 0, rear: 0, left: 0, right: 0, headL: false, headR: false, tailL: false, tailR: false };
+    this.pullSide=0;
+    paintScars(this);
     resetDrivetrainState(this.drivetrain, this.type);
     this.gear = this.drivetrain.gear;
     if (this.turret) this.turret.rotation.y = 0;
@@ -381,6 +392,7 @@ export class Vehicle {
       this.drivetrain.overheating = false;
       this.hoodAngle = this.trunkAngle = 0;
       this.damageZones = { front: 0, rear: 0, left: 0, right: 0, headL: false, headR: false, tailL: false, tailR: false };
+      paintScars(this);
       if (this.fuelPct < 0.35) this.refuel();
     }
     if (this.health >= this.maxHealth * 0.9) this._clearDents();
@@ -629,6 +641,7 @@ export class Vehicle {
         this.damageZones.right = Math.min(1, this.damageZones.right + amt);
         if (dv > 12) g.effects?.addDebris?.(sx, this.group.position.y + 0.65, sz, 4, this.color, Math.min(6, dv * 0.38));
       }
+      paintScars(this);
       if (this.damageZones.front > 0.7 && this.drivetrain) {
         this.drivetrain.engineTemp = Math.min(122, this.drivetrain.engineTemp + 9);
       }

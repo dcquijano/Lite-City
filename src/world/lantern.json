@@ -1,0 +1,155 @@
+[
+  {
+    "id": "launch",
+    "type": "sign",
+    "x": 122,
+    "z": 244,
+    "label": "Lantern Hill freight",
+    "turn": 0,
+    "tint": 14387038
+  },
+  {
+    "id": "ferry",
+    "type": "sign",
+    "x": 118,
+    "z": 275,
+    "label": "Lantern ferry",
+    "turn": 0,
+    "tint": 16177300
+  },
+  {
+    "id": "arrival",
+    "type": "sign",
+    "x": -227,
+    "z": 329,
+    "label": "Return ferry",
+    "turn": 0,
+    "tint": 6730939
+  },
+  {
+    "id": "yard",
+    "type": "shop",
+    "x": -247,
+    "z": 330,
+    "label": "Tomas's Boatyard",
+    "turn": 0,
+    "tint": 15590342
+  },
+  {
+    "id": "hall",
+    "type": "shop",
+    "x": -298,
+    "z": 403,
+    "label": "Netmakers Hall",
+    "turn": 2,
+    "tint": 14387038
+  },
+  {
+    "id": "beacon",
+    "type": "beacon",
+    "x": -257,
+    "z": 406,
+    "label": "The Lantern",
+    "turn": 2,
+    "tint": 16177300
+  },
+  {
+    "id": "lookout",
+    "type": "bench",
+    "x": -270,
+    "z": 410,
+    "label": "Strait overlook",
+    "turn": 0,
+    "tint": 6730939
+  },
+  {
+    "id": "hillbus",
+    "type": "stop",
+    "x": -300,
+    "z": 386,
+    "label": "High street",
+    "turn": 0,
+    "tint": 15590342
+  },
+  {
+    "id": "dockbus",
+    "type": "stop",
+    "x": -304,
+    "z": 332,
+    "label": "Fish market",
+    "turn": 0,
+    "tint": 14387038
+  },
+  {
+    "id": "home1",
+    "type": "apartment",
+    "x": -319,
+    "z": 404,
+    "label": "Sandpiper",
+    "turn": 2,
+    "tint": 16177300
+  },
+  {
+    "id": "home2",
+    "type": "apartment",
+    "x": -241,
+    "z": 404,
+    "label": "High Tide",
+    "turn": 2,
+    "tint": 6730939
+  },
+  {
+    "id": "home3",
+    "type": "apartment",
+    "x": -317,
+    "z": 330,
+    "label": "Shoal House",
+    "turn": 0,
+    "tint": 15590342
+  },
+  {
+    "id": "home4",
+    "type": "apartment",
+    "x": -265,
+    "z": 330,
+    "label": "Anchor Inn",
+    "turn": 0,
+    "tint": 14387038
+  },
+  {
+    "id": "quay",
+    "type": "bench",
+    "x": -291,
+    "z": 328,
+    "label": "Anglers' rest",
+    "turn": 0,
+    "tint": 16177300
+  },
+  {
+    "id": "loft",
+    "type": "apartment",
+    "x": -316,
+    "z": 352,
+    "label": "Harbor loft",
+    "turn": 2,
+    "tint": 6730939
+  },
+  {
+    "id": "mender",
+    "type": "shop",
+    "x": -297,
+    "z": 353,
+    "label": "Sailcloth",
+    "turn": 2,
+    "tint": 15590342
+  },
+  {
+    "id": "fish",
+    "type": "shop",
+    "x": -246,
+    "z": 352,
+    "label": "Catch of the day",
+    "turn": 2,
+    "tint": 14387038
+  }
+]

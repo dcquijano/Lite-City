@@ -1,11 +1,14 @@
+import { RoadActivity } from './Underground.js';
+import { fly, resetFlight, showApron, fleetReady, preloadFleet, fleetModel, applyFleetDetail } from './Flight.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { villagePier } from './Village.js';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { bindingLabel } from '../core/Input.js';
 import { RUNWAY } from './CityLayout.js';
 
 export const venues = {house:['Sunset house',1200],mall:['Pier market',4500],cafe:['Marina café',2200]};
-export const rentals = {boat:'Speedboat',ski:'Jet ski',plane:'Seaplane',heli:'Helicopter',garage:'Underground parking & tunnel'};
+export const rentals = {boat:'Speedboat',ski:'Jet ski',plane:'Seaplane',heli:'Helicopter'};
 export const MARINA_BERTHS = {
   boat: { id: 'boat', x: 113.5, z: 284, yaw: Math.PI, name: 'Speedboat' },
   ski: { id: 'ski', x: 122.5, z: 284, yaw: Math.PI, name: 'Jet ski' },
@@ -28,6 +31,7 @@ let _loadingAssets = false;
 function preloadExcursionModels() {
   if (_loadingAssets || typeof window === 'undefined' || typeof fetch === 'undefined') return;
   _loadingAssets = true;
+  preloadFleet();
   const loader = new GLTFLoader();
   loader.loadAsync('assets/models/coastal-speedboat.glb').then((g) => { _boatTemplate = g.scene; }).catch(() => {});
   loader.loadAsync('assets/models/waterfront-cafe.glb').then((g) => { _cafeTemplate = g.scene; }).catch(() => {});
@@ -63,7 +67,7 @@ export class Excursions {
     this.boatRoll=0;
     this.mooredCraft = new Map();
     for (const [id, b] of Object.entries(MARINA_BERTHS)) {
-      this.mooredCraft.set(id, { id, x: b.x, z: b.z, yaw: b.yaw, moored: true, mesh: null });
+      this.mooredCraft.set(id, { id, x: b.x, z: b.z, yaw: b.yaw, hull:100, moored: true, mesh: null });
     }
     this.label=document.createElement('div');
     this.label.style.cssText='position:fixed;top:8%;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:#102335ed;color:white;pointer-events:none;text-align:center;font:600 14px system-ui;z-index:5';
@@ -72,6 +76,7 @@ export class Excursions {
 
   get focusLocation() {
     if (!this.active) return null;
+    if(this.road)return this.road.pose;
     if (this.indoor) return this.entrances[this.active] || null;
     return { x: this.body.position.x, z: this.body.position.z, yaw: this.yaw };
   }
@@ -83,6 +88,7 @@ export class Excursions {
   reset(owned){
     this.exit();
     for (const craft of this.mooredCraft.values()) {
+      Object.assign(craft,MARINA_BERTHS[craft.id],{moored:true,hull:100});
       if (craft.mesh) {
         craft.mesh.removeFromParent();
         craft.mesh = null;
@@ -112,6 +118,20 @@ export class Excursions {
   _buildCraftVisual(parent, id, includeAvatar = true) {
     const box = (...args) => this.box(parent, ...args);
     const jet = id === 'ski';
+    if(jet){
+      const model=fleetModel(id);
+      if(model){
+        parent.add(model);
+        if(includeAvatar){
+          this.model=model;
+          this.boatHelm=model.getObjectByName('Handlebars');
+          parent.add(this.avatar.group);
+          this.avatar.group.position.set(0,.19,-.39);
+          this.avatar.group.rotation.y=0;
+        }
+        return;
+      }
+    }
     if (id === 'boat' && _boatTemplate) {
       const hull = _boatTemplate.clone(true);
       parent.add(hull);
@@ -139,8 +159,12 @@ export class Excursions {
 
   syncWorldCraft(time = 0) {
     if (!this.g?.scene) return;
+    showApron(this);
     for (const craft of this.mooredCraft.values()) {
       const hide = this.active === craft.id;
+      if (craft.id==='ski' && craft.mesh && !craft.mesh.getObjectByName('Handlebars') && fleetReady('ski')) {
+        craft.mesh.removeFromParent();craft.mesh=null;
+      }
       if (!craft.mesh && !hide) {
         const g = new THREE.Group();
         this._buildCraftVisual(g, craft.id, false);
@@ -149,6 +173,8 @@ export class Excursions {
       }
       if (craft.mesh) {
         craft.mesh.visible = !hide;
+        const ski=craft.mesh.children.find(m=>m.getObjectByName('Handlebars'));
+        if(ski)applyFleetDetail(ski,craft.mesh.position.distanceTo(this.g.camera.position)<60);
         if (!hide) {
           const h = this.waveHeight(craft.x, craft.z, time);
           craft.mesh.position.set(craft.x, h, craft.z);
@@ -226,7 +252,7 @@ export class Excursions {
 
     let exitX = p.x + Math.cos(this.yaw) * 2.1;
     let exitZ = p.z - Math.sin(this.yaw) * 2.1;
-    const piers = [g.layout?.beach?.marinaPier, g.layout?.beach?.pier].filter(Boolean);
+    const piers = [g.layout?.beach?.marinaPier, g.layout?.beach?.pier,villagePier].filter(Boolean);
     for (const pier of piers) {
       const clampedZ = clamp(p.z, pier.z0 + 1, pier.z1 - 1);
       if (Math.abs(p.x - pier.x) < pier.w * 0.5 + 6.5 && p.z >= pier.z0 - 2 && p.z <= pier.z1 + 2) {
@@ -279,18 +305,15 @@ export class Excursions {
       this.root.add(this.patron.group);
       return;
     }
-    const garage=id==='garage', end=garage?125:9;
+    const end=9;
     const box=(...args)=>this.box(this.root,...args);
-    box(0,-.15,(end-9)/2,20,.3,end+9,garage?0x576979:0xcfac85);
+    box(0,-.15,(end-9)/2,20,.3,end+9,0xcfac85);
     box(0,2,end,20,4,.3,cream);
     for(const side of [-1,1]){
       box(side*10,2,0,.3,4,18,cream);
       for(let z=-6;z<9;z+=5){
         const x=side*6;
-        if(garage){
-          box(x,.02,z,7,.04,.13,cream);
-          box(side*9,2,z,.6,4,.6,gold);
-        }else if(id==='mall'){
+        if(id==='mall'){
           box(x,1,z,3,2,.4,blue);
           for(let i=0;i<3;i++){
             box(x,.25+i*.72,z,3,.09,1.2,cream);
@@ -307,19 +330,8 @@ export class Excursions {
           box(x+.8,.8,z,.58,.48,.35,gold);
         }
       }
-      if(garage){
-        box(side*7,2,9,6,4,.3,blue);
-        box(side*4,2,67,.25,4,116,blue);
-        box(side*3.9,1,67,.15,.22,116,gold);
-      }
     }
-    if(garage){
-      box(0,4.2,67,8,.3,116,0x263846);
-      for(let z=12;z<125;z+=6){
-        box(0,.02,z,.12,.04,3,cream);
-        box(0,3.99,z,3,.1,.35,cream);
-      }
-    }else{
+    {
       box(0,.015,1,5,.03,9,red);
       box(0,2,8.78,5,2.4,.15,blue);
       box(0,2,8.67,.1,2.4,.12,cream);
@@ -339,6 +351,18 @@ export class Excursions {
     const box=(...args)=>this.box(this.body,...args);
     const jet=id==='ski',heli=id==='heli';
     if(this.air){
+      this.model=fleetModel(id);
+      if(this.model){
+        this.body.add(this.model);
+        this.rotor=this.model.getObjectByName('Rotor');
+        const seat=this.model.getObjectByName('Pilot');
+        if(seat){
+          seat.add(this.avatar.group);
+          this.avatar.group.position.set(0,0,0);
+          this.avatar.group.rotation.set(0,0,0);
+        }
+        return;
+      }
       box(0,.9,0,1.95,1.7,4,cream);
       box(0,1.22,1.52,1.9,1.06,1.5,blue);
       box(0,1,-3,.45,.55,4.5,red);
@@ -350,13 +374,8 @@ export class Excursions {
       this.box(this.rotor,0,0,0,heli?11:2.9,.09,.19,blue);
       if(!heli)box(0,1.74,0,12,.21,1.7,gold);
       for(const s of [-1,1])box(s*.87,-.1,0,.27,.26,4,blue);
-    }else if(id==='garage'){
-      box(0,.65,0,1.95,.82,4.2,red);
-      box(0,1.32,-.25,1.67,.63,2.2,blue);
-      for(const s of [-1,1]){
-        box(.68*s,.7,-2.12,.45,.2,.1,gold);
-        for(const z of [-1.3,1.3])box(.93*s,.37,z,.32,.74,.7,0x182230);
-      }
+    }else if(id==='ski'){
+      this._buildCraftVisual(this.body,id);
     }else if (id === 'boat' && _boatTemplate) {
       const hull = _boatTemplate.clone(true);
       this.body.add(hull);
@@ -385,6 +404,7 @@ export class Excursions {
       return false;
     }
     this.cafeOrderCd = 2.0;
+    if(g.harbor)this.label.textContent=g.harbor.story.coffee+' · USE to return';
     g.player.heal(25);
     g.player.stamina = 100;
     g.life?.change?.(6, 2, false);
@@ -434,9 +454,11 @@ export class Excursions {
     this.active=id;
     this.room=!!venues[id];
     this.air=id==='plane'||id==='heli';
-    this.indoor=this.room||id==='garage';
+    this.indoor=this.room||id==='tunnel'||id==='course';
     this.speed=this.yaw=this.elapsed=this.boatPitch=this.boatRoll=0;
-    this.rotor=null;
+    this.model=this.rotor=null;
+    this.vertical=0;
+    this.delivered=this.cockpit=false;
     this.avatar.setOutfit(g.player.model.outfit);
     this.body=this.room?this.avatar.group:new THREE.Group();
     this.root.add(this.body);
@@ -448,29 +470,41 @@ export class Excursions {
     } else {
       this.root.position.set(0, this.indoor ? 220 : 0, 0);
     }
-    if (spawnOverride) {
+    if (spawnOverride&&!this.indoor) {
       this.body.position.set(spawnOverride.x, 0, spawnOverride.z);
       this.yaw = spawnOverride.yaw ?? 0;
     } else {
       this.body.position.set(0, this.air ? .35 : 0, this.air ? RUNWAY.z : this.indoor ? (id === 'cafe' ? 2.8 : -4) : 340);
       if (this.air) this.yaw = Math.PI / 2;
     }
-    if(this.indoor)this.interior(id);
-    if(!this.room)this.craft(id);
+    if(this.air)resetFlight(this);
+    if(this.room)this.interior(id);
+    if(id==='course'||id==='tunnel')this.road=new RoadActivity(this,spawnOverride);
+    else if(id==='ferry'){
+      this.box(this.body,0,.27,0,4,1,10,0x176678);
+      this.box(this.body,0,1.18,-.4,3.2,1.4,6,0xffce73);
+      this.box(this.body,0,1.56,-.4,3.32,.5,6.2,0x265467);
+      this.box(this.body,0,2.1,-.4,3.6,.24,6.6,0xfff4cf);
+    }else if(!this.room&&id!=='meeting')this.craft(id);
     if(g.state==='paused')g.resume();
     g.player.setVisible(false);
     g.hud.hide();
+    this.label.style.top=g.input.touch?'65px':'8%';
     document.body.append(this.label);
-    const cafeHint = id === 'cafe' ? ' · Walk to counter & Space to order coffee ($12)' : '';
-    const waterHint = this.isWatercraftActive() ? ' · F Disembark / Swim · USE Return rental' : '';
+    const cafeHint = id === 'cafe' ? ' · Walk to counter & jump to order coffee ($12)' : '';
+    const waterHint = this.isWatercraftActive() ? ' · '+(g.input.touch?'CAR':bindingLabel('vehicle'))+' disembark · Hull '+this.mooredCraft.get(id).hull+'%' : '';
     this.label.textContent=(venues[id]?.[0]||rentals[id])+(id==='plane'?' · Accelerate before takeoff':' · Move / steer')+cafeHint+waterHint+(this.air?' · Jump to climb · Crouch to descend':'')+' · '+(g.input.touch?'USE':bindingLabel('interact'))+' to return';
     return true;
   }
   update(dt){
+    if(!this.active)return;
     const g=this.g,id=this.active,p=this.body.position;
     const key=k=>Number(g.input.isActionDown(k));
     const throttle=key('forward')-key('back'),turn=key('left')-key('right');
     this.elapsed+=dt;
+    if(this.road)return this.road.update(dt);
+    if(id==='meeting')return g.harbor.updateMeeting(this);
+    if(id==='ferry')return g.harbor.updateFerry(this);
     this.cafeOrderCd = Math.max(0, this.cafeOrderCd - dt);
     if(this.room){
       if (id === 'cafe') {
@@ -505,34 +539,26 @@ export class Excursions {
         }
       }
     }else{
-      const max={plane:60,heli:34,boat:24,ski:31,garage:16}[id];
-      const cruise=id==='plane'&&p.y>2;
+      const max={plane:60,heli:34,boat:24,ski:31}[id];
       const prevSpeed = this.speed;
-      this.speed=THREE.MathUtils.damp(this.speed,cruise?Math.max(18,throttle*max):throttle*max*(throttle<0 ? .38 : 1),2,dt);
-      this.yaw+=turn*dt*(this.air ? .94 : 1.65);
-      const x=p.x+Math.sin(this.yaw)*this.speed*dt,z=p.z+Math.cos(this.yaw)*this.speed*dt;
       if(this.air){
-        const high=p.y>=82;
-        p.x=clamp(x,high?-680:RUNWAY.x0,high?680:RUNWAY.x1);
-        p.z=clamp(z,high?-680:RUNWAY.z-10,high?460:RUNWAY.z+10);
-        const runway=Math.abs(p.z-RUNWAY.z)<=10&&p.x>=RUNWAY.x0&&p.x<=RUNWAY.x1;
-        const lift=id==='plane'&&Math.abs(this.speed)<13?0:key('jump');
-        let floor=runway ? .35 : 82;
-        for(const b of this.towers){
-          const gap=Math.hypot(Math.max(0,Math.abs(p.x-b.x)-b.w/2),Math.max(0,Math.abs(p.z-b.z)-b.d/2));
-          floor=Math.max(floor,b.h+12-Math.max(0,gap-10)*.68);
-        }
-        p.y=clamp(p.y+(lift-key('crouch'))*22*dt,floor,160);
-        this.rotor.rotation[id==='heli'?'y':'z']+=dt*32;
-        this.body.rotation.z=-turn*.17;
-      }else if(id==='garage'){
-        p.z=clamp(z,-6,121);
-        const edge=p.z>6?1.65:7;
-        p.x=clamp(x,-edge,edge);
+        this.avatar.update(dt,{drive:true});
+        fly(this,dt,throttle,turn,key('jump')-key('crouch'));
       }else{
+        const craft=this.mooredCraft.get(id);
+        const limit=max*(.55+.45*craft.hull/100);
+        this.speed=THREE.MathUtils.damp(this.speed,throttle*limit*(throttle<0 ? .38 : 1),2,dt);
+        this.yaw+=turn*dt*1.65;
+        const x=p.x+Math.sin(this.yaw)*this.speed*dt,z=p.z+Math.cos(this.yaw)*this.speed*dt;
         // Shoreline collision check with gentle bounce so boat stays navigable
         if(Math.abs(x)<680&&z<465&&g.layout.waterDepthAt(x,z)>1){p.x=x;p.z=z;}
-        else { this.speed *= -0.25; }
+        else {
+          if(Math.abs(this.speed)>6){
+            craft.hull=Math.max(0,craft.hull-Math.round(Math.abs(this.speed)));
+            this.label.textContent='Hull '+craft.hull+'% · Free repair at Lantern Hill boatyard · USE to return';
+          }
+          this.speed *= -0.25;
+        }
 
         // Multi-point water surface buoyancy (bow, stern, port, starboard)
         const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -573,24 +599,34 @@ export class Excursions {
           g.fx.spray?.(sx - cy * 0.7, avgH + 0.1, sz + sy * 0.7, -sy * 2, -cy * 2, 1);
           if (Math.abs(this.speed) > 7) g.fx.waterSplash?.(sx, avgH + 0.12, sz, clamp(Math.abs(this.speed) / 20, 0.4, 1.2));
         }
-        g.fx.update(dt,g.camera,g.renderer);
       }
       this.body.rotation.y=this.yaw;
     }
     const camera=g.camera,reach=this.air?14:this.room?4.6:7.4;
     const rx = this.root.position.x, ry = this.root.position.y, rz = this.root.position.z;
-    camera.position.set(rx+p.x-reach*Math.sin(this.yaw),ry+p.y+(this.air?5:id==='garage'?2.6:this.room?2.4:3.6),rz+p.z-reach*Math.cos(this.yaw));
+    camera.position.set(rx+p.x-reach*Math.sin(this.yaw),ry+p.y+(this.air?5:this.room?2.4:3.6),rz+p.z-reach*Math.cos(this.yaw));
     camera.lookAt(rx+p.x,ry+p.y+1,rz+p.z);
-    camera.updateMatrixWorld();
-    if(!this.indoor){
-      g.city.update(dt,camera.position,g.time+this.elapsed);
-      g.env.update(dt,camera,p);
+    if(this.cockpit&&(this.air||id==='ski')){
+      const head=this.model?.getObjectByName('Cockpit');
+      if(head)head.getWorldPosition(camera.position);
+      else camera.position.set(p.x,p.y+1.6,p.z);
+      camera.rotation.set(-this.body.rotation.x,this.yaw+Math.PI,0,'YXZ');
+      if(this.model)this.model.visible=false;
+      this.avatar.group.visible=false;
+    }else{
+      if(this.model)this.model.visible=true;
+      this.avatar.group.visible=true;
     }
+    camera.updateMatrixWorld();
   }
   exit(){
     if(!this.active)return;
+    this.road?.finish();
+    this.road=null;
     const wasCafe = this.active === 'cafe';
     const cafeEnt = this.entrances.cafe;
+    this.avatar.group.visible=true;
+    if(this.model)this.model.visible=true;
     this.avatar.group.removeFromParent();
     this.server.group.removeFromParent();
     this.patron.group.removeFromParent();
@@ -598,7 +634,12 @@ export class Excursions {
     this.root.clear();
     this.root.position.set(0, 0, 0);
     this.label.remove();
+    this.label.style.top='8%';
+    this.label.style.width='';
+    this.label.style.fontSize='14px';
+    this.faces=this.lines=null;
     this.active=null;
+    this.room=this.air=this.indoor=false;
     this.boatProp=this.boatHelm=this.cafeDoor=null;
     if (wasCafe && cafeEnt && this.g.player?.teleport && !this.isCafeDoorBlocked()) {
       this.g.player.teleport(cafeEnt.x, cafeEnt.z, 0);

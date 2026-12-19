@@ -1,3 +1,4 @@
+import { conditionOf } from '../vehicles/Condition.js';
 import { Emitter } from '../core/Emitter.js';
 import { DEFAULT_OUTFIT } from '../player/CharacterModel.js';
 import { ARMY_OUTFIT, SWAT_OUTFIT } from '../player/CharacterRig.js';
@@ -146,6 +147,8 @@ export class Economy extends Emitter {
       driver: this.driver, cash: this.cash,
       vehicles: this.vehicles.map((v) => ({
         uid: v.uid, type: v.type, color: v.color, health: v.health, x: v.x, z: v.z, yaw: v.yaw, destroyed: v.destroyed,
+        ...(v.underground===true?{underground:true}:{}),
+        ...(v.condition ? {condition:conditionOf(v.condition)} : {}),
         ...(typeof v.fuel === 'number' && Number.isFinite(v.fuel) ? { fuel: Math.max(0, Math.min(1, v.fuel)) } : {}),
         ...(v.upgrades ? { upgrades: v.upgrades } : {}),
       })),

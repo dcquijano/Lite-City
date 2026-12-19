@@ -1,3 +1,4 @@
+import { conditionOf, restoreCondition } from './Condition.js';
 import { inBounds } from '../world/CityLayout.js';
 import * as THREE from 'three';
 import { Vehicle } from './Vehicle.js';
@@ -123,6 +124,7 @@ export class VehicleManager extends Emitter {
       v.drivetrain.outOfFuel = false;
     }
     if (rec.upgrades) v.applyUpgrades(rec.upgrades);
+    restoreCondition(v,rec.condition);
     v.applyDamageTint();
     let x = rec.x, z = rec.z, yaw = rec.yaw;
     if (x == null) {
@@ -131,6 +133,7 @@ export class VehicleManager extends Emitter {
     }
     v.place(x, z, yaw);
     v.body.sleep();
+    if(rec.underground===true)v.setActive(false);
     rec.live = v;
     return v;
   }
@@ -142,6 +145,7 @@ export class VehicleManager extends Emitter {
       if (v && v.active && !v.wrecked) {
         r.x = v.x; r.z = v.z; r.yaw = v.yaw; r.health = v.health; r.color = v.color;
         r.fuel = v.fuelPct;
+        r.condition = conditionOf(v);
         if (v.upgrades) r.upgrades = { ...v.upgrades };
       }
     }

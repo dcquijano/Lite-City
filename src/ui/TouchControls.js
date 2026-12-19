@@ -1,3 +1,4 @@
+import { settings } from '../core/Settings.js';
 import { bindingLabel } from '../core/Input.js';
 
 /** True on phones and tablets (and with `?touch=1` for testing on a desktop). */
@@ -28,6 +29,7 @@ const PAD = [
   { mode: 'foot', label: 'AIM', action: 'aim', size: 54, r: 156, b: 100, cls: 'no-swim' },
   { mode: 'foot', label: 'RELOAD', action: 'reload', size: 48, r: 18, b: 186, small: true, cls: 'no-swim' },
   { mode: 'foot', label: 'GUNS', action: 'weaponWheel', size: 48, r: 80, b: 172, small: true, cls: 'no-swim' },
+  { mode: 'foot', label: 'VIEW', action: 'camera', size: 45, r: 204, b: 166, small: true },
   { mode: 'foot', label: 'DANCE', action: 'dance', size: 46, r: 144, b: 166, small: true, cls: 'no-swim' },
   { mode: 'foot', label: 'DUCK', action: 'crouch', size: 48, r: 202, b: 22, small: true },
   // driving
@@ -95,6 +97,7 @@ export class TouchControls {
     for (const def of PAD) {
       const el = this.makeButton(def, 'touch-btn' + (def.cls ? ` ${def.cls}` : '') + (def.small ? ' small' : ''));
       el.dataset.mode = def.mode;
+      el.dataset.action=def.action;
       if (def.action === 'crouch') this.dive = el;
       if (def.mode === 'foot' && def.action === 'jump') this.rise = el;
       if (def.mode === 'veh' && def.action === 'attack') this.cannon = el;
@@ -123,6 +126,13 @@ export class TouchControls {
       if (def.key) this.input.virtualKey(def.key, down);
       else this.input.virtualAction(def.action, down);
     };
+    // Changing screens on pointerdown allows the synthesized click to hit a tab below.
+    if (cls === 'touch-chip' && def.action) {
+      el.addEventListener('click', e=>{e.preventDefault();e.stopPropagation();press(true);press(false);});
+      el.releaseNow=()=>{};
+      this.buttons.push(el);
+      return el;
+    }
     const release = (e) => {
       if (!el.classList.contains('down')) return;
       el.classList.remove('down');
@@ -220,7 +230,8 @@ export class TouchControls {
     });
     pad.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.look.id) return;
-      this.input.addLook((e.clientX - this.look.x) * LOOK_GAIN, (e.clientY - this.look.y) * LOOK_GAIN);
+      const gain=LOOK_GAIN*settings.get('touchSensitivity');
+      this.input.addLook((e.clientX - this.look.x) * gain, (e.clientY - this.look.y) * gain);
       this.look.x = e.clientX;
       this.look.y = e.clientY;
     });
@@ -247,7 +258,28 @@ export class TouchControls {
 
   /** Called every frame: shown only while playing with no menu open. */
   sync(active, inVehicle) {
-    const swimming = !!this.game.player?.swimming;
+    const trip=this.game.excursions?.active;
+    if(this.trip!==trip){
+      this.trip=trip;
+      const actions={
+        meeting:['interact'],ferry:['interact'],cafe:['interact','jump'],house:['interact'],mall:['interact'],
+        course:['jump','forward','back','vehicle','interact'],tunnel:['jump','forward','back','vehicle','interact'],
+        boat:['jump','vehicle','interact'],ski:['jump','vehicle','interact','camera'],
+        plane:['camera','jump','crouch','interact','reload'],heli:['camera','jump','crouch','interact','reload']
+      }[trip];
+      for(const b of this.buttons){
+        const hide=actions&&(b.dataset.action?!actions.includes(b.dataset.action):!b.textContent.startsWith('PAUSE'));
+        if(hide)b.releaseNow();
+        b.style.visibility=hide?'hidden':'';
+        if(b.dataset.action==='reload')b.textContent=trip?'RESET':'RELOAD';
+      }
+    }
+    const scale=Math.min(settings.get('touchScale'),Math.max(.85,window.innerHeight/330));
+    if(this.scale!==scale){
+      this.scale=scale;
+      for(const el of this.buttons)if(el.dataset.mode)el.style.zoom=scale;
+    }
+    const swimming = !!this.game.player?.swimming&&!trip;
     if (swimming !== this.swimming) {
       this.swimming = swimming;
       this.root.dataset.swim = swimming ? 'true' : 'false';
@@ -256,6 +288,11 @@ export class TouchControls {
       if (swimming) {
         for (const btn of this.buttons) if (btn.classList.contains('no-swim')) btn.releaseNow();
       }
+    }
+    if(this.wasAir!==!!this.game.excursions?.air||this.lastTrip!==trip){
+      this.lastTrip=trip;this.wasAir=!!this.game.excursions?.air;
+      this.dive.textContent=swimming||trip&&this.wasAir?'DIVE':'DUCK';
+      this.rise.textContent=swimming||trip&&this.wasAir?'RISE':'JUMP';
     }
     const cannon = !!this.game.player?.inVehicle?.turret;
     if (!cannon) this.cannon.releaseNow();

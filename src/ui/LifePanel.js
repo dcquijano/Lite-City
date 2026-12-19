@@ -1,3 +1,4 @@
+import { ramps } from '../world/Underground.js';
 import { venues, rentals } from '../world/Excursions.js';
 import { CALL_FEE, CARE_HP } from '../ai/EmergencyManager.js';
 import { bindingLabel } from '../core/Input.js';
@@ -47,8 +48,22 @@ export function renderCityLife(game,pane) {
   }
   if(game.excursions){
     const trips=game.excursions;
+    if(game.director&&game.renderer)tile(destinations,'director','Director replay','Replay the last moments · Orbit, slow down or take a photo',[
+      ['Watch',()=>game.director.start(),game.director.frames.length<2||trips.active&&trips.indoor]]);
+    tile(destinations,'ramps','Underground parking',game.economy?.vehicles?.some(v=>v.underground)?'Your vehicle is in B1 · Enter on foot':'Stop in your car at a ramp and use '+e+' · Park in the teal bay with '+bindingLabel('vehicle'),ramps.map(r=>[r.label,()=>{
+      game.waypoint={...r};game.resume();
+    },locked]));
+    tile(destinations,'course','Sedan test course','Curb, grade, jump and bridge · '+bindingLabel('vehicle')+' resets the sedan',[
+      ['Suspension',()=>trips.start('course',{vertical:true}),locked],
+      ['Level chassis',()=>trips.start('course',{vertical:false}),locked]]);
+    if(game.harbor){
+      const h=game.harbor;
+      tile(destinations,'lantern','Lantern Hill · Freight',h.story.notice+' Pick up a job at the Marina noticeboard. Use the bridge at the west waterfront or take the ferry.',[
+        ['Notice GPS',()=>h.gps('launch'),locked],['Ferry GPS',()=>h.gps('ferry'),locked],
+        ['Village GPS',()=>h.gps(h.story.destination),locked],['Meet Tomas & Lia',()=>h.meeting(),locked]]);
+    }
     for(const [id,title] of Object.entries(rentals))
-      tile(destinations,id,title,'Free rental · Return with USE',[
+      tile(destinations,'rental-'+id,title,'Free rental · Return with USE',[
         ['Start',()=>trips.start(id),locked]
       ]);
     for(const [id,[title,price]] of Object.entries(venues)){

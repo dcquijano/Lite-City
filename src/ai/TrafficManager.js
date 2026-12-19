@@ -41,9 +41,45 @@ export class TrafficManager {
     this.game = game;
     this.pool = [];
     this.responders = [];
+    this.closedNodes = new Set();
+    this.reservedLanes = new Map();
     this.maintainT = 0;
     this.honkT = 0;
     this.breakdownCd = 18;
+  }
+
+  reserveLane(nodeId, dir, reason = 'emergency', duration = 30) {
+    if (nodeId == null || dir == null) return;
+    this.reservedLanes.set(`${nodeId}:${dir}`, {
+      nodeId, dir, reason, expiresAt: (this.game?.time || 0) + duration,
+    });
+  }
+
+  releaseLane(nodeId, dir) {
+    if (nodeId == null || dir == null) return;
+    this.reservedLanes.delete(`${nodeId}:${dir}`);
+  }
+
+  isLaneReserved(nodeId, dir) {
+    const rec = this.reservedLanes.get(`${nodeId}:${dir}`);
+    if (!rec) return false;
+    if (this.game?.time != null && this.game.time > rec.expiresAt) {
+      this.reservedLanes.delete(`${nodeId}:${dir}`);
+      return false;
+    }
+    return true;
+  }
+
+  closeNode(nodeId) {
+    if (nodeId != null) this.closedNodes.add(nodeId);
+  }
+
+  reopenNode(nodeId) {
+    if (nodeId != null) this.closedNodes.delete(nodeId);
+  }
+
+  isNodeClosed(nodeId) {
+    return nodeId != null && this.closedNodes.has(nodeId);
   }
 
   init() {
@@ -149,7 +185,20 @@ export class TrafficManager {
   _planTurn(a) {
     const { layout } = this.game;
     const road = coastExit(a.node, a.d, this.game.mission);
-    a.dout = road && Math.random() < .55 ? a.d : planExit(layout, a.node, a.d);
+    let dout = road && Math.random() < .55 ? a.d : planExit(layout, a.node, a.d);
+    const nextNode = layout.neighbor(a.node, dout);
+    if ((nextNode && this.isNodeClosed(nextNode.id)) || this.isLaneReserved(a.node?.id, dout)) {
+      const opp = (a.d + 2) % 4;
+      for (const cand of [0, 1, 2, 3]) {
+        if (cand === opp || cand === dout) continue;
+        const n2 = layout.neighbor(a.node, cand);
+        if (n2 && !this.isNodeClosed(n2.id) && !this.isLaneReserved(a.node?.id, cand)) {
+          dout = cand;
+          break;
+        }
+      }
+    }
+    a.dout = dout;
     a.departure = a.dout === a.d ? road : null;
     a.outDir = DIRS[a.dout];
     a.exit = layout.exitPoint(a.node, a.dout);
@@ -548,6 +597,16 @@ export class TrafficManager {
           a.signal = 0;
         }
         a.pullingOver = pullOver;
+      }
+      const nextNode = lay.neighbor(a.node, a.dout);
+      if ((nextNode && this.isNodeClosed(nextNode.id)) || this.isLaneReserved(a.node?.id, a.dout)) {
+        this._planTurn(a);
+      }
+      const nextAfterReplan = lay.neighbor(a.node, a.dout);
+      const closureAhead = this.isNodeClosed(a.node?.id) || (nextAfterReplan && this.isNodeClosed(nextAfterReplan.id)) || this.isLaneReserved(a.node?.id, a.dout);
+      if (closureAhead && stopDist > 0) {
+        limit = Math.min(limit, approachSpeed(stopDist - .2, 0, wetF));
+        waitingForLight = true;
       }
       if (along < Math.max(36, 10 + v.speed * v.speed / 16) && stopDist > 0 && a.exit && exitBlocked(v, g.vehicles.list)) {
         limit = Math.min(limit, approachSpeed(stopDist - .2, 0, wetF));

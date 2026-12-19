@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "canonicalWorkflow": "blender --background --python tools/build_<asset>.py (fallback runtime parity: node tools/export_runtime_glbs.mjs)",
+  "models": {
+    "coastal-sedan.glb": {
+      "sourceScript": "tools/build_coastal_sedan.py",
+      "blendTarget": "art/coastal-sedan.blend",
+      "scaleMeters": [1.84, 1.45, 4.55],
+      "origin": "ground-center",
+      "materials": ["Body_Paint", "Body_Trim", "Body_Chrome", "Cabin_Glass", "Cabin_Dash", "Cabin_Upholstery", "Tire_Rubber", "Headlight_Lens", "BrakeLight_Lens", "Reverse_Lens", "Indicator_Lens", "Alloy_Rim", "Brake_Caliper"],
+      "movingParts": ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR", "Door_FL", "Door_FR", "Door_RL", "Door_RR", "Hood", "Trunk", "SteeringWheel", "Wiper_L", "Wiper_R", "BrakeLights"]
+    },
+    "coastal-speedboat.glb": {
+      "sourceScript": "tools/build_coastal_speedboat.py",
+      "blendTarget": "art/coastal-speedboat.blend",
+      "scaleMeters": [2.22, 1.25, 5.20],
+      "origin": "waterline-center",
+      "materials": ["Hull_White", "Hull_Teal", "Deck_Teak", "Windshield", "Seat_Cream", "Outboard_Metal", "Rail_Chrome"],
+      "movingParts": ["SteeringWheel", "Propeller"]
+    },
+    "waterfront-cafe.glb": {
+      "sourceScript": "tools/build_waterfront_cafe.py",
+      "blendTarget": "art/waterfront-cafe.blend",
+      "scaleMeters": [11.0, 4.0, 9.0],
+      "origin": "floor-center",
+      "materials": ["Cafe_Tile", "Cafe_Stucco", "Cafe_Trim", "Cafe_Glass", "Cafe_Awning", "Cafe_Stripe", "Cafe_Wood", "Espresso_Steel", "Menu_Board", "Lamp_Glow"],
+      "movingParts": ["Cafe_Door"]
+    }
+  }
+}

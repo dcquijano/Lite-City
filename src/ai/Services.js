@@ -38,10 +38,16 @@ export class Services {
   }
   dismiss(){
     const v=this.truck;
+    const w=this.target;
     this.stream.removeFromParent();
     this.winchLine.removeFromParent();
     this.crew?.destroy();
     this.crew=null;
+    if (w && w.towed) {
+      w.towed = false;
+      if (w.group) w.group.position.y = this.g.layout?.groundY ? this.g.layout.groundY(w.x, w.z) : 0;
+      w.setKinematic?.(false);
+    }
     if(v&&this.g.vehicles.list.includes(v)){
       v.siren=false;
       v.driver=null;
@@ -49,13 +55,15 @@ export class Services {
       else this.g.vehicles.remove(v);
     }
     this.truck=this.target=null;
+    this.phase='work';
+    this.haulT=0;
     this.cooldown=2;
   }
   dispatch(){
     const g=this.g;
     this.cooldown=2;
     for(const w of g.vehicles.list){
-      if(!w.active||!w.wrecked||w.driver||w.flooded||distance(g.player,w)>84)continue;
+      if(!w.active||!w.wrecked||w.towed||w.driver||w.flooded||distance(g.player,w)>84)continue;
       const route=responseRoute(g,w);
       if(!route)continue;
       const v=g.vehicles.create(w.extinguished?'towtruck':'firetruck',null,'ems');
@@ -66,13 +74,34 @@ export class Services {
       this.truck=v;
       this.target=w;
       this.route=route;
-      this.elapsed=this.work=0;
+      this.phase='work';
+      this.elapsed=this.work=this.haulT=0;
       break;
     }
   }
   fixedStep(dt){
     const v=this.truck;
     if(!v||v.wrecked)return;
+    if (this.phase === 'haul') {
+      const dx = DEPOT.x - v.x, dz = DEPOT.z - v.z;
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      v.yaw = Math.atan2(dx / dist, dz / dist);
+      v.speed = Math.min(v.speed + 6 * dt, 13);
+      v.kinematicStep(dt);
+      const w = this.target;
+      if (w && w.towed) {
+        const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+        w.x = v.x - sy * 1.4;
+        w.z = v.z - cy * 1.4;
+        w.yaw = v.yaw;
+        w.body?.setTranslation?.({ x: w.x, y: 1.05, z: w.z }, true);
+        if (w.group) {
+          w.group.position.set(w.x, (this.g.layout?.groundY ? this.g.layout.groundY(w.x, w.z) : 0) + 1.05, w.z);
+          w.group.rotation.y = v.yaw;
+        }
+      }
+      return;
+    }
     const {dx,dz,stop}=this.route;
     const remaining=(stop.x-v.x)*dx+(stop.z-v.z)*dz;
     const clear=Math.max(0,Math.min(remaining,responseGap(this.g,v,dx,dz)-1.7));
@@ -86,6 +115,20 @@ export class Services {
     if(!v){
       this.cooldown-=dt;
       if(this.cooldown<=0)this.dispatch();
+      return;
+    }
+    if (this.phase === 'haul') {
+      this.haulT += dt;
+      if (!w || !w.active || !g.vehicles.list.includes(w) || v.wrecked) {
+        return this.dismiss();
+      }
+      const outOfSight = distance(g.player, v) > 95 || distance(v, DEPOT) < 12 || this.haulT > 16;
+      if (outOfSight) {
+        w.towed = false;
+        w.wreckTimer = -21;
+        g.vehicles.retire(w, g.camera.position);
+        this.dismiss();
+      }
       return;
     }
     this.elapsed+=dt;
@@ -116,13 +159,17 @@ export class Services {
     if(!w.extinguished){
       w.extinguished=true;
       w.wreckTimer=Math.max(w.wreckTimer,22);
+      this.dismiss();
     }else{
-      w.wreckTimer=-21;
-      g.vehicles.retire(w,g.camera.position);
+      // Move winched wreck onto the tow truck flatbed and drive toward the depot
+      this.winchLine.removeFromParent();
+      w.towed = true;
+      w.setKinematic?.(true);
+      this.phase = 'haul';
+      this.haulT = 0;
     }
-    this.dismiss();
   }
-  start(id){
+  start(id, opts = {}){
     const g=this.g;
     if(!g.life.canTravel)return false;
     const free=p=>!g.vehicles.list.some(v=>v.active&&v!==this.workTruck&&distance(v,p)<7);
@@ -139,7 +186,8 @@ export class Services {
     g.player.followVehicle(0);
     g.cam.yaw=start.yaw;
     v.siren=true;
-    this.job={v,target,work:0,age:0};
+    const simplified = opts.simplified ?? !!g.input?.touch;
+    this.job={v,target,car:null,patient:null,work:0,age:0,simplified,stage:'arrive',coolPct:0,stretcherLoaded:false};
     if(id==='ambulance'){
       const p=this.job.patient=new Pedestrian(g);
       p.spawn(target.x,target.z+2,0);
@@ -152,33 +200,108 @@ export class Services {
     }
     g.waypoint={...target};
     g.resume();
-    g.hud.subtitle('Respond at '+target.name+' · Stop within 12 m for four seconds',6500);
+    g.hud.subtitle(
+      simplified
+        ? 'Respond at '+target.name+' · Stop within 12 m for four seconds'
+        : (id==='ambulance'
+            ? 'Respond at '+target.name+' · Park safely, walk to patient, then deliver to hospital'
+            : 'Respond at '+target.name+' · Park safely, aim hose & cool the fire'),
+      6500,
+    );
+    return true;
   }
   updateJob(dt){
     const g=this.g,j=this.job,{v,target,car,patient}=j;
     j.age+=dt;
-    if(!g.player.alive||v.wrecked||g.player.inVehicle!==v||j.age>150||car?.wrecked){
+    const validVeh = j.simplified
+      ? g.player.inVehicle === v
+      : (g.player.inVehicle === v || g.player.inVehicle == null);
+    if(!g.player.alive||v.wrecked||!validVeh||j.age>150||car?.wrecked){
       g.hud.toast('Dispatch cancelled','warn',2000);
       return this.endJob();
     }
     patient?.animate(dt,g.camera.position,g.drawDistanceSq);
-    if(car&&distance(v,car)<100&&Math.floor(j.age*12)!==Math.floor((j.age-dt)*12)){
+    if(car&&j.coolPct<100&&distance(v,car)<100&&Math.floor(j.age*12)!==Math.floor((j.age-dt)*12)){
       g.fx.fire(car.x,1,car.z);
       g.fx.smoke(car.x,1.3,car.z);
     }
-    if(distance(v,target)>12||Math.abs(v.speed)>1){
-      this.stream.removeFromParent();
-      j.work=0;
+
+    if (j.simplified) {
+      if(distance(v,target)>12||Math.abs(v.speed)>1){
+        this.stream.removeFromParent();
+        j.work=0;
+        return;
+      }
+      if(!j.work)g.hud.subtitle(car?'Extinguishing fire':'Giving first aid',3900);
+      if(car)this.spray(v,car);
+      j.work+=dt;
+      if(j.work>=4){
+        this.endJob();
+        g.economy.add(350,'dispatch');
+        g.hud.toast('Call completed · +$350','good',2600);
+        g.saveGame(true);
+      }
       return;
     }
-    if(!j.work)g.hud.subtitle(car?'Extinguishing fire':'Giving first aid',3900);
-    if(car)this.spray(v,car);
-    j.work+=dt;
-    if(j.work>=4){
-      this.endJob();
-      g.economy.add(350,'dispatch');
-      g.hud.toast('Call completed · +$350','good',2600);
-      g.saveGame(true);
+
+    // Hands-on desktop emergency tasks (a parked truck alone earns no payout)
+    if (patient) {
+      if (j.stage === 'arrive') {
+        if (distance(v, target) <= 12 && Math.abs(v.speed) < 1 && g.player.inVehicle === v) {
+          j.stage = 'patient';
+          g.hud.subtitle('Scene secured · Exit ambulance and walk to patient', 4500);
+        }
+        return;
+      }
+      if (j.stage === 'patient') {
+        if (!g.player.inVehicle && distance(g.player, patient) < 2.8) {
+          j.stretcherLoaded = true;
+          patient.destroy();
+          j.patient = null;
+          j.stage = 'deliver';
+          const hosp = g.layout.specials.hospital.marker;
+          g.waypoint = { x: hosp.x, z: hosp.z };
+          g.hud.subtitle('Patient on stretcher · Drive ambulance to St. Marina Hospital', 5000);
+        }
+        return;
+      }
+      if (j.stage === 'deliver') {
+        const hosp = g.layout.specials.hospital.marker;
+        if (g.player.inVehicle === v && distance(v, hosp) <= 12 && Math.abs(v.speed) < 1.2) {
+          this.endJob();
+          g.economy.add(350, 'dispatch');
+          g.hud.toast('Patient delivered · +$350', 'good', 2600);
+          g.saveGame(true);
+        }
+      }
+      return;
+    }
+
+    // Firefighter hands-on call: park safely -> aim hose & cool site
+    if (car) {
+      if (j.stage === 'arrive') {
+        if (distance(v, target) <= 14 && Math.abs(v.speed) < 1 && g.player.inVehicle === v) {
+          j.stage = 'hose';
+          g.hud.subtitle('Truck parked · Hold Fire/Interact to aim hose and cool the wreck', 4500);
+        }
+        return;
+      }
+      if (j.stage === 'hose') {
+        const aiming = !!g.input?.isActionDown?.('attack') || !!g.input?.isActionDown?.('interact');
+        if (aiming && distance(g.player, car) < 18) {
+          this.spray(v, car);
+          j.coolPct = Math.min(100, j.coolPct + dt * 38);
+          if (Math.floor(j.age * 8) !== Math.floor((j.age - dt) * 8)) g.fx?.steam?.(car.x, 1.1, car.z, 0.8, 1.1);
+          if (j.coolPct >= 100) {
+            this.endJob();
+            g.economy.add(350, 'dispatch');
+            g.hud.toast('Site cooled · +$350', 'good', 2600);
+            g.saveGame(true);
+          }
+        } else {
+          this.stream.removeFromParent();
+        }
+      }
     }
   }
   endJob(){

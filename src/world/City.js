@@ -612,6 +612,42 @@ export class City {
     bsB.box(0, 0.45, -0.35, 2.2, 0.1, 0.45, 0x855a36); // shelter bench
     addProp(bsB.build(), P.busStops.map((p) => matrixAt(p.x, CURB_H, p.z, p.yaw)));
 
+    // 5b. Distinctive Waterfront Street Set (fish stalls, pharmacy canopy, planters, utility boxes, drain covers, patched asphalt)
+    const stallB = new GeoBuilder();
+    stallB.box(0, 0.45, 0, 2.8, 0.9, 1.15, 0x855a36); // timber counter
+    stallB.box(0, 0.95, 0, 2.5, 0.14, 0.95, 0xd8eff6); // ice tray
+    stallB.box(0, 2.32, 0.15, 3.0, 0.14, 1.65, 0x1b6d8a); // coastal awning
+    for (const dx of [-1.25, 1.25]) stallB.box(dx, 0.9, -0.45, 0.1, 1.5, 0.1, 0x4f5660);
+    addProp(stallB.build(), [
+      matrixAt(112.5, CURB_H, 223.2, Math.PI),
+      matrixAt(-41.0, CURB_H, 223.2, Math.PI),
+    ]);
+
+    const rxB = new GeoBuilder();
+    rxB.box(0, 2.65, 0, 4.2, 0.22, 1.4, 0x16a34a); // pharmacy canopy
+    rxB.box(0, 3.15, 0.65, 0.22, 0.72, 0.08, 0xf8fafc); // green/white cross vertical
+    rxB.box(0, 3.15, 0.65, 0.72, 0.22, 0.08, 0xf8fafc); // cross horizontal
+    const hosp = layout.specials?.hospital?.marker;
+    if (hosp) addProp(rxB.build(), [matrixAt(hosp.x, CURB_H, hosp.z - 2.0, 0)]);
+
+    const utilB = new GeoBuilder();
+    utilB.box(0, 0.55, 0, 0.85, 1.1, 0.52, 0x5c6672);
+    utilB.box(0, 0.72, 0.27, 0.62, 0.42, 0.03, 0x3b4450);
+    addProp(utilB.build(), [-118, -58, 12, 64, 126].map((x) => matrixAt(x, CURB_H, 200.4, 0)));
+
+    const planB = new GeoBuilder();
+    planB.box(0, 0.26, 0, 0.9, 0.52, 0.9, 0xb86f4c);
+    planB.box(0, 0.64, 0, 0.72, 0.44, 0.72, 0x3a7a42);
+    addProp(planB.build(), [-38, -28, 18, 28, 96, 108].map((x) => matrixAt(x, CURB_H, 200.2, 0)));
+
+    const drainB = new GeoBuilder();
+    drainB.box(0, 0.02, 0, 0.72, 0.04, 0.48, 0x2a2f36);
+    addProp(drainB.build(), [-140, -90, -35, 23, 75, 118].map((x) => matrixAt(x, 0.02, 216.6, 0)));
+
+    const patchB = new GeoBuilder();
+    patchB.box(0, 0.015, 0, 3.4, 0.02, 2.2, 0x1a1d22);
+    addProp(patchB.build(), [-120, -68, -14, 48, 92].map((x, idx) => matrixAt(x, 0.015, 209 + (idx % 2) * 2.5, (idx % 3) * 0.12)));
+
     // 6. Street Signs (post + reflective sign plate)
     const sgB = new GeoBuilder();
     sgB.cyl(0, 0, 0, 0.045, 0.045, 2.55, 5, 0x8c929a);
